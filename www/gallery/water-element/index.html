@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Water Element · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Water Element — Eco original (2026-11-05), MIT, sellable. One of four elemental dance moods (fire · water ·
+   air · earth). WATER listens to the MIDS and to FLOW: the mid band sets the current, the melody's movement
+   (how the spectrum's centre glides) bends the direction, and everything is smoothed over seconds so it
+   never jerks. Looking down through moving water: caustic light nets on a deep floor, a slow swell.
+   Beats are soft — a gentle brightening, not a hit. Pads drop stones: rings spread from their spot (4×4). */
+const meta = { try: 'Water listens to the mids and the flow of the melody: the current speeds up and turns with it, caustic light nets ripple over the deep. Pads drop stones from their spot on a 4×4 grid and rings spread out.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const rip = [[0, 0, -9], [0, 0, -9], [0, 0, -9], [0, 0, -9]]
+let ri = 0, T = 0
+const kit = VizKit.create({ slug: 'water-element', title: 'Water Element', info: meta, onHit(i) { rip[ri] = [((i % 4) + 0.5) / 4, (Math.floor((i % 16) / 4) + 0.5) / 4, T]; ri = (ri + 1) % 4 } })
+const depth = kit.param({ id: 'depth', label: 'Depth', min: 0, max: 1, value: 0.5 })
+const sh = VizKit.util.shader(document.getElementById('c'), `
+vec2 hash2(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+float caust(vec2 p){
+  // worley-ish caustic: thin bright edges of moving cells
+  vec2 i=floor(p),f=fract(p); float d1=8.,d2=8.;
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 b=vec2(float(x),float(y));vec2 o=hash2(i+b);o=.5+.45*sin(uT*.7+6.2831*o);float d=length(b+o-f);if(d<d1){d2=d1;d1=d;}else if(d<d2)d2=d;}
+  return pow(1.-clamp(d2-d1,0.,1.),8.);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=fc/iResolution.xy; float asp=iResolution.x/iResolution.y;
+  vec2 p=vec2(uv.x*asp,uv.y);
+  vec2 flow=uOff;
+  // stone ripples displace the surface
+  vec2 disp=vec2(0.);float ringL=0.;
+  for(int k=0;k<4;k++){vec3 r=k==0?uR0:k==1?uR1:k==2?uR2:uR3; float age=uT-r.z; if(age<0.||age>4.)continue;
+    vec2 d=p-vec2(r.x*asp,1.-r.y); float L=length(d); float w=sin((L-age*.35)*40.)*exp(-abs(L-age*.35)*12.)*exp(-age*.9);
+    disp+=normalize(d+1e-4)*w*.02; ringL+=max(w,0.)*.6;}
+  vec2 q=p*3.+flow+disp*8.;
+  q+=.15*vec2(sin(q.y*1.7+uT*.6),cos(q.x*1.3+uT*.5));
+  float c1=caust(q), c2=caust(q*1.7+vec2(3.1,1.2)-flow*.4);
+  float lite=c1*.8+c2*.5;
+  vec3 deep=mix(vec3(0.,.12,.22),vec3(0.,.05,.12),uDepth);
+  vec3 col=deep+vec3(.25,.75,.85)*lite*(.55+iMid*.7)*(1.-uDepth*.5);
+  col+=vec3(.6,.9,1.)*ringL;
+  col+=vec3(.05,.12,.15)*(1.-iPhase)*(1.-iPhase)*iLevel;
+  col*=.75+.35*smoothstep(0.,1.,uv.y);
+  o=vec4(col,1.);
+}`, { uniforms: 'uniform float uT,uDepth;uniform vec2 uOff;uniform vec3 uR0,uR1,uR2,uR3;' })
+let offX = 0, offY = 0, cent = 0.3, dir = 0, flowX = 0.3, flowY = 0.1, mid = 0
+kit.loop(a => {
+  let s = 0, m = 0; for (let i = 2; i < 300; i++) { s += a.freq[i] * i; m += a.freq[i] }
+  const cNow = m ? s / m / 300 : cent, dC = cNow - cent
+  cent += dC * Math.min(1, a.dt * 2)
+  dir += (dC * 40 - dir * 0.2) * Math.min(1, a.dt)              // melody glide turns the current
+  mid += (a.mid - mid) * Math.min(1, a.dt * 1.5)
+  const sp = 0.15 + mid * 0.6
+  flowX += (Math.cos(dir) * sp - flowX) * Math.min(1, a.dt * 0.5); flowY += (Math.sin(dir) * sp - flowY) * Math.min(1, a.dt * 0.5)
+  T += a.dt; offX += flowX * a.dt; offY += flowY * a.dt
+  sh.draw(a, { uT: T, uDepth: depth.value, uOff: [offX, offY], uR0: rip[0], uR1: rip[1], uR2: rip[2], uR3: rip[3] })
+})
+</script></body></html>

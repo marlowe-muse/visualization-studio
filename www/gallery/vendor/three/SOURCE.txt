@@ -1,0 +1,2 @@
+three 0.187.0 — https://registry.npmjs.org/three/-/three-0.187.0.tgz — MIT (three.js authors) — https://github.com/mrdoob/three.js — files: three.module.js + three.core.js (r187 ships no three.module.min.js; the module build imports ./three.core.js), LICENSE
+Vendored 2026-11-05 for three-audio-sphere, three-spectrum-city, three-points-galaxy.

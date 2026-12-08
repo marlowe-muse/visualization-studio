@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aurora Curtains · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Aurora Curtains — Eco original, 2026-11-05, MIT.
+   Seven folded curtains of northern light over a still lake. Each curtain is one band of the spectrum (low
+   curtains = bass, high ones = treble), the beat sends a brightening shimmer up the folds, the waveform ripples
+   the hems, highs make the stars twinkle. Pads 1–4 palettes (classic green / magenta storm / ice / fire),
+   5–8 skies (curtains / corona overhead / ribbons / pillars), 9–16 solar-wind gusts. */
+const info = { try: 'Northern lights that dance: each curtain is a spectrum band, beats shimmer up the folds, pads blow solar wind. A S D F colour, G H J K sky shape.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[.1, 1, .45], [.6, .2, 1]], [[1, .2, .8], [.3, .4, 1]], [[.5, .9, 1], [.9, .95, 1]], [[1, .5, .1], [1, .1, .3]]]
+let ca = PALS[0][0].slice(), cb = PALS[0][1].slice(), palI = 0, mode = 0, modeS = 0, kick = 0, wind = 0, windV = 0, tt = 0
+const kit = VizKit.create({ slug: 'aurora-curtains', title: 'Aurora Curtains', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else windV += (i % 2 ? -1 : 1) * v * 2
+} })
+const glowP = kit.param({ id: 'glow', label: 'Glow', min: 0.3, max: 2, value: 1 })
+const UNI = 'uniform float uKick,uMode,uWind,uT,uGlow;uniform vec3 uCa,uCb;'
+const FRAG = `
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float spec(float x){return texture2D(iSpectrum,vec2(clamp(x,0.,1.)*.7+.01,.25)).r;}
+vec3 sky(vec2 uv){
+  vec3 col=mix(vec3(.01,.02,.06),vec3(.0,.0,.02),uv.y);
+  vec2 st=floor(uv*vec2(160.,160.));float s=hash(st);
+  col+=step(.996,s)*(.3+iHigh*.9*(.5+.5*sin(iTime*4.+s*50.)));
+  for(int i=0;i<7;i++){
+    float fi=float(i);
+    float band=spec(fi/7.+.02);
+    float x=uv.x*(1.2+fi*.15)+uWind*(.3+fi*.1)+fi*3.1;
+    float base=.12+fi*.07;
+    float wv=texture2D(iSpectrum,vec2(fract(x*.15),.75)).r-.5;
+    float y=uv.y-base;
+    if(uMode>.5&&uMode<1.5){ vec2 c=uv-vec2(0.,1.1); float ang=atan(c.x,-c.y); x=ang*(3.+fi)+uWind; y=1.05-length(c)-base*.6; }
+    float fold=vnoise(vec2(x*2.+uT*(.3+fi*.05),fi))*.35+sin(x*1.3+uT*.4+fi)*.12;
+    if(uMode>1.5&&uMode<2.5) fold*=.3;
+    float hem=y-fold-wv*.06;
+    float h=uMode>2.5?.25+.35*band:.18+.3*band;
+    float curtain=smoothstep(0.,.02,hem)*exp(-hem/(h*(1.+uKick*.4)));
+    float rays=.55+.45*vnoise(vec2(x*25.+uT*2.,fi*7.));
+    if(uMode>2.5) rays=pow(rays,4.)*2.;
+    float shimmer=1.+uKick*1.5*exp(-abs(hem-iPhase*.3)*10.);
+    vec3 c=mix(uCa,uCb,clamp(hem/(h*1.5),0.,1.));
+    col+=c*curtain*rays*shimmer*(.12+band*band*.9)*uGlow;
+  }
+  return col;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=fc/iResolution.y; uv.x-=.5*iResolution.x/iResolution.y;
+  float horizon=.22;
+  vec3 col;
+  if(uv.y>horizon){ col=sky(vec2(uv.x,uv.y-horizon)); }
+  else {
+    float d=horizon-uv.y;
+    vec2 ruv=vec2(uv.x+sin(d*80.+iTime*2.)*.004*(1.+iBass*2.),d);
+    col=sky(ruv)*.45*(1.-d*2.);
+    col=mix(col,vec3(.0,.01,.02),smoothstep(.0,.25,d)*.6);
+  }
+  col+=iHit*.04*uCa;
+  o=vec4(1.-exp(-col*1.6),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 2), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { ca[j] += (P[0][j] - ca[j]) * k; cb[j] += (P[1][j] - cb[j]) * k }
+  if (a.beat) kick = 1; kick *= Math.exp(-a.dt * 3)
+  windV *= Math.exp(-a.dt * 0.8); wind += (windV + 0.05 + a.mid * 0.1) * a.dt
+  tt += a.dt * (0.6 + a.level * 1.2)
+  sh.draw(a, { uKick: kick, uMode: mode, uWind: wind, uT: tt, uGlow: glowP.value, uCa: ca, uCb: cb })
+})
+</script></body></html>

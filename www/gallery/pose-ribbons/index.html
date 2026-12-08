@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pose Ribbons · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Pose Ribbons — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab at ../../vendor/mediapipe/, Apache-2.0, loaded only when you press 🕺)
+   tracks your wrists and ankles; each one trails a silk ribbon. Bass warms and thickens the ribbons, highs
+   cool and sparkle them, every beat sends a wave of light down each ribbon. No camera / model refused →
+   a built-in demo dancer moves the four limbs instead (never throws). Pads: 1–4 burst sparks from a limb,
+   5–8 change the ribbon style, the rest recolour. */
+const meta = { try: 'Press 🕺 Body and dance arms-and-legs: wrists and ankles paint ribbons. Without a camera the demo dancer paints. Pads 1–4 burst sparks from a limb, 5–8 change style.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const LIMBS = [15, 16, 27, 28]                       // left wrist, right wrist, left ankle, right ankle
+const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]]
+let style = 0, hueOff = 0, beatWave = 0
+const sparks = []
+const kit = VizKit.create({ slug: 'pose-ribbons', title: 'Pose Ribbons', info: meta,
+  onHit(i, v) { if (i < 4) burst(i, 30 + v * 40, v); else if (i < 8) style = i - 4; else hueOff = (i - 8) * 45 },
+  onBeat() { beatWave = 1 } })
+const len = kit.param({ id: 'len', label: 'Ribbon length', min: 10, max: 90, step: 1, value: 48 })
+const width = kit.param({ id: 'width', label: 'Width', min: 0.3, max: 3, value: 1 })
+const skel = kit.param({ id: 'skel', label: 'Skeleton', min: 0, max: 1, value: 0.25 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const trails = LIMBS.map(() => [])
+let pts = null                                       // current landmarks (normalized, mirrored)
+
+// ---- MediaPipe Pose, loaded on demand ----
+const BASE = new URL('../../vendor/mediapipe/', location.href).href
+let video = null, stream = null, landmarker = null, delegate = '', lastTs = 0, loading = false
+const cpuCanvas = document.createElement('canvas'), cpuCtx = cpuCanvas.getContext('2d', { willReadFrequently: true })
+const hud = document.querySelector('.vk-hud')
+const btn = document.createElement('button'); btn.textContent = '🕺 Body'; btn.title = 'Track your body with the camera'
+if (hud) hud.insertBefore(btn, hud.querySelector('.vk-sp'))
+async function loadPose() {
+  const vision = await import(BASE + 'vision_bundle.js')
+  const fs = () => ({ wasmLoaderPath: BASE + 'wasm/vision_wasm_internal.js', wasmBinaryPath: BASE + 'wasm/vision_wasm_internal.wasm' })
+  const o = d => ({ baseOptions: { modelAssetPath: BASE + 'pose_landmarker_lite.glb', delegate: d }, runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 })
+  try { landmarker = await vision.PoseLandmarker.createFromOptions(fs(), o('GPU')); delegate = 'GPU' } catch (e) { landmarker = await vision.PoseLandmarker.createFromOptions(fs(), o('CPU')); delegate = 'CPU' }
+}
+async function bodyOn() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { kit.notice('No camera on this page (needs https or the app). The demo dancer paints.'); return }
+  if (loading) return
+  loading = true; btn.textContent = '🕺 …'
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
+    video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream
+    await video.play()
+    if (!landmarker) { kit.notice('Loading the body model…'); await loadPose() }
+    btn.classList.add('on'); kit.notice('🕺 Tracking (' + delegate + '): step back so wrists and ankles show')
+  } catch (e) { bodyOff(); kit.notice('Body tracking unavailable (' + ((e && e.message) || 'refused') + '): demo dancer paints') }
+  loading = false; btn.textContent = '🕺 Body'
+}
+function bodyOff() {
+  if (stream) for (const t of stream.getTracks()) t.stop()
+  stream = null; video = null; pts = null; btn.classList.remove('on')
+}
+btn.onclick = () => { if (stream) bodyOff(); else bodyOn().catch(() => bodyOff()) }
+function track() {
+  if (!video || !landmarker || video.readyState < 2) return false
+  let input = video
+  if (delegate === 'CPU') {
+    const W = video.videoWidth, H = video.videoHeight; if (!W || !H) return false
+    if (cpuCanvas.width !== W) { cpuCanvas.width = W; cpuCanvas.height = H }
+    cpuCtx.drawImage(video, 0, 0, W, H); input = cpuCtx.getImageData(0, 0, W, H)
+  }
+  const ts = Math.max(performance.now(), lastTs + 1); lastTs = ts
+  let res = null
+  try { res = landmarker.detectForVideo(input, ts) } catch (e) { return false }
+  const lm = res && res.landmarks && res.landmarks[0]
+  if (lm) pts = lm.map(p => ({ x: 1 - p.x, y: p.y }))
+  return true
+}
+
+// ---- demo dancer (normalized 0..1 landmarks) ----
+function demoPose(a) {
+  const t = a.t, ph = a.phase, e = 0.6 + a.bass * 0.8, P = []
+  for (let i = 0; i < 33; i++) P.push({ x: 0.5, y: 0.5 })
+  const cx = 0.5 + Math.sin(t * 0.4) * 0.12, bob = Math.pow(1 - ph, 2) * 0.03 * e
+  const sy = 0.36 + bob, hy = 0.58 + bob
+  P[0] = { x: cx, y: sy - 0.1 }
+  P[11] = { x: cx - 0.07, y: sy }; P[12] = { x: cx + 0.07, y: sy }
+  P[23] = { x: cx - 0.05, y: hy }; P[24] = { x: cx + 0.05, y: hy }
+  const arm = (s, sh, a1, a2) => { const el = { x: sh.x + Math.cos(a1) * 0.11, y: sh.y + Math.sin(a1) * 0.11 }; return [el, { x: el.x + Math.cos(a1 + a2) * 0.11, y: el.y + Math.sin(a1 + a2) * 0.11 }] }
+  const s = t * 1.7
+  ;[P[13], P[15]] = arm(0, P[11], Math.PI + Math.sin(s) * 1.4 * e - 0.4, Math.sin(s * 1.6 + 1) * 1.3)
+  ;[P[14], P[16]] = arm(0, P[12], -Math.sin(s * 0.9 + 2) * 1.4 * e + 0.4, Math.sin(s * 1.3) * 1.3)
+  const step = Math.sin(a.beatCount * Math.PI / 2 + ph * Math.PI) * 0.5
+  ;[P[25], P[27]] = arm(0, P[23], Math.PI / 2 + 0.2 + step * e, -0.2 + Math.abs(step) * 0.6)
+  ;[P[26], P[28]] = arm(0, P[24], Math.PI / 2 - 0.2 - step * e, 0.2 - Math.abs(step) * 0.6)
+  return P
+}
+let map = { s: 1, ox: 0, oy: 0 }
+const toScreen = p => [map.ox + p.x * map.s * 4 / 3, map.oy + p.y * map.s]
+function burst(k, n, v) {
+  const tr = trails[k], h = tr[tr.length - 1]; if (!h) return
+  for (let i = 0; i < n && sparks.length < 600; i++) { const an = Math.random() * 6.283, sp = (60 + Math.random() * 380) * (0.5 + v); sparks.push({ x: h.x, y: h.y, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, life: 1, hue: h.hue }) }
+}
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  map.s = Math.min(H, W * 3 / 4) * 0.95; map.ox = (W - map.s * 4 / 3) / 2; map.oy = (H - map.s) / 2
+  const tracked = track()
+  const P = (tracked && pts) ? pts : demoPose(a)
+  beatWave *= Math.exp(-a.dt * 3)
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(4,3,10,' + (0.25 + (1 - a.level) * 0.25) + ')'; g.fillRect(0, 0, W, H)
+  // skeleton ghost
+  if (skel.value > 0.01) {
+    g.strokeStyle = 'rgba(180,200,255,' + skel.value * 0.6 + ')'; g.lineWidth = 2 * (W / 1000 + 0.5); g.beginPath()
+    for (const [p, q] of BONES) { const A = toScreen(P[p]), B = toScreen(P[q]); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]) }
+    g.stroke()
+  }
+  const L = Math.round(len.value), u = W / 1000 + 0.5
+  g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'
+  for (let k = 0; k < 4; k++) {
+    const [x, y] = toScreen(P[LIMBS[k]]), tr = trails[k]
+    const baseHue = (k < 2 ? 20 : 280) + hueOff - a.bass * 30 + a.high * 140 + a.t * 6
+    tr.push({ x, y, hue: baseHue, w: 0.5 + a.bass * 1.5 })
+    while (tr.length > L) tr.shift()
+    if (a.onset && k < 2 && Math.random() < 0.6) burst(k, 6 + a.onsetStrength * 10, 0.3)
+    for (let i = 1; i < tr.length; i++) {
+      const p = tr[i - 1], q = tr[i], f = i / tr.length                      // 0 tail → 1 head
+      const wave = Math.max(0, 1 - Math.abs(f - (1 - beatWave)) * 6) * beatWave
+      const w = (style === 1 ? 2 : style === 2 ? 14 * f : 8) * q.w * width.value * u * (0.2 + f) * (1 + wave * 2)
+      const alpha = f * (0.35 + wave * 0.6)
+      if (style === 3) {                                                     // dotted pearls
+        if (i % 3) continue
+        g.fillStyle = 'hsla(' + q.hue + ',90%,' + (55 + wave * 30) + '%,' + alpha + ')'
+        g.beginPath(); g.arc(q.x, q.y, w * 0.8 + 1, 0, 6.283); g.fill(); continue
+      }
+      g.strokeStyle = 'hsla(' + (q.hue + f * 40) + ',90%,' + (50 + wave * 35) + '%,' + alpha + ')'
+      g.lineWidth = w
+      g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke()
+      if (style === 1) { g.lineWidth = w * 4; g.strokeStyle = 'hsla(' + q.hue + ',90%,50%,' + alpha * 0.15 + ')'; g.stroke() }
+    }
+    const h = tr[tr.length - 1]
+    g.fillStyle = 'hsla(' + h.hue + ',100%,80%,0.9)'; g.beginPath(); g.arc(h.x, h.y, (3 + a.bass * 6) * u, 0, 6.283); g.fill()
+  }
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i]; s.life -= a.dt * 1.2; if (s.life <= 0) { sparks.splice(i, 1); continue }
+    s.vx *= 0.96; s.vy = s.vy * 0.96 + 200 * a.dt; s.x += s.vx * a.dt; s.y += s.vy * a.dt
+    g.fillStyle = 'hsla(' + s.hue + ',100%,70%,' + s.life + ')'; g.fillRect(s.x - 1.5 * u, s.y - 1.5 * u, 3 * u, 3 * u)
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

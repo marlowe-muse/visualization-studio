@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spectrum Rose · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05, MIT): a rose curve r = cos(kθ) whose petal count k steps with the bar and whose
+   petals are inflated by the spectrum; old frames fade and rotate a little each beat, so it blooms. Each pad
+   picks a petal count (pads 1–16 → k = 2…17) and throws a bloom. */
+const meta = { try: 'Each pad picks how many petals the rose has and throws a bloom; the bass inflates it, the beat turns it.', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+let k = 5, bloom = 0, rot = 0, rotTarget = 0
+const kit = VizKit.create({ slug: 'spectrum-rose', title: 'Spectrum Rose', info: meta, onHit(i, v) { k = i + 2; bloom = v }, onBeat() { rotTarget += Math.PI / k / 2 } })
+const fade = kit.param({ id: 'fade', label: 'Trails', min: 0.02, max: 0.4, value: 0.1 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5); const W = c.width, H = c.height, R = Math.min(W, H) * 0.42
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(4,2,10,' + fade.value + ')'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  bloom *= Math.exp(-a.dt * 3); rot += (rotTarget - rot) * Math.min(1, a.dt * 6)
+  const layers = 3
+  for (let L = 0; L < layers; L++) {
+    g.beginPath()
+    const kk = k + L * 0.5
+    for (let s = 0; s <= 720; s++) {
+      const th = s / 720 * Math.PI * 2 * (kk % 1 ? 2 : 1)
+      const bin = Math.floor((Math.abs(Math.sin(th * 1.5)) * 0.5) * a.bins * 0.5)
+      const sp = a.freqF[bin] || 0
+      const r = R * (0.25 + 0.75 * Math.abs(Math.cos(kk * th))) * (0.55 + sp * 0.5 + a.bass * 0.25 + bloom * 0.3) * (1 - L * 0.18)
+      const x = W / 2 + r * Math.cos(th + rot + L * 0.2), y = H / 2 + r * Math.sin(th + rot + L * 0.2)
+      if (s) g.lineTo(x, y); else g.moveTo(x, y)
+    }
+    g.strokeStyle = VizKit.util.hsl(a.t * 20 + L * 70 + a.high * 90, 90, 55 + bloom * 20); g.lineWidth = (1.5 + a.mid * 2) * (W / 1000 + 0.6); g.stroke()
+  }
+})
+</script></body></html>

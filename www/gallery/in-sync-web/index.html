@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>In-Sync Web · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* In-Sync Web — Eco original (2026-11-05), MIT, sellable. For partner and group play: each of the 16 pads is a
+   PERSON (a light in a ring). Share the Mikro or the keyboard: whenever two people hit within a 1/16 note of
+   each other, a thread forms between them, and every time they land together again it grows thicker and
+   brighter; threads slowly fade if a pair stops meeting. People who also land ON the beat glow gold. Over a
+   session the screen shows the group's web of timing — who is locked with whom. The music sits in the middle
+   as a heart that pulses on the beat, and the music's own onsets count as a "person" too, so a solo player
+   can practise locking in with the track (a thread from you to the heart). */
+const meta = { try: 'Pads are people: two players (or more) each take some pads; whenever two hits land within a 1/16 note, a thread forms between those pads and thickens each time they meet again; hits on the beat glow gold. Solo: play with the music and watch your thread to the heart in the middle grow.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const N = 16, HEART = 16
+const ppl = []; for (let i = 0; i < N; i++) ppl.push({ last: -9, glow: 0, gold: 0, hits: 0 })
+const bonds = new Map()
+let heartLast = -9, heartGlow = 0, tNow = 0, beatLen = 0.5, phaseNow = 0
+const kit = VizKit.create({ slug: 'in-sync-web', title: 'In-Sync Web', info: meta, onHit(i) { hit(i) } })
+const win = kit.param({ id: 'win', label: 'Together window', options: ['1/16', '1/32', '1/8'], value: 0 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+function key(a, b) { return a < b ? a * 100 + b : b * 100 + a }
+function bond(a, b) { const k = key(a, b); const B = bonds.get(k) || { s: 0, flash: 0 }; B.s = Math.min(1, B.s + 0.12); B.flash = 1; bonds.set(k, B) }
+function hit(i) {
+  const W = beatLen / [4, 8, 2][win.value]
+  const p = ppl[i]; p.last = tNow; p.glow = 1; p.hits++
+  const off = Math.min(phaseNow, 1 - phaseNow) * beatLen; if (off < W) p.gold = 1
+  for (let j = 0; j < N; j++) if (j !== i && tNow - ppl[j].last < W) bond(i, j)
+  if (tNow - heartLast < W) bond(i, HEART)
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2, cy = H / 2
+  tNow = a.t; beatLen = 60 / a.bpm; phaseNow = a.phase
+  if (a.onset) { heartLast = a.t; heartGlow = 1; const Wn = beatLen / [4, 8, 2][win.value]; for (let j = 0; j < N; j++) if (a.t - ppl[j].last < Wn) bond(j, HEART) }
+  heartGlow = Math.max(heartGlow * Math.exp(-a.dt * 5), Math.pow(1 - a.phase, 4) * 0.6)
+  for (const [k, B] of bonds) { B.s -= a.dt * 0.004; B.flash *= Math.exp(-a.dt * 3); if (B.s <= 0) bonds.delete(k) }
+  g.fillStyle = 'rgba(6,5,12,0.5)'; g.fillRect(0, 0, W, H)
+  const R = M * 0.38
+  const pos = i => i === HEART ? [cx, cy] : [cx + Math.cos(-Math.PI / 2 + i / N * 6.283) * R, cy + Math.sin(-Math.PI / 2 + i / N * 6.283) * R]
+  g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'
+  for (const [k, B] of bonds) {
+    const a1 = Math.floor(k / 100), b1 = k % 100, A = pos(a1), Bp = pos(b1), hue = b1 === HEART || a1 === HEART ? 45 : (a1 * 22 + b1 * 22) / 2 % 360
+    g.strokeStyle = 'hsla(' + hue + ',90%,' + (55 + B.flash * 30) + '%,' + (0.15 + B.s * 0.6 + B.flash * 0.3) + ')'; g.lineWidth = (1 + B.s * 9 + B.flash * 4) * u
+    g.beginPath(); g.moveTo(A[0], A[1]); g.quadraticCurveTo(cx + (A[0] + Bp[0] - 2 * cx) * 0.15, cy + (A[1] + Bp[1] - 2 * cy) * 0.15, Bp[0], Bp[1]); g.stroke()
+  }
+  for (let i = 0; i < N; i++) {
+    const p = ppl[i], [x, y] = pos(i); p.glow *= Math.exp(-a.dt * 4); p.gold *= Math.exp(-a.dt * 2)
+    const hue = p.gold > 0.1 ? 45 : i * 22.5, r = (10 + p.glow * 12 + Math.min(10, p.hits * 0.2)) * u
+    const gr = g.createRadialGradient(x, y, 0, x, y, r * 2.2); gr.addColorStop(0, 'hsla(' + hue + ',90%,' + (60 + p.glow * 30) + '%,' + (0.35 + p.glow * 0.65) + ')'); gr.addColorStop(1, 'hsla(' + hue + ',90%,50%,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * 2.2, 0, 6.283); g.fill()
+  }
+  const hr = M * (0.06 + heartGlow * 0.04 + a.bass * 0.02)
+  const hg = g.createRadialGradient(cx, cy, 0, cx, cy, hr * 2); hg.addColorStop(0, 'rgba(255,220,150,' + (0.4 + heartGlow * 0.6) + ')'); hg.addColorStop(1, 'rgba(255,150,80,0)')
+  g.fillStyle = hg; g.beginPath(); g.arc(cx, cy, hr * 2, 0, 6.283); g.fill()
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(255,255,255,0.75)'; g.font = Math.round(M * 0.024) + 'px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'
+  for (let i = 0; i < N; i++) { const [x, y] = pos(i), lx = cx + (x - cx) * 1.14, ly = cy + (y - cy) * 1.14; g.fillText(VizKit.PAD_LABELS[i], lx, ly) }
+  g.fillStyle = 'rgba(255,255,255,0.4)'; g.fillText(bonds.size + ' threads', cx, H * 0.96)
+})
+</script></body></html>

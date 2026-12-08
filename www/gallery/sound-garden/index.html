@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sound Garden · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Sound Garden — Eco original (2026-11-05), MIT, sellable.
+   A night garden where every flower listens to one frequency band: low bands are big slow blooms at the
+   back-left, highs are small quick flowers. A flower opens with its band's energy (slow to open, slower to
+   close, like a real petal) and folds shut in quiet; every beat the open ones breathe; stems sway with the
+   mids, fireflies come out with the highs. Pads 1–16 each wake one row of the garden: a full bloom and a
+   puff of pollen that drifts up. */
+const meta = { try: 'Watch each flower open with its own band of the music and fold shut in the quiet parts (try a song with a breakdown). Pads wake a group of flowers with a full bloom and a puff of pollen.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const pollen = [], flies = []
+const kit = VizKit.create({ slug: 'sound-garden', title: 'Sound Garden', info: meta,
+  onHit(i, v) { for (const f of flowers) if (f.pad === i) { f.kick = Math.max(f.kick, v); puff(f, 14 + v * 20) } },
+  onBeat() { breath = 1 } })
+let breath = 0
+const nFl = kit.param({ id: 'n', label: 'Flowers', min: 12, max: 48, step: 1, value: 32, onChange: () => { flowers.length = 0 } })
+const sens = kit.param({ id: 'sens', label: 'Sensitivity', min: 0.4, max: 2.5, value: 1.1 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const flowers = []
+function plant() {
+  flowers.length = 0
+  const n = nFl.value | 0
+  for (let k = 0; k < n; k++) {
+    const band = k / (n - 1)                                  // 0 low → 1 high
+    const depth = Math.random()
+    flowers.push({ band, x: 0.04 + 0.92 * ((k * 0.618 + Math.random() * 0.2) % 1), depth, petals: 5 + ((band * 7) | 0) + (Math.random() < 0.3 ? 3 : 0),
+      hue: (330 + band * 250 + Math.random() * 20) % 360, size: 1.4 - band * 0.8, open: 0, kick: 0, sway: Math.random() * 6.28, pad: k % 16, stemH: 0.25 + (1 - band) * 0.25 + Math.random() * 0.12 })
+  }
+  flowers.sort((p, q) => q.depth - p.depth)
+}
+for (let k = 0; k < 40; k++) flies.push({ x: Math.random(), y: 0.3 + Math.random() * 0.5, p: Math.random() * 6.28, s: 0.5 + Math.random() })
+function puff(f, n) { if (f.hx == null) return; for (let k = 0; k < n && pollen.length < 500; k++) pollen.push({ x: f.hx, y: f.hy, vx: (Math.random() - 0.5) * 60, vy: -30 - Math.random() * 70, life: 1, hue: f.hue }) }
+function bandEnergy(a, band) {
+  const nb = a.freq.length, lo = Math.floor(Math.pow(band, 2.2) * nb * 0.7) + 1, hi = Math.max(lo + 1, Math.floor(Math.pow(band + 0.04, 2.2) * nb * 0.7) + 2)
+  let s = 0; for (let i = lo; i < hi; i++) s += a.freq[i]; return s / (hi - lo) / 255
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  if (!flowers.length) plant()
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700
+  breath *= Math.exp(-a.dt * 4)
+  g.globalCompositeOperation = 'source-over'
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#04061a'); sky.addColorStop(0.7, '#0b1426'); sky.addColorStop(1, '#050a08')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  // moon breathes with the level
+  g.fillStyle = 'rgba(240,235,210,' + (0.25 + a.level * 0.4) + ')'; g.beginPath(); g.arc(W * 0.82, H * 0.17, (28 + a.bass * 10) * u, 0, 6.283); g.fill()
+  // ground
+  g.fillStyle = '#06100a'; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += W / 20) g.lineTo(x, H * 0.86 + Math.sin(x / W * 7) * H * 0.02); g.lineTo(W, H); g.fill()
+  const T = a.t, swayAmt = 0.04 + a.mid * 0.12
+  for (const f of flowers) {
+    const e = Math.min(1, bandEnergy(a, f.band) * sens.value * 1.6)
+    const target = Math.max(e > 0.18 ? (e - 0.18) / 0.6 : 0, f.kick)
+    f.open += (target - f.open) * Math.min(1, a.dt * (target > f.open ? 3 : 0.8))
+    f.kick *= Math.exp(-a.dt * 1.5)
+    const sc = (0.55 + (1 - f.depth) * 0.6) * u, bx = f.x * W, by = H * (0.86 + (1 - f.depth) * 0.12)
+    const sw = Math.sin(T * (0.8 + f.band) + f.sway) * swayAmt
+    const len = f.stemH * H * (0.55 + (1 - f.depth) * 0.45)
+    const hx = bx + Math.sin(sw) * len, hy = by - Math.cos(sw) * len
+    f.hx = hx; f.hy = hy
+    g.strokeStyle = 'hsl(130,40%,' + (14 + (1 - f.depth) * 10) + '%)'; g.lineWidth = 3 * sc
+    g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(bx + Math.sin(sw) * len * 0.3, by - len * 0.6, hx, hy); g.stroke()
+    // leaf
+    g.fillStyle = 'hsl(130,40%,16%)'; g.beginPath(); g.ellipse(bx + Math.sin(sw) * len * 0.3 + 8 * sc, by - len * 0.4, 12 * sc, 4 * sc, -0.6, 0, 6.283); g.fill()
+    const o = f.open, R = (14 + 26 * f.size) * sc * (0.35 + o * 0.85) * (1 + breath * o * 0.12)
+    const spread = 0.15 + o * 0.85, rot = T * 0.1 * (f.band - 0.5)
+    g.globalCompositeOperation = o > 0.3 ? 'lighter' : 'source-over'
+    for (let k = 0; k < f.petals; k++) {
+      // closed: petals point up together (a bud); open: fanned all around
+      const ang = rot + (k / f.petals - 0.5) * Math.PI * 2 * spread - Math.PI / 2
+      g.fillStyle = 'hsla(' + (f.hue + k * 3) + ',' + (60 + o * 35) + '%,' + (22 + o * 40) + '%,' + (0.55 + o * 0.35) + ')'
+      g.beginPath(); g.ellipse(hx + Math.cos(ang) * R * 0.5, hy + Math.sin(ang) * R * 0.5, R * 0.55, R * 0.2 * (0.6 + o * 0.6), ang, 0, 6.283); g.fill()
+    }
+    g.fillStyle = 'hsla(' + (f.hue + 180) % 360 + ',90%,' + (40 + o * 40) + '%,1)'; g.beginPath(); g.arc(hx, hy, R * 0.14 + 1, 0, 6.283); g.fill()
+    if (o > 0.6 && a.onset && Math.random() < 0.15) puff(f, 3)
+    g.globalCompositeOperation = 'source-over'
+  }
+  g.globalCompositeOperation = 'lighter'
+  for (const fl of flies) {
+    const b = Math.max(0, Math.sin(T * 2 * fl.s + fl.p)) * a.high
+    if (b < 0.05) continue
+    const x = (fl.x + Math.sin(T * 0.2 * fl.s + fl.p) * 0.05) * W, y = (fl.y + Math.cos(T * 0.3 * fl.s + fl.p) * 0.04) * H
+    g.fillStyle = 'rgba(220,255,140,' + b + ')'; g.beginPath(); g.arc(x, y, (2 + b * 3) * u, 0, 6.283); g.fill()
+    g.fillStyle = 'rgba(200,255,120,' + b * 0.15 + ')'; g.beginPath(); g.arc(x, y, 12 * u, 0, 6.283); g.fill()
+  }
+  for (let i = pollen.length - 1; i >= 0; i--) {
+    const p = pollen[i]; p.life -= a.dt * 0.35; if (p.life <= 0) { pollen.splice(i, 1); continue }
+    p.vx += Math.sin(T * 2 + i) * 10 * a.dt; p.vy *= 0.99; p.x += p.vx * a.dt * u; p.y += p.vy * a.dt * u
+    g.fillStyle = 'hsla(' + p.hue + ',100%,80%,' + p.life + ')'; g.fillRect(p.x, p.y, 2.5 * u, 2.5 * u)
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

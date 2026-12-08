@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Silhouette Galaxy · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Silhouette Galaxy — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) gives your body shape; it becomes a
+   window into deep space: a drifting nebula coloured by the spectrum and a starfield warping out of your
+   chest, faster with the bass, a hyperspace jump on every beat. A soft cosmic rim outlines you so the
+   shape reads from across the room. No camera → the synthetic dancer is the window. Pads 1–4 nebula
+   palettes, 5 warp burst, 6 rim on/off, 7 inverse (space outside, you black), 8+ star density. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: your silhouette is a window into a moving nebula and a starfield that warps on the bass and jumps on every beat. Pads 1–4 palettes, 5 warp burst, 6 rim, 7 inverse.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const PALS = [[260, 320, 200], [180, 220, 140], [10, 40, 330], [120, 60, 190]]
+  let pal = 0, rim = true, inverse = false, warp = 0, nStars = 500
+  const kit = VizKit.create({ slug: 'silhouette-galaxy', title: 'Silhouette Galaxy', info: meta,
+    onHit(i, v) { if (i < 4) pal = i; else if (i === 4) warp = 2 * v; else if (i === 5) rim = !rim; else if (i === 6) inverse = !inverse; else nStars = 300 + (i - 7) * 150 },
+    onBeat() { warp = Math.max(warp, 0.8) } })
+  const thick = kit.param({ id: 'thick', label: 'Body thickness', min: 0.6, max: 1.8, value: 1.1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back, whole body in frame' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const mk = () => { const e = document.createElement('canvas'); return [e, e.getContext('2d')] }
+  const [mask, mg] = mk(), [space, sg] = mk(), [tmp, tg] = mk()
+  const stars = []
+  function star(r) { const an = Math.random() * 6.283; return { an, r: r == null ? Math.random() : r, s: 0.3 + Math.random(), h: Math.random() } }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.8), u = Math.min(W, H) / 700
+    const w2 = Math.max(8, W >> 1), h2 = Math.max(8, H >> 1)
+    for (const e of [mask, space, tmp]) if (e.width !== w2 || e.height !== h2) { e.width = w2; e.height = h2 }
+    cam.update(a)
+    const P = cam.pose
+    warp *= Math.exp(-a.dt * 3)
+    while (stars.length < nStars) stars.push(star()); stars.length = nStars
+    // mask (half resolution)
+    mg.clearRect(0, 0, w2, h2)
+    let cx = w2 / 2, cy = h2 / 2
+    if (P) {
+      const X = p => M.X(p) / 2, Y = p => M.Y(p) / 2, lw = M.fh / 2 * 0.085 * thick.value
+      mg.strokeStyle = mg.fillStyle = '#fff'; mg.lineCap = 'round'; mg.lineJoin = 'round'; mg.lineWidth = lw
+      mg.beginPath(); for (const [p, q] of EcoCam.BONES) { mg.moveTo(X(P[p]), Y(P[p])); mg.lineTo(X(P[q]), Y(P[q])) } mg.stroke()
+      mg.beginPath(); mg.moveTo(X(P[11]), Y(P[11])); mg.lineTo(X(P[12]), Y(P[12])); mg.lineTo(X(P[24]), Y(P[24])); mg.lineTo(X(P[23]), Y(P[23])); mg.closePath(); mg.fill(); mg.stroke()
+      mg.beginPath(); mg.arc(X(P[0]), Y(P[0]), lw * 1.15, 0, 6.283); mg.fill()
+      cx = (X(P[11]) + X(P[12])) / 2; cy = (Y(P[11]) + Y(P[23])) / 2
+    }
+    // space: nebula + warping stars, centred on the chest
+    const [h0, h1, h2c] = PALS[pal]
+    sg.globalCompositeOperation = 'source-over'; sg.fillStyle = 'rgba(2,2,10,0.3)'; sg.fillRect(0, 0, w2, h2)
+    sg.globalCompositeOperation = 'lighter'
+    for (let i = 0; i < 6; i++) {
+      const band = a.freqF[[3, 8, 20, 50, 120, 260][i]] || 0
+      const x = cx + Math.sin(a.t * (0.21 + i * 0.07) + i * 1.7) * w2 * 0.25, y = cy + Math.cos(a.t * (0.17 + i * 0.05) + i) * h2 * 0.25, r = h2 * (0.18 + band * 0.25)
+      const hue = [h0, h1, h2c][i % 3], rg = sg.createRadialGradient(x, y, 0, x, y, r)
+      rg.addColorStop(0, 'hsla(' + hue + ',90%,' + (40 + band * 30) + '%,' + (0.18 + band * 0.25) + ')'); rg.addColorStop(1, 'hsla(' + hue + ',90%,30%,0)')
+      sg.fillStyle = rg; sg.fillRect(x - r, y - r, r * 2, r * 2)
+    }
+    const R = Math.hypot(w2, h2) * 0.6, spd = (0.05 + a.bass * 0.25 + warp * 1.2) * a.dt * 3
+    sg.lineCap = 'round'
+    for (const s of stars) {
+      const r0 = s.r; s.r += spd * s.s * (0.2 + s.r)
+      if (s.r > 1) Object.assign(s, star(0.01))
+      const x0 = cx + Math.cos(s.an) * r0 * R, y0 = cy + Math.sin(s.an) * r0 * R, x1 = cx + Math.cos(s.an) * s.r * R, y1 = cy + Math.sin(s.an) * s.r * R
+      sg.strokeStyle = 'hsla(' + (h1 + s.h * 60) + ',60%,' + (70 + s.r * 25) + '%,' + Math.min(1, s.r * 2) + ')'; sg.lineWidth = (0.6 + s.r * 1.8) * (1 + a.high)
+      sg.beginPath(); sg.moveTo(x0, y0); sg.lineTo(x1 + 0.3, y1); sg.stroke()
+    }
+    // compose
+    tg.globalCompositeOperation = 'copy'; tg.drawImage(space, 0, 0)
+    tg.globalCompositeOperation = inverse ? 'destination-out' : 'destination-in'; tg.drawImage(mask, 0, 0)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = '#020208'; g.fillRect(0, 0, W, H)
+    if (inverse) { g.drawImage(tmp, 0, 0, W, H) }
+    else {
+      g.globalAlpha = 0.18; g.drawImage(space, 0, 0, W, H); g.globalAlpha = 1                  // faint space around you
+      if (rim && P) {                                                                          // cosmic rim: tinted, enlarged mask
+        mg.globalCompositeOperation = 'source-in'; mg.fillStyle = 'hsl(' + (h0 + a.t * 10) + ',90%,' + (55 + a.bass * 20) + '%)'; mg.fillRect(0, 0, w2, h2); mg.globalCompositeOperation = 'source-over'
+        g.globalCompositeOperation = 'lighter'
+        for (const [s, al] of [[1.06, 0.35], [1.14, 0.15]]) { g.globalAlpha = al * (0.7 + a.bass * 0.6 + warp * 0.3); const ccx = cx * 2, ccy = cy * 2; g.drawImage(mask, ccx - ccx * s, ccy - ccy * s, W * s, H * s) }
+        g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'
+        g.fillStyle = '#000'; g.globalCompositeOperation = 'source-over'
+      }
+      g.drawImage(tmp, 0, 0, W, H)
+    }
+  })
+})()
+</script></body></html>

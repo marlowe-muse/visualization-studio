@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stained Glass Pulse · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Stained Glass Pulse — Eco original, 2026-11-06, MIT.
+   A cathedral stained-glass window lit from behind by the music: jewel-coloured panes (Voronoi cells) held in dark
+   lead cames, inside a pointed lancet arch, a rose window, a triptych or the whole wall. Every pane listens to its
+   own frequency band and glows when it sounds; each beat pulses the light behind the glass, a slow "sun" drifts
+   across behind it, and the coloured light spills onto the stone floor. Pads 1–4 glass (jewel / Chartres blue /
+   amber-gold / modern), 5–8 window (lancet / rose / triptych / full wall), 9–12 move the sun, 13–16 radiance flash. */
+const info = { try: 'A stained-glass window lit from behind by the music: each pane glows with its own band, beats pulse the light. A S D F glass colours, G H J K window shape, L ; Q W move the sun, E R T Y radiance flash.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let glass = 0, win = 0, sunX = 0, sunT = 0, pulse = 0, flash = 0
+const kit = VizKit.create({ slug: 'stained-glass-pulse', title: 'Stained Glass Pulse', info, onHit(i, v) {
+  if (i < 4) glass = i; else if (i < 8) win = i - 4; else if (i < 12) sunT = [-.6, -.2, .2, .6][i - 8]; else flash = 1
+}, onBeat() { pulse = 1 } })
+const UNI = 'uniform float uGlass,uWin,uSun,uPulse,uFlash;'
+const FRAG = `
+vec2 h22(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+vec3 vor(vec2 x){ // returns (edge distance, cell hash, cell hash2)
+  vec2 n=floor(x),f=fract(x); vec2 mg,mr; float md=8.;
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 g=vec2(float(i),float(j));vec2 o=h22(n+g);vec2 r=g+o-f;float d=dot(r,r);if(d<md){md=d;mr=r;mg=g;}}
+  md=8.;
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 g=mg+vec2(float(i),float(j));vec2 o=h22(n+g);vec2 r=g+o-f;if(dot(mr-r,mr-r)>1e-5)md=min(md,dot(.5*(mr+r),normalize(r-mr)));}
+  vec2 id=h22(n+mg);
+  return vec3(md,id);
+}
+vec3 glassCol(float h){
+  float G=floor(uGlass+.5);
+  if(G<.5){ return h<.25?vec3(.8,.05,.1):h<.5?vec3(.05,.2,.8):h<.7?vec3(.95,.7,.05):h<.85?vec3(.05,.55,.2):vec3(.5,.1,.6); }
+  if(G<1.5){ return h<.6?vec3(.05,.15,.75)*(.7+h*.5):h<.8?vec3(.75,.08,.1):vec3(.9,.8,.4); }
+  if(G<2.5){ return mix(vec3(1.,.55,.1),vec3(1.,.9,.4),h)*(h<.15?.4:1.); }
+  return .55+.45*cos(6.28*(h+vec3(0.,.33,.67)));
+}
+float archMask(vec2 p,float w,float h){ // pointed lancet arch: rectangle + two circle arcs
+  float body=max(abs(p.x)-w,-p.y-h);
+  float topD=max(length(p-vec2(-w,0.))-2.*w,length(p-vec2(w,0.))-2.*w);
+  return p.y>0.?max(topD,-p.y):max(body,p.y);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float W=floor(uWin+.5);
+  // window mask (negative = inside glass)
+  float m;
+  if(W<.5){ m=archMask(uv-vec2(0.,.0),.22,.42); }
+  else if(W<1.5){ m=length(uv-vec2(0.,.03))-.44; }
+  else if(W<2.5){ m=min(archMask(uv,.13,.4),min(archMask(uv-vec2(-.34,-.06),.1,.32),archMask(uv-vec2(.34,-.06),.1,.32))); }
+  else { m=-1.; }
+  // pane layout: radial for the rose, otherwise vertical-ish cells
+  vec2 q=uv*vec2(7.,5.5);
+  if(W>.5&&W<1.5){ float r=length(uv),a=atan(uv.y,uv.x); q=vec2(a*3.82,r*9.); }
+  vec3 v=vor(q);
+  float lead=smoothstep(.04,.09,v.x);
+  float band=v.y;
+  float spec=texture2D(iSpectrum,vec2(.02+band*.7,.25)).r;
+  // backlight: sun spot behind the glass + beat pulse
+  float sun=exp(-length(uv-vec2(uSun,.25))*2.2)*.9+.25;
+  float light=sun*(.35+spec*1.3)*(1.+uPulse*.5+uFlash*1.5)*(.8+iBass*.4);
+  vec3 g=glassCol(v.z)*light;
+  g*=.85+.15*fract(sin(dot(floor(fc*.5),vec2(12.9,78.2)))*43758.5); // seedy glass texture
+  vec3 col=g*lead;
+  // stone wall outside the window, lit by the spill
+  vec3 stone=vec3(.06,.055,.05)*(.7+.3*fract(sin(dot(floor(uv*vec2(6.,12.)+vec2(0.,0.)),vec2(1.,57.)))*43758.));
+  float inside=step(m,0.);
+  float frame=smoothstep(.0,.02,abs(m))*1.;
+  col=mix(stone+glassCol(fract(uv.x*2.))*.06*(1.+uPulse)*exp(-abs(m)*4.),col,inside);
+  col*=mix(.2,1.,frame);
+  // god-ray spill downwards onto the floor
+  if(uv.y<-.35){ vec2 sp=vec2(uv.x*.9,(uv.y+.35)*-3.); vec3 vv=vor(sp*vec2(5.,2.)); col+=glassCol(vv.z)*.12*smoothstep(.0,.15,uv.y+.5)*(1.+uPulse)*(.3+spec); }
+  col=1.-exp(-col*1.5);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  sunX += (sunT + Math.sin(a.t * .07) * .2 - sunX) * Math.min(1, a.dt * 1.2)
+  pulse *= Math.exp(-a.dt * 4); flash *= Math.exp(-a.dt * 3)
+  sh.draw(a, { uGlass: glass, uWin: win, uSun: sunX, uPulse: pulse, uFlash: flash })
+})
+</script></body></html>

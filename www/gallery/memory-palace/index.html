@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Memory Palace · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Memory Palace — Eco original (2026-11-05), MIT, sellable. The song as a building you walk through. Every
+   bar gets a fingerprint (the shape of its spectrum in 24 bands + its loudness). The first time a new kind of
+   bar arrives — a new SECTION — a new room is built onto the palace (its wallpaper, colour and pattern grown
+   from that fingerprint). When a section comes back (spectral similarity to a room it already knows), you
+   walk back into that room instead, and its visit rings grow. A glowing visitor walks the corridors, and the
+   path is drawn as you go, so after a song the map IS its form: verse–chorus–verse–chorus–bridge. The room
+   you are in breathes with the music. Pads 1–8 jump to room N (building it if needed), 9–16 light the path. */
+const meta = { try: 'Play a whole song with sections: each new section builds a room, a returning section walks you back into its room (visit rings grow), and the drawn path becomes the song\'s form. The demo loop stays in one room — use pads A–K to walk to rooms 1–8 yourself; Q–Y light up the path.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NB = 24
+const rooms = [], path = []
+let cur = -1, acc = null, lastBar = -1, pending = 0, walkT = 1, from = -1, pathGlow = 0
+const kit = VizKit.create({ slug: 'memory-palace', title: 'Memory Palace', info: meta,
+  onHit(i) { if (i < 8) { while (rooms.length <= i && rooms.length < 8) newRoom(randFp()); go(Math.min(i, rooms.length - 1)) } else pathGlow = 1 } })
+const sens = kit.param({ id: 'sens', label: 'New-room threshold', min: 0.7, max: 0.99, value: 0.9 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+function randFp() { const v = new Float32Array(NB); for (let b = 0; b < NB; b++) v[b] = Math.random(); return { v, e: Math.random() } }
+function sim(A, B) { let d = 0, na = 0, nb = 0; for (let b = 0; b < NB; b++) { d += A.v[b] * B.v[b]; na += A.v[b] ** 2; nb += B.v[b] ** 2 } return d / Math.sqrt(na * nb + 1e-9) * (1 - Math.min(0.5, Math.abs(A.e - B.e) * 1.5)) }
+function slotPos(k) { // spiral of grid cells
+  const P = [[0, 0], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [2, -1], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [-1, 2]]; return P[k % P.length]
+}
+function newRoom(fp) {
+  let hiB = 0, sum = 0; for (let b = 0; b < NB; b++) { sum += fp.v[b]; if (fp.v[b] > fp.v[hiB]) hiB = b }
+  rooms.push({ fp: { v: Float32Array.from(fp.v), e: fp.e }, visits: 0, hue: (hiB / NB * 300 + rooms.length * 47) % 360, pat: rooms.length % 4, pos: slotPos(rooms.length), glow: 0 })
+  return rooms.length - 1
+}
+function go(k) { if (k === cur) return; from = cur; cur = k; walkT = from < 0 ? 1 : 0; rooms[k].visits++; rooms[k].glow = 1; path.push(k); if (path.length > 200) path.shift() }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700
+  if (!acc) acc = { v: new Float32Array(NB), e: 0, n: 0 }
+  const n = a.freq.length
+  for (let b = 0; b < NB; b++) { const i0 = Math.floor(Math.pow(b / NB, 2) * n * 0.7) + 1, i1 = Math.floor(Math.pow((b + 1) / NB, 2) * n * 0.7) + 2; let s = 0; for (let i = i0; i < i1; i++) s += a.freq[i]; acc.v[b] += s / (i1 - i0) / 255 }
+  acc.e += a.level; acc.n++
+  if (a.bar !== lastBar) {
+    if (lastBar >= 0 && acc.n > 5) {
+      const fp = { v: acc.v.map(x => x / acc.n), e: acc.e / acc.n }
+      let best = -1, bs = 0; rooms.forEach((r, k) => { const s = sim(fp, r.fp); if (s > bs) { bs = s; best = k } })
+      if (best >= 0 && bs >= sens.value) { pending = 0; go(best); const r = rooms[best]; for (let b = 0; b < NB; b++) r.fp.v[b] += (fp.v[b] - r.fp.v[b]) * 0.2; r.fp.e += (fp.e - r.fp.e) * 0.2 }
+      else if (++pending >= 2 || cur < 0) { pending = 0; if (rooms.length < 16) go(newRoom(fp)); else if (best >= 0) go(best) }
+    }
+    lastBar = a.bar; acc = { v: new Float32Array(NB), e: 0, n: 0 }
+  }
+  walkT = Math.min(1, walkT + a.dt * (a.bpm / 60) / 2)
+  pathGlow *= Math.exp(-a.dt * 1.5)
+  g.fillStyle = '#0a0806'; g.fillRect(0, 0, W, H)
+  // map layout: cells around the centre
+  const cell = M * 0.2, ox = W / 2 - cell * 0.5, oy = H / 2 - cell * 0.4
+  const C = r => [ox + r.pos[0] * cell + cell / 2, oy + r.pos[1] * cell + cell / 2]
+  // corridors (the path so far)
+  g.lineCap = 'round'
+  for (let k = 1; k < path.length; k++) {
+    const A = C(rooms[path[k - 1]]), B = C(rooms[path[k]]), f = k / path.length
+    g.strokeStyle = 'rgba(255,220,170,' + (0.1 + f * 0.35 + pathGlow * 0.4) + ')'; g.lineWidth = (2 + f * 3) * u
+    const bend = ((k * 37) % 7 - 3) * 4 * u
+    g.beginPath(); g.moveTo(A[0], A[1]); g.quadraticCurveTo((A[0] + B[0]) / 2 + bend, (A[1] + B[1]) / 2 - bend, B[0], B[1]); g.stroke()
+  }
+  // rooms
+  rooms.forEach((r, k) => {
+    const [x, y] = C(r), here = k === cur, s = cell * 0.82 * (here ? 1 + Math.pow(1 - a.phase, 3) * a.bass * 0.06 : 1)
+    r.glow *= Math.exp(-a.dt)
+    g.save(); g.beginPath(); g.rect(x - s / 2, y - s / 2, s, s); g.clip()
+    g.fillStyle = 'hsl(' + r.hue + ',' + (here ? 45 : 20) + '%,' + (here ? 16 + a.level * 10 : 9) + '%)'; g.fillRect(x - s / 2, y - s / 2, s, s)
+    // wallpaper grown from the fingerprint
+    g.strokeStyle = 'hsla(' + (r.hue + 40) + ',70%,' + (here ? 60 : 35) + '%,' + (here ? 0.6 : 0.3) + ')'; g.lineWidth = 1.2 * u
+    const t = here ? a.t : 0
+    g.beginPath()
+    for (let b = 0; b < NB; b++) {
+      const v = r.fp.v[b], px = x - s / 2 + (b + 0.5) / NB * s
+      if (r.pat === 0) { g.moveTo(px, y + s / 2); g.lineTo(px, y + s / 2 - v * s * (here ? 0.6 + a.freq[b * 8 + 2] / 255 * 0.5 : 0.8)) }
+      else if (r.pat === 1) { const rr = (b + 1) / NB * s * 0.48; g.moveTo(x + rr, y); g.arc(x, y, rr * (0.6 + v * 0.4), t * (b % 2 ? 0.3 : -0.3), t * (b % 2 ? 0.3 : -0.3) + v * 6) }
+      else if (r.pat === 2) { const A = b / NB * Math.PI * 2 + t * 0.2; g.moveTo(x, y); g.lineTo(x + Math.cos(A) * s * 0.5 * (0.3 + v), y + Math.sin(A) * s * 0.5 * (0.3 + v)) }
+      else { for (let q = 0; q < 3; q++) { const py = y - s / 2 + ((b * 7 + q * 11) % NB + 0.5) / NB * s; g.moveTo(px - v * 6 * u, py); g.lineTo(px + v * 6 * u, py) } }
+    }
+    g.stroke(); g.restore()
+    g.strokeStyle = here ? 'rgba(255,240,210,0.9)' : 'rgba(200,180,150,0.35)'; g.lineWidth = (here ? 3 : 1.5) * u; g.strokeRect(x - s / 2, y - s / 2, s, s)
+    // visit rings
+    for (let v = 0; v < Math.min(8, r.visits); v++) { g.strokeStyle = 'hsla(' + r.hue + ',80%,70%,' + (0.5 - v * 0.05 + r.glow * 0.4) + ')'; g.lineWidth = 1.2 * u; g.beginPath(); g.arc(x + s / 2 - 12 * u, y - s / 2 + 12 * u, (3 + v * 2.2) * u, 0, 6.283); g.stroke() }
+    g.fillStyle = 'rgba(255,240,220,0.8)'; g.font = Math.round(M * 0.024) + 'px Georgia, serif'; g.textAlign = 'left'
+    g.fillText(String.fromCharCode(65 + k) + (r.visits > 1 ? ' ×' + r.visits : ''), x - s / 2 + 6 * u, y + s / 2 - 8 * u)
+  })
+  // the visitor walks the corridor
+  if (cur >= 0) {
+    const B = C(rooms[cur]), A = from >= 0 ? C(rooms[from]) : B, e = walkT * walkT * (3 - 2 * walkT)
+    const x = A[0] + (B[0] - A[0]) * e, y = A[1] + (B[1] - A[1]) * e
+    const gr = g.createRadialGradient(x, y, 0, x, y, 22 * u); gr.addColorStop(0, 'rgba(255,250,230,1)'); gr.addColorStop(1, 'rgba(255,200,120,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, 22 * u, 0, 6.283); g.fill()
+  }
+  g.fillStyle = 'rgba(255,240,220,0.55)'; g.font = Math.round(M * 0.026) + 'px Georgia, serif'; g.textAlign = 'center'
+  g.fillText('form: ' + path.slice(-16).map(k => String.fromCharCode(65 + k)).join(' '), W / 2, H * 0.93)
+})
+</script></body></html>

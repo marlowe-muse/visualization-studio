@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lava Lamp 3D · Visualizer Lab Gallery</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three/three.module.js" } }</script></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Lava Lamp 3D (2026-11-05) — a big glass lava lamp glowing in a dark room. The wax is real 3D metaballs (marching
+   cubes): blobs warm at the bottom pool, stretch, rise, merge and sink again on slow convection loops; the bass
+   swells the wax, every beat squeezes it, louder music heats the lamp so the wax moves faster. Ten blobs, one per
+   band. Own code by Eco (MIT) using three.js r187 and its MarchingCubes addon (MIT, three.js authors), vendored. */
+import * as THREE from '../vendor/three/three.module.js'
+import { MarchingCubes } from '../vendor/three/addons/objects/MarchingCubes.js'
+const meta = { try: 'A big lava lamp: ten wax blobs (one per band) rise, merge and sink; bass swells the wax, the beat squeezes it, louder music heats it up. Pads A–K launch a blob from the pool, L ; Q wax/liquid colours, W–Y heat surge.', origin: 'Lava lamp (Edward Craven Walker, 1963) as 3D metaballs via the three.js MarchingCubes addon', author: 'Eco (uses three.js + MarchingCubes addon by three.js authors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js/blob/dev/examples/jsm/objects/MarchingCubes.js' }
+const THEMES = [[0xff4a1c, 0xffb000, 0x2a0a30], [0x30ff9a, 0x00c8ff, 0x0a1a30], [0xff3cc8, 0x8a4dff, 0x10051a]]
+const NB = 10
+let theme = 0, heat = 0, squeeze = 0
+const launch = new Float32Array(NB), phase = new Float32Array(NB).map(() => Math.random() * 6.28)
+const kit = VizKit.create({ slug: 'lava-lamp-3d', title: 'Lava Lamp 3D', info: meta,
+  onHit(i, v) {
+    if (i < 8) { const b = (i * 3) % NB; launch[b] = 1; phase[b] = -Math.PI / 2 }
+    else if (i < 11) setTheme(i - 8)
+    else heat = Math.max(heat, v)
+  },
+  onBeat(n) { squeeze = n % 4 === 0 ? 1 : 0.5 } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100)
+const inner = new THREE.PointLight(0xff8040, 30, 0, 1.2); inner.position.set(0, -1.5, 0); scene.add(inner)
+scene.add(new THREE.AmbientLight(0x302030, 1))
+const key = new THREE.DirectionalLight(0xffffff, 0.8); key.position.set(2, 3, 4); scene.add(key)
+const waxMat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 60, specular: 0x664433, emissive: 0x220800 })
+const blob = new MarchingCubes(34, waxMat, false, true, 60000)
+blob.scale.set(1.1, 2.9, 1.1); blob.isolation = 80; scene.add(blob)
+// glass: fresnel shell + coloured liquid tint
+const GU = { uC: { value: new THREE.Color() }, uI: { value: 1 } }
+const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.25, 6.2, 48, 1, true), new THREE.ShaderMaterial({ uniforms: GU, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vY = position.y; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform vec3 uC; uniform float uI; varying vec3 vN; varying vec3 vV; varying float vY; void main(){ float f = pow(1. - abs(dot(normalize(vN), normalize(vV))), 2.); float hl = smoothstep(.9, 1., abs(dot(normalize(vN), normalize(vec3(.6, .2, .8))))); gl_FragColor = vec4(uC * (.08 + f * .5) * uI + vec3(.6) * hl * .25, 1.); }' }))
+glass.position.y = 0.1; scene.add(glass)
+const metal = new THREE.MeshStandardMaterial({ color: 0x8a8f99, metalness: 0.9, roughness: 0.3 })
+const base = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.9, 2.2, 40), metal); base.position.y = -4.1; scene.add(base)
+const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.78, 1.1, 40), metal); cap.position.y = 3.75; scene.add(cap)
+const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 48), new THREE.MeshLambertMaterial({ color: 0x141016 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -5.2; scene.add(floor)
+const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshBasicMaterial({ color: 0xff6020, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false })); glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = -5.18; scene.add(glowDisc)
+const waxA = new THREE.Color(), waxB = new THREE.Color(), bg = new THREE.Color(), tmp = new THREE.Color()
+function setTheme(k) { theme = k; const T = THEMES[k]; waxA.set(T[0]); waxB.set(T[1]); bg.set(T[2]); GU.uC.value.set(T[1]); inner.color.set(T[0]); glowDisc.material.color.set(T[0]) }
+setTheme(0)
+const level = new Float32Array(NB)
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.position.set(0, 0.2, w < h ? 19 : 14); camera.lookAt(0, -0.3, 0); camera.updateProjectionMatrix() }
+  const nb = a.freq.length
+  for (let b = 0; b < NB; b++) { const f0 = Math.floor(Math.pow(b / NB, 2) * nb * 0.6) + 1; let s = 0; for (let j = f0; j < f0 + 6; j++) s += a.freq[j]; s /= 6 * 255; level[b] += (s - level[b]) * Math.min(1, a.dt * 8) }
+  heat *= Math.exp(-a.dt * 0.6); squeeze *= Math.exp(-a.dt * 4)
+  const speed = 0.18 + a.level * 0.25 + heat * 0.6
+  blob.reset()
+  for (let b = 0; b < NB; b++) {
+    phase[b] += a.dt * speed * (0.6 + (b % 4) * 0.15) * (1 + launch[b]); launch[b] *= Math.exp(-a.dt * 0.5)
+    const yy = 0.5 + Math.sin(phase[b]) * 0.36                      // slow convection loop through the lamp height
+    const x = 0.5 + Math.sin(phase[b] * 0.7 + b * 2.1) * (0.1 + (1 - Math.abs(yy - 0.5)) * 0.08) * (1 - squeeze * 0.3)
+    const z = 0.5 + Math.cos(phase[b] * 0.6 + b * 1.3) * 0.1 * (1 - squeeze * 0.3)
+    const str = (0.32 + level[b] * level[b] * 0.55 + launch[b] * 0.2) * (1 + a.bass * 0.25)
+    tmp.copy(waxA).lerp(waxB, yy * 0.8)
+    blob.addBall(x, yy, z, str * 0.5, 12, tmp.clone())
+  }
+  blob.addPlaneY(1.6 + a.bass * 0.6, 12)
+  blob.update()
+  inner.intensity = 20 + a.level * 30 + squeeze * 20; GU.uI.value = 0.8 + a.bass * 0.6
+  glowDisc.material.opacity = 0.18 + a.level * 0.2
+  const sway = Math.sin(a.t * 0.1) * 0.5
+  camera.position.x = Math.sin(sway) * (w < h ? 19 : 14); camera.position.z = Math.cos(sway) * (w < h ? 19 : 14); camera.lookAt(0, -0.3, 0)
+  renderer.setClearColor(tmp.copy(bg).multiplyScalar(0.6 + a.level * 0.4)); renderer.render(scene, camera)
+})
+</script></body></html>

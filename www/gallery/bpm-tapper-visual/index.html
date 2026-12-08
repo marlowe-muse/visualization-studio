@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BPM Tapper · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* BPM Tapper — Eco original (2026-11-05), MIT, sellable. A session tool: tap any pad (or key A…Y) along with
+   the music and watch the beat grid lock in. Every tap is a dot on a scrolling timeline; from the tap
+   intervals (median, outliers dropped) it estimates the tempo and how steady you are; a ring fills as the
+   taps agree, and when it is confident it LOCKS: the grid snaps onto your taps, glows, and the lab BPM is
+   set (so every other gallery entry and the demo beat follow). The music's own onsets show as ticks under
+   the grid, so you can see whether the grid sits on the music. Pause tapping for 3 s to start over. */
+const meta = { try: 'Tap any pad with the music (4+ taps): the dots line up, the ring fills as your taps agree, and it locks — the grid snaps on, glows, and the lab BPM is set for every entry. Music onsets show as ticks under the grid. Stop for 3 s to start over.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let taps = [], est = 0, conf = 0, locked = false, lockFlash = 0, anchor = 0, period = 0.5
+const onsets = []
+const now = () => performance.now() / 1000
+const kit = VizKit.create({ slug: 'bpm-tapper-visual', title: 'BPM Tapper', info: meta, onHit() { tap() } })
+const auto = kit.param({ id: 'set', label: 'Set lab BPM on lock', options: ['Yes', 'No'], value: 0 })
+function tap() {
+  const t = now()
+  if (taps.length && t - taps[taps.length - 1] > 3) { taps = []; locked = false }
+  taps.push(t); if (taps.length > 12) taps.shift()
+  if (taps.length >= 3) {
+    const iv = []; for (let k = 1; k < taps.length; k++) iv.push(taps[k] - taps[k - 1])
+    const s = iv.slice().sort((a, b) => a - b), med = s[s.length >> 1]
+    const good = iv.filter(d => Math.abs(d - med) < med * 0.2), mean = good.reduce((a, b) => a + b, 0) / good.length
+    const sd = Math.sqrt(good.reduce((a, b) => a + (b - mean) ** 2, 0) / good.length)
+    est = 60 / mean; conf = Math.max(0, Math.min(1, 1 - (sd / mean) / 0.08)) * Math.min(1, good.length / 5)
+    period = mean
+    // anchor: average phase of the taps on that period
+    let sx = 0, sy = 0; for (const tt of taps) { const ph = tt / period * Math.PI * 2; sx += Math.cos(ph); sy += Math.sin(ph) } anchor = Math.atan2(sy, sx) / (Math.PI * 2) * period
+    if (!locked && conf > 0.7 && taps.length >= 4) { locked = true; lockFlash = 1; if (auto.value === 0) kit.setBpm(Math.round(est)); kit.notice('🔒 ' + Math.round(est) + ' BPM') }
+    else if (locked && auto.value === 0 && Math.abs(Math.round(est) - kit.bpm) >= 2 && conf > 0.7) kit.setBpm(Math.round(est))
+  }
+}
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, t = now()
+  if (a.onset) onsets.push({ t, s: a.onsetStrength }); while (onsets.length && onsets[0].t < t - 8) onsets.shift()
+  lockFlash *= Math.exp(-a.dt * 2)
+  const per = taps.length >= 3 ? period : 60 / a.bpm
+  const ph = (((t - anchor) / per) % 1 + 1) % 1
+  g.fillStyle = '#05060c'; g.fillRect(0, 0, W, H)
+  // big beat circle + confidence ring
+  const cx = W / 2, cy = H * 0.38, R = M * 0.18
+  const pulse = Math.pow(1 - ph, 4)
+  g.globalCompositeOperation = 'lighter'
+  const hue = locked ? 140 : 40
+  const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R * (1 + pulse * 0.25))
+  gr.addColorStop(0, 'hsla(' + hue + ',90%,' + (40 + pulse * 40) + '%,' + (0.3 + pulse * 0.6) + ')'); gr.addColorStop(1, 'hsla(' + hue + ',90%,40%,0)')
+  g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R * (1 + pulse * 0.25), 0, 6.283); g.fill()
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 8 * u; g.beginPath(); g.arc(cx, cy, R * 1.25, 0, 6.283); g.stroke()
+  g.strokeStyle = 'hsla(' + hue + ',90%,60%,0.9)'; g.beginPath(); g.arc(cx, cy, R * 1.25, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (taps.length >= 3 ? conf : 0)); g.stroke()
+  if (lockFlash > 0.02) { g.strokeStyle = 'hsla(140,100%,75%,' + lockFlash + ')'; g.lineWidth = 3 * u; g.beginPath(); g.arc(cx, cy, R * (1.3 + (1 - lockFlash) * 0.8), 0, 6.283); g.stroke() }
+  g.globalCompositeOperation = 'source-over'
+  g.textAlign = 'center'; g.textBaseline = 'middle'
+  g.fillStyle = '#fff'; g.font = '200 ' + Math.round(M * 0.11) + 'px system-ui, sans-serif'
+  g.fillText(taps.length >= 3 ? est.toFixed(1) : Math.round(a.bpm) + '', cx, cy)
+  g.fillStyle = 'rgba(255,255,255,0.55)'; g.font = Math.round(M * 0.03) + 'px system-ui, sans-serif'
+  g.fillText(locked ? 'locked · lab ' + Math.round(kit.bpm) + ' BPM' : taps.length ? 'keep tapping… (' + taps.length + ')' : 'tap any pad with the beat', cx, cy + R * 1.6)
+  // scrolling timeline: last 6 s, now at 80% across
+  const tx0 = W * 0.06, tw = W * 0.88, ty = H * 0.74, th = H * 0.12, span = 6, nowX = tx0 + tw * 0.8
+  const X = tt => nowX + (tt - t) / span * tw
+  g.fillStyle = 'rgba(255,255,255,0.03)'; g.fillRect(tx0, ty, tw, th)
+  // grid lines from the tapped clock
+  const k0 = Math.floor((t - span * 0.8 - anchor) / per), k1 = Math.ceil((t + span * 0.2 - anchor) / per)
+  for (let k = k0; k <= k1; k++) { const x = X(anchor + k * per); if (x < tx0 || x > tx0 + tw) continue; g.fillStyle = locked ? 'hsla(140,80%,60%,' + (0.5 + lockFlash * 0.5) + ')' : 'rgba(255,255,255,0.25)'; g.fillRect(x - 1, ty, 2, th) }
+  for (const o of onsets) { const x = X(o.t); if (x < tx0) continue; g.fillStyle = 'rgba(120,180,255,0.7)'; g.fillRect(x - 1, ty + th * 0.75, 2, th * 0.25 * Math.min(1.5, o.s)) }
+  for (const tt of taps) { const x = X(tt); if (x < tx0) continue; let off = ((tt - anchor) / per) % 1; if (off > 0.5) off -= 1; if (off < -0.5) off += 1; const ok = Math.abs(off) < 0.06; g.fillStyle = ok ? 'hsla(140,90%,65%,1)' : 'hsla(30,90%,60%,1)'; g.beginPath(); g.arc(x, ty + th * 0.4, 6 * u, 0, 6.283); g.fill() }
+  g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(nowX - 1, ty - 6 * u, 2, th + 12 * u)
+  g.fillStyle = 'rgba(255,255,255,0.4)'; g.font = Math.round(M * 0.022) + 'px system-ui'; g.textAlign = 'left'
+  g.fillText('● your taps   ▮ beat grid   ▪ music onsets', tx0, ty + th + 18 * u)
+})
+</script></body></html>

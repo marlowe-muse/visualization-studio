@@ -1,0 +1,19 @@
+{
+ "name": "Light Saber Limbs",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and swing your arms and kick: forearms and shins become light blades with swept trails that hum on the beat; crossing two blades throws clash sparks. No camera: the synthetic dancer duels the air. Pads 1–4 colour sets, 5 legs on/off, 6 longer, 7 double-ended, 8 trails.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "light-blades",
+  "trails",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

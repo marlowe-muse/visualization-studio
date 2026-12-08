@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Build &amp; Drop · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05, MIT): reads the arc of a dance track. A slow energy average vs a fast one tells
+   "breakdown" (energy fell), "build" (energy rising after a breakdown) and "the drop" (a jump back above the slow
+   average). Breakdown = particles gather into a slowly breathing seed; build = they spiral tighter and brighter,
+   faster; the drop = the seed explodes outward and the colours change. Pad A = a manual drop, S = a manual
+   breakdown, the rest burst a ring from the seed. Made for ecstatic-dance arcs. */
+const meta = { try: 'Play a full track: it gathers on the breakdown, winds tighter on the build and EXPLODES on the drop. Pad A forces a drop, S a breakdown.', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+const N = 2600, px = new Float32Array(N), py = new Float32Array(N), vx = new Float32Array(N), vy = new Float32Array(N), hue = new Float32Array(N)
+for (let i = 0; i < N; i++) { const a = Math.random() * 6.28, r = Math.random() * 0.8; px[i] = Math.cos(a) * r; py[i] = Math.sin(a) * r; hue[i] = Math.random() }
+let slow = 0.3, fast = 0.3, mode = 'flow', modeT = 0, low = 0, palette = 200, shock = 0
+const kit = VizKit.create({ slug: 'build-and-drop', title: 'Build & Drop', info: meta, onHit(i, v) { if (i === 0) drop(); else if (i === 1) { mode = 'breakdown'; modeT = 0 } else ring(v) } })
+const sens = kit.param({ id: 'sens', label: 'Drop sensitivity', min: 0.1, max: 0.6, value: 0.25 })
+function drop() { mode = 'drop'; modeT = 0; palette = (palette + 100 + Math.random() * 80) % 360; for (let i = 0; i < N; i++) { const d = Math.hypot(px[i], py[i]) + 1e-3, s = 1.2 + Math.random() * 2.2; vx[i] += px[i] / d * s; vy[i] += py[i] / d * s } shock = 1 }
+function ring(v) { for (let i = 0; i < N; i += 3) { const d = Math.hypot(px[i], py[i]) + 1e-3; vx[i] += px[i] / d * v * 0.8; vy[i] += py[i] / d * v * 0.8 } shock = Math.max(shock, v * 0.5) }
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5); const W = c.width, H = c.height, S = Math.min(W, H) * 0.5
+  const e = a.level * 0.5 + a.bass * 0.5
+  slow += (e - slow) * a.dt * 0.12; fast += (e - fast) * a.dt * 2.5; modeT += a.dt
+  if (mode !== 'breakdown' && mode !== 'build' && fast < slow - sens.value && modeT > 2) { mode = 'breakdown'; modeT = 0; low = fast }
+  if (mode === 'breakdown') { low = Math.min(low, fast); if (fast > low + 0.15 && modeT > 1.5) { mode = 'build'; modeT = 0 } }
+  if (mode === 'build' && (fast > slow + sens.value * 0.6 && a.onset || modeT > 40)) drop()
+  if (mode === 'drop' && modeT > 6) { mode = 'flow'; modeT = 0 }
+  shock *= Math.exp(-a.dt * 3)
+  g.fillStyle = mode === 'drop' ? 'rgba(0,0,0,.18)' : 'rgba(2,2,8,.28)'; g.fillRect(0, 0, W, H)
+  if (shock > 0.05) { g.fillStyle = 'hsla(' + palette + ',100%,80%,' + shock * 0.25 + ')'; g.fillRect(0, 0, W, H) }
+  const tight = mode === 'build' ? Math.min(1, modeT / 12) : 0
+  const pull = mode === 'breakdown' ? 1.6 : mode === 'build' ? 2.2 + tight * 4 : mode === 'drop' ? 0.15 : 0.6
+  const spin = mode === 'build' ? 1.5 + tight * 6 : mode === 'breakdown' ? 0.4 : 0.8 + a.mid
+  const breath = mode === 'breakdown' ? 0.12 + 0.05 * Math.sin(a.t * 1.5) : mode === 'build' ? 0.12 * (1 - tight * 0.7) : 0.45 + a.bass * 0.35
+  g.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < N; i++) {
+    const d = Math.hypot(px[i], py[i]) + 1e-4, tgt = breath * (0.4 + hue[i] * 0.9)
+    const f = (tgt - d) * pull
+    vx[i] += (px[i] / d * f - py[i] / d * spin * 0.3) * a.dt * 3; vy[i] += (py[i] / d * f + px[i] / d * spin * 0.3) * a.dt * 3
+    if (a.onset && mode === 'flow' && Math.random() < 0.08) { vx[i] += (Math.random() - .5) * 0.6; vy[i] += (Math.random() - .5) * 0.6 }
+    vx[i] *= Math.exp(-a.dt * 1.6); vy[i] *= Math.exp(-a.dt * 1.6); px[i] += vx[i] * a.dt; py[i] += vy[i] * a.dt
+    const L = mode === 'build' ? 50 + tight * 35 : mode === 'drop' ? 65 : 52
+    g.fillStyle = 'hsla(' + (palette + hue[i] * 70 + (mode === 'build' ? tight * 60 : 0)) + ',95%,' + L + '%,.8)'
+    const sz = (1.2 + (mode === 'drop' ? 1.5 : 0) + a.high * 1.2) * (W / 1300 + 0.5)
+    g.fillRect(W / 2 + px[i] * S, H / 2 + py[i] * S, sz, sz)
+  }
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = '#ffffff66'; g.font = Math.round(H / 40) + 'px system-ui'; g.textAlign = 'left'
+  g.fillText(mode === 'flow' ? '' : mode.toUpperCase(), 16, H - 18)
+})
+</script></body></html>

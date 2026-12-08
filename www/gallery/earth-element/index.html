@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Earth Element · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Earth Element — Eco original (2026-11-05), MIT, sellable. One of four elemental dance moods (fire · water ·
+   air · earth). EARTH listens to the BASS and to WEIGHT: every kick presses the layered ground down (the
+   strata compress and spring back slowly, like stamping feet), sub-bass makes the bedrock rumble, and heavy
+   passages open glowing fissures of magma between the strata; dust lifts off the surface on each stomp.
+   Slow, heavy, low to the ground — nothing flies. Pads stamp at their spot along the ground (16 spots). */
+const meta = { try: 'Earth listens to the bass and weight: every kick presses the layered ground down like a stamp, sub-bass rumbles the bedrock, heavy passages crack glowing magma seams. Pads stamp the ground at their spot (A on the left … Y on the right).', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const stamps = []
+const kit = VizKit.create({ slug: 'earth-element', title: 'Earth Element', info: meta, onHit(i, v) { stamps.push({ x: (i + 0.5) / 16, v, t: 0 }); dustAt((i + 0.5) / 16, v) } })
+const layersP = kit.param({ id: 'layers', label: 'Strata', min: 5, max: 16, step: 1, value: 10 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const dust = []
+let press = 0, heavy = 0, crack = 0, W = 0, H = 0
+function dustAt(fx, v) { for (let k = 0; k < 18 * v && dust.length < 400; k++) dust.push({ x: fx + (Math.random() - 0.5) * 0.05, y: 0, vx: (Math.random() - 0.5) * 0.08, vy: 0.04 + Math.random() * 0.1 * v, life: 1 }) }
+function noise(x, k) { return Math.sin(x * 3.1 + k * 1.7) * 0.5 + Math.sin(x * 7.3 + k * 4.1) * 0.25 + Math.sin(x * 17 + k * 2.3) * 0.1 }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5); W = c.width; H = c.height
+  const u = Math.min(W, H) / 700
+  if (a.onset && a.bass > 0.55) { press = Math.max(press, a.bass); dustAt(0.15 + Math.random() * 0.7, a.bass * 0.6) }
+  press *= Math.exp(-a.dt * 2.2)
+  heavy += (a.bass * a.level - heavy) * Math.min(1, a.dt / 4)
+  crack += ((heavy > 0.25 ? 1 : 0) - crack) * Math.min(1, a.dt / 3)
+  for (const s of stamps) s.t += a.dt
+  while (stamps.length && stamps[0].t > 2) stamps.shift()
+  // sky: dusk, heavy
+  g.globalCompositeOperation = 'source-over'
+  const sky = g.createLinearGradient(0, 0, 0, H * 0.45); sky.addColorStop(0, '#120a08'); sky.addColorStop(1, 'hsl(' + (20 + a.mid * 10) + ',45%,' + (16 + a.level * 8) + '%)')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  const nL = layersP.value | 0, top = H * 0.42, rumble = a.bass * a.bass * 3 * u
+  const surf = x => { let d = press * 0.06; for (const s of stamps) d += Math.exp(-Math.pow((x - s.x) * 14, 2)) * s.v * 0.08 * Math.exp(-s.t * 2.5); return d }
+  const lineY = (k, x) => { const f = k / nL; return top + (H - top) * (Math.pow(f, 1.25) + noise(x, k) * 0.025) + surf(x) * H * (1 - f) * 0.9 + (Math.random() - 0.5) * rumble * f }
+  const N = 64
+  for (let k = 0; k < nL; k++) {
+    const f = k / nL
+    g.fillStyle = 'hsl(' + (18 + k * 4 + (k % 2) * 8) + ',' + (30 + (k % 3) * 8) + '%,' + (24 - f * 14 + (k % 2) * 3) + '%)'
+    g.beginPath(); g.moveTo(0, H)
+    for (let i = 0; i <= N; i++) { const x = i / N; g.lineTo(x * W, lineY(k, x)) }
+    g.lineTo(W, H); g.closePath(); g.fill()
+    // magma seam under this stratum
+    if (k > 1 && crack > 0.05) {
+      const glow = crack * (0.35 + Math.pow(1 - a.phase, 2) * 0.6) * (0.6 + a.bass * 0.6)
+      g.globalCompositeOperation = 'lighter'; g.strokeStyle = 'hsla(' + (15 + a.high * 20) + ',100%,' + (45 + glow * 20) + '%,' + glow * 0.8 + ')'; g.lineWidth = (1.5 + glow * 3) * u
+      g.beginPath(); for (let i = 0; i <= N; i++) { const x = i / N; if (Math.sin(x * 9 + k * 3.3) > 0.3) g.lineTo(x * W, lineY(k, x)); else g.moveTo(x * W, lineY(k, x)) } g.stroke()
+      g.globalCompositeOperation = 'source-over'
+    }
+  }
+  // surface grass/edge highlight
+  g.strokeStyle = 'rgba(255,200,150,' + (0.2 + press * 0.5) + ')'; g.lineWidth = 2 * u; g.beginPath()
+  for (let i = 0; i <= N; i++) { const x = i / N, y = top + noise(x, 0) * 0.025 * (H - top) + surf(x) * H * 0.9; i ? g.lineTo(x * W, y) : g.moveTo(x * W, y) }
+  g.stroke()
+  // dust
+  for (let i = dust.length - 1; i >= 0; i--) {
+    const d = dust[i]; d.life -= a.dt * 0.5; if (d.life <= 0) { dust.splice(i, 1); continue }
+    d.x += d.vx * a.dt; d.y += d.vy * a.dt; d.vy *= 0.97; d.vx *= 0.98
+    const x = d.x * W, y = top + surf(d.x) * H * 0.9 - d.y * H
+    g.fillStyle = 'rgba(200,160,120,' + d.life * 0.5 + ')'; g.beginPath(); g.arc(x, y, (2 + (1 - d.life) * 8) * u, 0, 6.283); g.fill()
+  }
+})
+</script></body></html>

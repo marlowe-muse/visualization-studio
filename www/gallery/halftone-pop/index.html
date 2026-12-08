@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Halftone Pop · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Halftone Pop — Eco original, 2026-11-05, MIT.
+   Pop-art printing press: a generated scene (sunburst rays, pulsing blobs, a comic starburst on every beat) is
+   printed live as four rotated halftone screens (C/M/Y/K dots at 15°/75°/0°/45°) on newsprint, with misregistration
+   that jolts on the beat. Bass grows the dots, mid spins the rays, highs add paper grain.
+   Pads 1–4 ink set (CMYK / Lichtenstein primaries / riso pink+teal / newsprint mono), 5–8 dot size,
+   9–16 stamp a starburst at a spot. */
+const info = { try: 'A live pop-art print: a starburst stamps on every beat and the colour plates jolt out of register. A S D F ink set, G H J K dot size, L ; Q W E R T Y stamp a starburst.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const DOTS = [9, 6, 13, 18]
+const SPOTS = [[-.5, .25], [.5, .25], [0, 0], [-.5, -.25], [.5, -.25], [-.2, .3], [.25, -.3], [0, .35]]
+let ink = 0, dot = 9, dotT = 9, mis = 0, burst = [0, 0, 0], bAge = 9
+const kit = VizKit.create({ slug: 'halftone-pop', title: 'Halftone Pop', info, onHit(i, v) {
+  if (i < 4) ink = i; else if (i < 8) dotT = DOTS[i - 4]
+  else { const s = SPOTS[i - 8]; burst = [s[0], s[1], .7 + v * .5]; bAge = 0; mis = 1 }
+}, onBeat(n) { mis = Math.max(mis, .6); if (n % 2 === 0) { burst = [(Math.random() - .5) * 1.2, (Math.random() - .5) * .6, .8 + Math.random() * .5]; bAge = 0 } } })
+const UNI = 'uniform float uInk,uDot,uMis,uBAge;uniform vec3 uBurst;'
+const FRAG = `
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+vec3 scene(vec2 uv){
+  float t=iTime; vec3 c=vec3(.95,.85,.2);
+  float a=atan(uv.y,uv.x)+t*.2+iMid*.5; float rays=step(.5,fract(a*12./6.28318));
+  c=mix(vec3(1.,.55,.1),vec3(1.,.9,.25),rays);
+  for(int i=0;i<3;i++){ float fi=float(i);
+    vec2 p=vec2(sin(t*.4+fi*2.1)*.55,cos(t*.33+fi*1.7)*.28);
+    float s=texture2D(iSpectrum,vec2(.04+fi*.12,.25)).r;
+    float r=.18+s*.14+iBass*.05;
+    float d=length(uv-p)-r;
+    vec3 bc=fi<.5?vec3(.1,.5,1.):(fi<1.5?vec3(1.,.15,.45):vec3(.2,.85,.6));
+    c=mix(c,bc,smoothstep(.005,-.005,d));
+    c=mix(c,vec3(0.),smoothstep(.012,.0,abs(d)));
+  }
+  if(uBAge<1.2){ vec2 q=uv-uBurst.xy; float ang=atan(q.y,q.x); float sc=uBurst.z*(.15+.35*min(1.,uBAge*5.));
+    float spike=sc*(.65+.35*step(.5,fract(ang*14./6.28318)));
+    float d=length(q)-spike*(1.-smoothstep(.8,1.2,uBAge));
+    c=mix(c,vec3(1.,.95,.2),smoothstep(.005,-.005,d)); c=mix(c,vec3(1.,.1,.1),smoothstep(.005,-.005,d+spike*.45));
+    c=mix(c,vec3(0.),smoothstep(.015,.0,abs(d))); }
+  return c;
+}
+float screen(vec2 fc,float ang,float val,float cell){
+  vec2 p=rot(ang)*fc/cell; vec2 f=fract(p)-.5;
+  float r=sqrt(clamp(val,0.,1.))*.72*(1.+iBass*.15);
+  return smoothstep(r+.06,r-.06,length(f));
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 R=iResolution.xy; float cell=uDot*(R.y/700.);
+  vec2 off=vec2(cos(iTime*7.),sin(iTime*5.))*uMis*cell*.6;
+  vec3 sC=scene((fc+off-.5*R)/R.y), sM=scene((fc-off-.5*R)/R.y), sK=scene((fc-.5*R)/R.y);
+  float P=floor(uInk+.5);
+  vec3 paper=vec3(.97,.94,.86);
+  float grain=fract(sin(dot(floor(fc),vec2(12.9,78.2)))*43758.5);
+  paper-=grain*.05*(1.+iHigh*2.);
+  vec3 col=paper;
+  if(P<.5||P>1.5&&P<2.5){
+    // CMY(K) from scene
+    vec3 cmyC=1.-sC, cmyM=1.-sM, cmyK=1.-sK; float k=min(cmyK.r,min(cmyK.g,cmyK.b));
+    if(P<.5){
+      float c=screen(fc,.26,cmyC.r-k,cell), m=screen(fc,1.31,cmyM.g-k,cell), y=screen(fc,0.,cmyK.b-k,cell), kk=screen(fc,.785,k,cell);
+      col*=1.-c*vec3(1.,.0,.0)*.95; col*=1.-m*vec3(0.,1.,0.)*.9; col*=1.-y*vec3(0.,0.,1.)*.9; col*=1.-kk*.92;
+    } else { // riso: pink + teal plates
+      float pnk=screen(fc,.26,dot(cmyC,vec3(.2,.6,.2)),cell), tl=screen(fc,1.1,dot(cmyM,vec3(.6,.1,.3)),cell);
+      col=mix(col,col*vec3(1.,.36,.6),pnk*.9); col=mix(col,col*vec3(.1,.6,.65),tl*.85);
+    }
+  } else if(P<1.5){ // Lichtenstein: flat primaries, Ben-Day dots for light tones
+    vec3 s=sK; float L=dot(s,vec3(.3,.59,.11));
+    vec3 flat_=s.r>s.b&&s.r>.7?(s.g>.7?vec3(1.,.9,.1):vec3(.95,.15,.15)):(s.b>.6?vec3(.15,.35,.9):vec3(.15,.6,.4));
+    float bd=screen(fc,.785,.35,cell*.9);
+    col=mix(paper,flat_,mix(1.,bd,step(.75,L)));
+    col*=step(.08,L)*.95+.05;
+  } else { // newsprint mono
+    float L=dot(sK,vec3(.3,.59,.11)); col=paper*(1.-screen(fc,.785,1.-L,cell)*.9);
+  }
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  dot += (dotT - dot) * Math.min(1, a.dt * 6); mis *= Math.exp(-a.dt * 4); bAge += a.dt
+  sh.draw(a, { uInk: ink, uDot: dot, uMis: mis, uBAge: bAge, uBurst: burst })
+})
+</script></body></html>

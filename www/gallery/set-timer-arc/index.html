@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Set Timer Arc · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Set Timer Arc — Eco original (2026-11-05), MIT, sellable. A session tool for leading or dancing an
+   ecstatic-dance set: a big circular clock of the whole set (60–120 min) divided into its phases — arrival,
+   warm-up wave, build, peak, release, stillness, closing circle — each a coloured arc sized by the plan.
+   A glowing hand walks round with the real elapsed time, the current phase name and its time left sit in
+   the middle, and the music lives in the ring (the outer edge is a live spectrum, the hand pulses on the
+   beat). It also notes the music's actual energy along the track, so afterwards you can see how the set
+   really went against the plan. Pads: A start/pause, S −1 min, D +1 min, F reset, G–K pick the length
+   (60 · 75 · 90 · 105 · 120 min). Runs on its own clock, not on the audio. */
+const meta = { try: 'Press A to start the set clock: a hand walks round the whole set (arrival → wave → build → peak → release → stillness → closing) with the phase and time left in the middle; the outer ring is the live spectrum and it records the energy as it goes. S/D ∓1 min, F reset, G–K length 60/75/90/105/120 min.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PHASES = [['arrival', 0.06, 220], ['wave', 0.16, 190], ['build', 0.2, 40], ['peak', 0.18, 350], ['release', 0.16, 300], ['stillness', 0.14, 250], ['closing', 0.1, 35]]
+const LENS = [60, 75, 90, 105, 120]
+let running = false, elapsed = 0, lenMin = 75, beatGlow = 0
+const energy = new Float32Array(720)                     // energy trace, one slot per half-degree
+const kit = VizKit.create({ slug: 'set-timer-arc', title: 'Set Timer Arc', info: meta,
+  onHit(i) { if (i === 0) { running = !running; kit.notice(running ? '▶ set running' : '⏸ paused') } else if (i === 1) elapsed = Math.max(0, elapsed - 60); else if (i === 2) elapsed += 60; else if (i === 3) { elapsed = 0; energy.fill(0); running = false; kit.notice('reset') } else if (i >= 4 && i <= 8) { lenMin = LENS[i - 4]; kit.notice(lenMin + ' min set') } },
+  onBeat() { beatGlow = 1 } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+if (document.body.classList.contains('vk-shot')) { running = true; elapsed = 34 * 60; for (let k = 0; k < 330; k++) energy[k] = 0.25 + 0.6 * Math.sin(k / 330 * Math.PI) * (0.8 + 0.2 * Math.sin(k * 0.3)) }
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2, cy = H / 2 + 14 * u
+  if (running) elapsed += a.dt
+  const total = lenMin * 60, prog = Math.min(1, elapsed / total)
+  const slot = Math.min(719, Math.floor(prog * 720)); if (running) energy[slot] = Math.max(energy[slot] * 0.98, a.level)
+  beatGlow *= Math.exp(-a.dt * 4)
+  g.fillStyle = '#06060c'; g.fillRect(0, 0, W, H)
+  const R = M * 0.36, A0 = -Math.PI / 2
+  // phase arcs
+  let acc = 0, curName = '', curLeft = 0, curHue = 0
+  for (const [name, frac, hue] of PHASES) {
+    const a0 = A0 + acc * Math.PI * 2, a1 = A0 + (acc + frac) * Math.PI * 2, active = prog >= acc && prog < acc + frac
+    if (active || (prog >= 1 && name === 'closing')) { curName = name; curLeft = (acc + frac - prog) * total; curHue = hue }
+    g.strokeStyle = 'hsla(' + hue + ',70%,' + (active ? 55 : 30) + '%,' + (active ? 0.95 : 0.55) + ')'; g.lineWidth = (active ? 26 : 18) * u
+    g.beginPath(); g.arc(cx, cy, R, a0 + 0.01, a1 - 0.01); g.stroke()
+    const am = (a0 + a1) / 2; g.fillStyle = 'rgba(255,255,255,' + (active ? 0.9 : 0.45) + ')'; g.font = Math.round(11 * u + 5) + 'px system-ui, sans-serif'; g.textAlign = 'center'
+    g.fillText(name, cx + Math.cos(am) * (R - 34 * u), cy + Math.sin(am) * (R - 34 * u) + 4 * u)
+    acc += frac
+  }
+  // recorded energy (inside the ring)
+  g.strokeStyle = 'rgba(255,220,160,0.6)'; g.lineWidth = 1.5 * u; g.beginPath()
+  for (let k = 0; k <= slot; k++) { const an = A0 + k / 720 * Math.PI * 2, r = R - 14 * u - energy[k] * 40 * u; k ? g.lineTo(cx + Math.cos(an) * r, cy + Math.sin(an) * r) : g.moveTo(cx + Math.cos(an) * r, cy + Math.sin(an) * r) }
+  g.stroke()
+  // live spectrum ring outside
+  const nb = a.freq.length
+  g.globalCompositeOperation = 'lighter'
+  for (let k = 0; k < 120; k++) { const an = A0 + k / 120 * Math.PI * 2, f = a.freq[Math.floor(Math.pow(k / 120, 1.8) * nb * 0.6) + 1] / 255, r0 = R + 18 * u, r1 = r0 + 4 * u + f * 40 * u; g.strokeStyle = 'hsla(' + (curHue + k) + ',80%,60%,' + (0.2 + f * 0.6) + ')'; g.lineWidth = 3 * u; g.beginPath(); g.moveTo(cx + Math.cos(an) * r0, cy + Math.sin(an) * r0); g.lineTo(cx + Math.cos(an) * r1, cy + Math.sin(an) * r1); g.stroke() }
+  // the hand
+  const ah = A0 + prog * Math.PI * 2
+  g.strokeStyle = 'rgba(255,255,255,' + (0.6 + beatGlow * 0.4) + ')'; g.lineWidth = (2 + beatGlow * 3) * u
+  g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(ah) * (R + 16 * u), cy + Math.sin(ah) * (R + 16 * u)); g.stroke()
+  g.fillStyle = 'hsla(' + curHue + ',90%,75%,1)'; g.beginPath(); g.arc(cx + Math.cos(ah) * R, cy + Math.sin(ah) * R, (8 + beatGlow * 6) * u, 0, 6.283); g.fill()
+  g.globalCompositeOperation = 'source-over'
+  // centre text
+  g.textAlign = 'center'; g.fillStyle = 'hsla(' + curHue + ',80%,75%,1)'; g.font = '300 ' + Math.round(M * 0.07) + 'px system-ui, sans-serif'
+  g.fillText(curName || 'arrival', cx, cy - M * 0.02)
+  g.fillStyle = 'rgba(255,255,255,0.75)'; g.font = Math.round(M * 0.035) + 'px system-ui, sans-serif'
+  g.fillText(fmt(Math.max(0, curLeft)) + ' left in phase', cx, cy + M * 0.045)
+  g.fillStyle = 'rgba(255,255,255,0.45)'; g.font = Math.round(M * 0.026) + 'px system-ui, sans-serif'
+  g.fillText(fmt(elapsed) + ' / ' + lenMin + ':00' + (running ? '' : '  ·  A = start'), cx, cy + M * 0.095)
+})
+</script></body></html>

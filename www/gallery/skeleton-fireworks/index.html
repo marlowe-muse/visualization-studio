@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skeleton Fireworks · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Skeleton Fireworks — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) tracks 13 joints. When a joint moves
+   fast (its velocity crosses a threshold) a rocket launches from it along the movement and bursts into a
+   firework: warm reds and golds when the bass leads, cyan-white when the highs lead. Onsets add a crackle
+   to every live spark. No camera → the synthetic dancer launches them. Pads 1–13 fire from one joint each. */
+const meta = { try: 'Press 🕺 Body, step back and throw a punch, a kick, a head snap: each fast joint launches a firework in the movement direction. Pads 1–13 fire from a joint; 14–16 change the burst shape.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const JOINTS = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]
+const rockets = [], sparks = [], pendingHits = []
+let shape = 0, flash = 0
+const kit = VizKit.create({ slug: 'skeleton-fireworks', title: 'Skeleton Fireworks', info: meta,
+  onHit(i, v) { if (i < 13) pendingHits.push([i, v]); else shape = i - 13 },
+  onBeat(n) { if (n % 4 === 0) flash = 0.35 } })
+const thresh = kit.param({ id: 'thresh', label: 'Launch speed', min: 0.3, max: 3, value: 0.6 })
+const amount = kit.param({ id: 'amount', label: 'Sparks per burst', min: 20, max: 160, step: 1, value: 70 })
+const skel = kit.param({ id: 'skel', label: 'Skeleton', min: 0, max: 1, value: 0.45 })
+const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back so your whole body shows' })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const prev = {}, cool = {}
+
+function launch(x, y, vx, vy, a, power) {
+  const warm = a.bass > a.high
+  const hue = warm ? 10 + Math.random() * 40 : 170 + Math.random() * 40 + a.high * 40
+  if (rockets.length < 40) rockets.push({ x, y, vx, vy, life: 0.25 + Math.random() * 0.25, hue, power, warm })
+}
+function burst(r) {
+  const n = Math.round(amount.value * (0.6 + r.power * 0.6))
+  for (let i = 0; i < n && sparks.length < 1800; i++) {
+    let ang = i / n * 6.283 + Math.random() * 0.2, sp = (200 + Math.random() * 260) * (0.6 + r.power * 0.5)
+    if (shape === 1) sp *= 0.6 + 0.4 * Math.abs(Math.sin(ang * 2.5))                              // flower
+    else if (shape === 2) { sp *= i % 2 ? 1 : 0.45 }                                               // double ring
+    else if (shape === 0) sp *= 0.5 + Math.random() * 0.6                                          // peony
+    sparks.push({ x: r.x, y: r.y, vx: Math.cos(ang) * sp + r.vx * 0.2, vy: Math.sin(ang) * sp + r.vy * 0.2, life: 1, decay: 0.5 + Math.random() * 0.5, hue: r.hue + (Math.random() - 0.5) * 30, crackle: !r.warm && Math.random() < 0.3 })
+  }
+  flash = Math.max(flash, 0.15 * r.power)
+}
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+  cam.update(a)
+  const P = cam.pose
+  flash *= Math.exp(-a.dt * 6)
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(' + Math.round(flash * 60) + ',' + Math.round(flash * 30) + ',' + Math.round(10 + flash * 50) + ',0.28)'; g.fillRect(0, 0, W, H)
+  if (P) {
+    if (skel.value > 0.01) {
+      g.strokeStyle = 'rgba(170,190,255,' + skel.value * (0.35 + a.bass * 0.4) + ')'; g.lineWidth = (3 + a.bass * 4) * u; g.lineCap = 'round'; g.beginPath()
+      for (const [p, q] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[q]), M.Y(P[q])) }
+      g.stroke()
+      g.beginPath(); g.arc(M.X(P[0]), M.Y(P[0]), 22 * u, 0, 6.283); g.stroke()
+    }
+    // joint velocity → launches
+    JOINTS.forEach((j, k) => {
+      const p = P[j]; if (!p || (p.v != null && p.v < 0.4)) return
+      const x = M.X(p), y = M.Y(p), q = prev[j]
+      prev[j] = { x, y }
+      if (!q) return
+      const vx = (x - q.x) / a.dt, vy = (y - q.y) / a.dt, sp = Math.hypot(vx, vy) / M.fh       // frame-heights / s
+      cool[j] = (cool[j] || 0) - a.dt
+      if (sp > thresh.value * (1.2 - a.level * 0.4) && cool[j] <= 0 && sp < 12) {
+        const k2 = 0.5 + Math.min(1.5, sp / thresh.value - 1)
+        launch(x, y, vx * 0.6, vy * 0.6 - 300 * u, a, k2); cool[j] = 0.35
+      }
+      g.fillStyle = 'hsla(' + (a.t * 30 + k * 25) + ',100%,75%,' + (0.4 + a.high * 0.5) + ')'; g.beginPath(); g.arc(x, y, (2 + Math.min(sp, 4) * 2) * u, 0, 6.283); g.fill()
+    })
+    if (!cam.tracking && a.beat) { const j = [15, 16, 27, 28, 0][a.beatCount % 5], p = P[j]; launch(M.X(p), M.Y(p), (Math.random() - 0.5) * 400 * u, -520 * u, a, 0.8 + a.bass * 0.6) }
+    while (pendingHits.length) { const [i, v] = pendingHits.shift(), p = P[JOINTS[i]]; if (p) launch(M.X(p), M.Y(p), (Math.random() - 0.5) * 300 * u, -500 * u, a, 0.6 + v) }
+  }
+  // rockets → bursts
+  g.globalCompositeOperation = 'lighter'
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i]; r.life -= a.dt; r.vy += 400 * u * a.dt
+    const ox = r.x, oy = r.y; r.x += r.vx * a.dt; r.y += r.vy * a.dt
+    g.strokeStyle = 'hsla(' + r.hue + ',100%,75%,0.9)'; g.lineWidth = 3 * u; g.beginPath(); g.moveTo(ox, oy); g.lineTo(r.x, r.y); g.stroke()
+    if (r.life <= 0) { burst(r); rockets.splice(i, 1) }
+  }
+  const crack = a.onset ? 1 : 0
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i]; s.life -= a.dt * s.decay; if (s.life <= 0) { sparks.splice(i, 1); continue }
+    s.vx *= 0.975; s.vy = s.vy * 0.975 + 160 * u * a.dt
+    const ox = s.x, oy = s.y; s.x += s.vx * a.dt * u * 1.4; s.y += s.vy * a.dt * u * 1.4
+    const tw = s.crackle ? (Math.random() < 0.5 ? 1.6 : 0.2) : 1
+    const l = 55 + s.life * 25 + crack * 15
+    g.strokeStyle = 'hsla(' + s.hue + ',100%,' + l + '%,' + Math.min(1, s.life * tw) + ')'; g.lineWidth = (1.5 + s.life * 2 + crack) * u
+    g.beginPath(); g.moveTo(ox, oy); g.lineTo(s.x, s.y); g.stroke()
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

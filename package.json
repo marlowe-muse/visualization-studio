@@ -1,0 +1,17 @@
+{
+  "name": "visualizer-lab",
+  "version": "0.21.0",
+  "private": true,
+  "description": "Visualizer Lab — a hand-played point-cloud music-visualizer lab: drum keys / pads / MIDI to fire effects on a GPU point cloud, find the ones worth porting into Loop Studio's Visuals.",
+  "scripts": {
+    "test": "node --test test/",
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.5.3",
+    "@capacitor/core": "8.5.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.5.3"
+  }
+}

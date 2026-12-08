@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Song Portrait · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Song Portrait — Eco original (2026-11-05), MIT, sellable. Slowly paints ONE finished painting over a whole
+   song, like a painter listening. Three brushes wander the canvas along a slow flow field; the music
+   chooses the paint — colour from the spectral balance (the palette drifts as the song goes), stroke weight
+   from the bass, wetness from the loudness, flicks from the onsets. Like a real painting it works from
+   broad to fine: big translucent washes first, smaller and more opaque strokes later. When the song ends
+   (5 s of silence after at least 30 s of painting) — or when you press pad Q — it signs the corner and saves
+   the canvas as a PNG ("song-portrait-<date>.png"). Pads A–K choose the brush (bristle, wash, knife, dots,
+   calligraphy, dry brush, splatter, glaze), W–Y throw a splash; R starts a fresh canvas. */
+const meta = { try: 'Play a whole song and let it paint one picture, broad washes first then finer strokes; when the music stops (or press Q) it signs and saves a PNG. Pads A–K pick the brush (bristle, wash, knife, dots, calligraphy, dry brush, splatter, glaze), W–Y splash, R = new canvas.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const BR = ['bristle', 'wash', 'knife', 'dots', 'calligraphy', 'dry brush', 'splatter', 'glaze']
+let brush = 0, paintT = 0, quietT = 0, saved = false, fresh = true, splash = 0
+const kit = VizKit.create({ slug: 'song-portrait', title: 'Song Portrait', info: meta,
+  onHit(i, v) { if (i < 8) { brush = i; kit.notice('brush: ' + BR[i]) } else if (i === 10) finish('pad'); else if (i === 13) { clearPaper(); kit.notice('fresh canvas') } else splash = Math.max(splash, v) } })
+const speed = kit.param({ id: 'speed', label: 'Painting pace', min: 0.3, max: 3, value: 1 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const art = document.createElement('canvas'), ag = art.getContext('2d')
+const brushes = [0, 1, 2].map(k => ({ x: 0.3 + k * 0.2, y: 0.4 + k * 0.1, px: 0, py: 0 }))
+let paletteShift = Math.random() * 360
+function clearPaper() {
+  ag.fillStyle = '#efe6d2'; ag.fillRect(0, 0, art.width, art.height)
+  for (let k = 0; k < 1500; k++) { ag.fillStyle = 'rgba(120,100,70,' + Math.random() * 0.05 + ')'; ag.fillRect(Math.random() * art.width, Math.random() * art.height, 2, 2) }
+  paintT = 0; saved = false; fresh = true
+}
+function finish(why) {
+  if (saved || document.body.classList.contains('vk-shot')) return
+  saved = true
+  ag.fillStyle = 'rgba(60,40,30,0.75)'; ag.font = 'italic ' + Math.round(art.height * 0.025) + 'px Georgia, serif'; ag.textAlign = 'right'
+  ag.fillText('Eco · ' + new Date().toISOString().slice(0, 10) + ' · ' + Math.round(paintT / 60) + ' min', art.width * 0.97, art.height * 0.96)
+  try { const l = document.createElement('a'); l.download = 'song-portrait-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.png'; l.href = art.toDataURL('image/png'); document.body.append(l); l.click(); l.remove(); kit.notice('🖼 saved ' + l.download) } catch (e) { kit.notice('Could not save the PNG here: ' + e.message) }
+}
+function flow(x, y, t) { return Math.sin(x * 3.1 + t * 0.07) * 1.3 + Math.cos(y * 2.7 - t * 0.05) * 1.1 + Math.sin((x + y) * 5.3 + t * 0.11) * 0.4 }
+kit.loop(a => {
+  const ch = VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  if (art.width !== W || art.height !== H) {
+    const old = art.width ? (() => { const o = document.createElement('canvas'); o.width = art.width; o.height = art.height; o.getContext('2d').drawImage(art, 0, 0); return o })() : null
+    art.width = W; art.height = H; clearPaper(); if (old) ag.drawImage(old, 0, 0, W, H)
+  }
+  const u = Math.min(W, H) / 700, playing = a.level > 0.04 && a.source !== 'none'
+  if (playing) { paintT += a.dt; quietT = 0; saved = false } else quietT += a.dt
+  if (quietT > 5 && paintT > 30 && !saved) finish('end')
+  // painting stage: broad → fine over ~4 minutes
+  const stage = Math.min(1, paintT / 240), size = (1 - stage * 0.8), opac = 0.06 + stage * 0.35
+  let s = 0, m = 0; for (let i = 2; i < 500; i++) { s += a.freq[i] * i; m += a.freq[i] }
+  const bright = m ? Math.min(1, s / m / 160) : 0.4
+  paletteShift += a.dt * 0.8
+  if (playing || fresh) for (let k = 0; k < brushes.length; k++) {
+    const b = brushes[k], A = flow(b.x * 2, b.y * 2, a.t + k * 50) + k * 2.1
+    const sp = (0.03 + a.mid * 0.06) * speed.value * a.dt * (fresh ? 3 : 1)
+    b.px = b.x; b.py = b.y
+    b.x += Math.cos(A) * sp; b.y += Math.sin(A) * sp
+    if (b.x < 0.03 || b.x > 0.97) b.x = Math.min(0.97, Math.max(0.03, b.x)), b.px = b.x
+    if (b.y < 0.03 || b.y > 0.97) b.y = Math.min(0.97, Math.max(0.03, b.y)), b.py = b.y
+    const hue = (paletteShift + bright * 160 + k * 35) % 360, sat = 35 + a.high * 40, lit = 30 + bright * 35 + (k === 2 ? 15 : 0)
+    const w = (6 + a.bass * 30) * size * u * (brush === 1 ? 4 : brush === 7 ? 3 : 1) + 1.5 * u
+    const x0 = b.px * W, y0 = b.py * H, x1 = b.x * W, y1 = b.y * H
+    ag.lineCap = 'round'
+    if (brush === 0 || brush === 5) {           // bristle / dry brush: many thin parallel hairs
+      const n = brush === 5 ? 5 : 9, nx = -(y1 - y0), ny = x1 - x0, L = Math.hypot(nx, ny) || 1
+      for (let h = 0; h < n; h++) { if (brush === 5 && Math.random() < 0.45) continue; const o = (h / (n - 1) - 0.5) * w; ag.strokeStyle = 'hsla(' + (hue + h * 2) + ',' + sat + '%,' + (lit + (h % 3) * 4) + '%,' + opac * (brush === 5 ? 1.4 : 1) + ')'; ag.lineWidth = Math.max(0.6, w / n * 1.2); ag.beginPath(); ag.moveTo(x0 + nx / L * o, y0 + ny / L * o); ag.lineTo(x1 + nx / L * o, y1 + ny / L * o); ag.stroke() }
+    } else if (brush === 1 || brush === 7) {    // wash / glaze: wide soft translucent
+      const gr = ag.createRadialGradient(x1, y1, 0, x1, y1, w); gr.addColorStop(0, 'hsla(' + hue + ',' + sat + '%,' + lit + '%,' + opac * 0.5 + ')'); gr.addColorStop(1, 'hsla(' + hue + ',' + sat + '%,' + lit + '%,0)')
+      ag.fillStyle = gr; ag.fillRect(x1 - w, y1 - w, w * 2, w * 2)
+    } else if (brush === 2) {                   // palette knife: flat hard-edged slab
+      ag.save(); ag.translate(x1, y1); ag.rotate(Math.atan2(y1 - y0, x1 - x0) + Math.PI / 2); ag.fillStyle = 'hsla(' + hue + ',' + sat + '%,' + lit + '%,' + Math.min(0.9, opac * 2) + ')'; ag.fillRect(-w, -w * 0.15, w * 2, w * 0.3); ag.restore()
+    } else if (brush === 3) {                   // pointillist dots
+      if (Math.random() < 0.6) { ag.fillStyle = 'hsla(' + (hue + Math.random() * 40) + ',' + (sat + 20) + '%,' + lit + '%,' + Math.min(0.9, opac * 2.5) + ')'; ag.beginPath(); ag.arc(x1 + (Math.random() - 0.5) * w * 3, y1 + (Math.random() - 0.5) * w * 3, Math.max(1, w * 0.35), 0, 6.283); ag.fill() }
+    } else if (brush === 4) {                   // calligraphy: angled nib, width varies with direction
+      const dir = Math.atan2(y1 - y0, x1 - x0), nib = Math.abs(Math.sin(dir - 0.8)) * w + 1
+      ag.strokeStyle = 'hsla(' + hue + ',' + (sat * 0.5) + '%,' + (lit * 0.5) + '%,' + Math.min(0.9, opac * 2.5) + ')'; ag.lineWidth = nib; ag.beginPath(); ag.moveTo(x0, y0); ag.lineTo(x1, y1); ag.stroke()
+    } else {                                    // splatter on onsets
+      if (a.onset) for (let q = 0; q < 12; q++) { const r = Math.random() * w * 4, A2 = Math.random() * 6.283; ag.fillStyle = 'hsla(' + hue + ',' + sat + '%,' + lit + '%,0.7)'; ag.beginPath(); ag.arc(x1 + Math.cos(A2) * r, y1 + Math.sin(A2) * r, Math.max(0.8, Math.random() * w * 0.3), 0, 6.283); ag.fill() }
+    }
+    // onset flick on every brush
+    if (a.onset && a.onsetStrength > 0.6 && brush !== 6) { const A2 = Math.random() * 6.283, L2 = (20 + a.onsetStrength * 40) * u * size; ag.strokeStyle = 'hsla(' + (hue + 180) % 360 + ',' + sat + '%,' + (lit + 10) + '%,' + Math.min(0.8, opac * 2) + ')'; ag.lineWidth = Math.max(1, w * 0.15); ag.beginPath(); ag.moveTo(x1, y1); ag.quadraticCurveTo(x1 + Math.cos(A2) * L2, y1, x1 + Math.cos(A2) * L2, y1 + Math.sin(A2) * L2); ag.stroke() }
+  }
+  if (splash > 0.05) { const x = Math.random() * W, y = Math.random() * H, hue = (paletteShift + 180) % 360; for (let q = 0; q < 40 * splash; q++) { const r = Math.random() * 80 * u, A2 = Math.random() * 6.283; ag.fillStyle = 'hsla(' + hue + ',60%,45%,0.7)'; ag.beginPath(); ag.arc(x + Math.cos(A2) * r, y + Math.sin(A2) * r, Math.max(0.8, Math.random() * 6 * u), 0, 6.283); ag.fill() } splash = 0 }
+  if (paintT > 3) fresh = false
+  // show the painting in a slim frame, plus the brushes as tiny glints
+  g.fillStyle = '#1a1410'; g.fillRect(0, 0, W, H)
+  const pad = 10 * u; g.drawImage(art, pad, pad, W - pad * 2, H - pad * 2)
+  for (const b of brushes) { g.fillStyle = 'rgba(255,255,255,' + (playing ? 0.5 : 0.15) + ')'; g.beginPath(); g.arc(pad + b.x * (W - pad * 2), pad + b.y * (H - pad * 2), 2.5 * u, 0, 6.283); g.fill() }
+  g.fillStyle = 'rgba(255,240,220,0.6)'; g.font = Math.round(Math.min(W, H) * 0.022) + 'px Georgia, serif'; g.textAlign = 'left'
+  g.fillText(BR[brush] + ' · ' + Math.floor(paintT / 60) + ':' + String(Math.floor(paintT % 60)).padStart(2, '0') + (saved ? ' · saved' : ''), pad * 2, H - pad * 2.5)
+})
+</script></body></html>

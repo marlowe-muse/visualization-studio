@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Synthwave Road · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Synthwave Road — Eco original (in the classic outrun style), 2026-11-05, MIT.
+   A neon grid road racing toward a striped sun: the grid lurches forward on every beat, bass speeds it,
+   the skyline is the live spectrum, highs twinkle the stars, the sun's slats breathe with the mids.
+   Pads 1–4 palettes (sunset / toxic / ice / gold), 5–8 roads (flat / curving / hills / spectrum canyon),
+   9–16 lightning flash + horizon bounce. */
+const info = { try: 'Drive into the sun: every beat throws the grid forward, the skyline is the spectrum. A S D F palette, G H J K road (flat, curves, hills, canyon), the rest flash and bounce the horizon.', origin: 'Eco original (outrun / synthwave style)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [  // [grid, sun top, sun bottom, sky]
+  [[1, .2, .9], [1, .85, .2], [1, .1, .5], [.15, .02, .25]], [[.2, 1, .3], [.9, 1, .2], [.1, .6, .3], [.0, .1, .05]],
+  [[.3, .8, 1], [.9, .95, 1], [.3, .4, 1], [.0, .05, .18]], [[1, .6, .1], [1, .95, .6], [.9, .3, .05], [.15, .05, .0]]]
+let cur = PALS[0].map(c => c.slice()), palI = 0, mode = 0, modeS = 0, kick = 0, scroll = 0, bounce = 0, flash = 0
+const kit = VizKit.create({ slug: 'synthwave-road', title: 'Synthwave Road', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else { flash = v; bounce = v }
+} })
+const speed = kit.param({ id: 'speed', label: 'Speed', min: 0, max: 3, value: 1 })
+const UNI = 'uniform float uScroll,uKick,uMode,uBounce,uFlash;uniform vec3 uGrid,uSunA,uSunB,uSky;'
+const FRAG = `
+float spec(float x){return texture2D(iSpectrum,vec2(clamp(x,0.,1.)*.7+.01,.25)).r;}
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float hz=.02+uBounce*.06*sin(iTime*20.)*exp(-iPhase);
+  vec3 col;
+  if(uv.y>hz){
+    float h=uv.y-hz;
+    col=mix(uSunB*.35,uSky,smoothstep(0.,.45,h));
+    vec2 st=floor(uv*120.);
+    float s=hash(st); col+=step(.995,s)*(.4+iHigh*1.5)*(.5+.5*sin(iTime*3.+s*40.));
+    vec2 sp=uv-vec2(0.,hz+.18);
+    float R=.2+iBass*.02+uKick*.01, d=length(sp);
+    float slats=step(0.,sin((sp.y)*90.-iTime*2.)+ (sp.y+.05)*14.*(1.-iMid*.5));
+    float sun=smoothstep(R,R-.005,d)*(sp.y>-.02?1.:slats);
+    col=mix(col,mix(uSunB,uSunA,smoothstep(-R,R,sp.y)),sun);
+    col+=uSunB*exp(-max(d-R,0.)*9.)*.35*(1.+uKick);
+    float x=abs(uv.x)*1.4; float sk=spec(x)*(.18+uKick*.03)*(uMode>2.5?1.5:1.);
+    float bld=step(h,sk*(.6+.4*step(.5,fract(x*24.))));
+    col=mix(col,uSky*.3,bld); col+=uGrid*smoothstep(.006,0.,abs(h-sk))*bld*.0+uGrid*bld*.15*step(.9,fract(h*80.));
+  } else {
+    float h=hz-uv.y;
+    float z=.3/h;
+    float x=uv.x*z;
+    if(uMode>.5&&uMode<1.5) x+=sin(z*.15+iTime*.4)*z*.25;
+    float hill=0.;
+    if(uMode>1.5&&uMode<2.5){ hill=sin(z*.4+uScroll*.4)*.3*(1.+iBass); x*=1.+hill*.2; }
+    float zz=z+uScroll+hill;
+    float w=fwidth(zz)*1.2+.01,wx=fwidth(x*.5)*1.2+.01;
+    float gz=1.-smoothstep(0.,w,.5-abs(fract(zz)-.5));
+    float gx=1.-smoothstep(0.,wx,.5-abs(fract(x*.5)-.5));
+    float g=max(gz,gx);
+    float canyon=0.;
+    if(uMode>2.5){ float side=abs(x)-3.; canyon=step(0.,side)*spec(fract(zz*.1))*smoothstep(0.,4.,side); }
+    float fog=exp(-z*.035);
+    col=uSky*.25+uGrid*g*fog*(.8+uKick*1.2+iBass*.4)+uGrid*.06*fog;
+    col+=uGrid*canyon*fog;
+    float road=step(abs(x),1.5);
+    col+=uSunA*road*step(.5,fract(zz*.5))*smoothstep(.06,0.,abs(abs(x)-.0))*fog;
+    col+=uSunB*.25*exp(-h*14.);
+  }
+  col+=vec3(.8,.9,1.)*uFlash*(.4+.6*step(.5,hash(vec2(floor(iTime*30.)))));
+  o=vec4(1.-exp(-col*1.4),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), P = PALS[palI]
+  for (let q = 0; q < 4; q++) for (let j = 0; j < 3; j++) cur[q][j] += (P[q][j] - cur[q][j]) * k
+  if (a.beat) kick = 1; kick *= Math.exp(-a.dt * 6); flash *= Math.exp(-a.dt * 7); bounce *= Math.exp(-a.dt * 3)
+  scroll += a.dt * speed.value * (1.2 + a.bass * 2.5 + kick * 5)
+  sh.draw(a, { uScroll: scroll, uKick: kick, uMode: mode, uBounce: bounce, uFlash: flash, uGrid: cur[0], uSunA: cur[1], uSunB: cur[2], uSky: cur[3] })
+})
+</script></body></html>

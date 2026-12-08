@@ -1,0 +1,20 @@
+{
+ "name": "Floor Projection Sim",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance around the room: seen from above, each planted step leaves a glowing left/right footprint that rings ripples on every beat, and the floor remembers 8 bars of where you danced. No camera: the synthetic dancer wanders the floor. Pads 1 clear, 2–4 floor styles (grid, tiles, water), 5 trail lines.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "floor",
+  "footprints",
+  "projection",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

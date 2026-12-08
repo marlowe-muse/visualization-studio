@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Light Weaving · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Light Weaving — Eco original, 2026-11-06, MIT.
+   A loom of light: vertical warp threads glow in a row, and on every beat a shuttle of light throws one weft thread
+   across, going over and under the warp in the chosen weave; the cloth grows upward beat by beat, bar by bar, so the
+   textile is literally the song's beat grid. Each warp thread brightens with its frequency band, bass thickens the
+   threads, highs glint along the fibres, every bar changes the weft colour. Pads 1–4 palette (indigo + gold /
+   ember / pastel / neon), 5–8 weave (plain / twill / satin / basket), 9–12 thread density, 13–16 shimmer flash. */
+const info = { try: 'A loom of light: each beat throws a weft thread across the glowing warp, and the cloth grows beat by beat into a textile of the song. A S D F palette, G H J K weave (plain / twill / satin / basket), L ; Q W thread density, E R T Y shimmer.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[.15, .25, .8], [1, .75, .25]], [[.8, .2, .1], [1, .6, .2]], [[.6, .7, 1], [1, .7, .85]], [[.1, 1, .8], [1, .2, .8]]]
+const DENS = [14, 10, 20, 28]
+let ca = [.15, .25, .8], cb = [1, .75, .25], palI = 0, weave = 1, dens = 14, shimmer = 0
+const kit = VizKit.create({ slug: 'light-weaving', title: 'Light Weaving', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) weave = i - 4; else if (i < 12) dens = DENS[i - 8]; else shimmer = 1
+} })
+const UNI = 'uniform vec3 uA,uB;uniform float uWeave,uDens,uRow,uShut,uShim;'
+const FRAG = `
+float h11(float x){return fract(sin(x*127.1)*43758.5453);}
+float over(float i,float j){ // 1 = warp on top at warp column i, weft row j
+  float W=floor(uWeave+.5);
+  if(W<.5) return mod(i+j,2.);
+  if(W<1.5) return step(1.5,mod(i+j,4.));                  // 2/2 twill
+  if(W<2.5) return step(.5,mod(i*2.+j,5.));                 // 5-shaft satin
+  return mod(floor(i*.5)+floor(j*.5),2.);                   // basket
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 res=max(iResolution.xy,vec2(1.));
+  vec2 uv=fc/res.y;
+  float N=uDens;                         // threads per screen height
+  float th=.32+iBass*.12;                // thread half-width (in cell units)
+  vec3 col=vec3(.01,.01,.02);
+  // rows: current weaving row sits at 25% height, finished cloth above it scrolls up as rows are added
+  float yr=(uv.y-.25)*N;                 // current row (the fell) sits at 25% height; j>0 = older finished cloth above
+  float j=floor(yr+.5); float fj=yr-j;
+  float i=floor(uv.x*N); float fi=fract(uv.x*N)-.5;
+  float spec=texture2D(iSpectrum,vec2(fract(i/max(N*res.x/res.y,1.))*.7+.02,.25)).r;
+  // warp thread (vertical) everywhere above the fell line + a little below (on the loom)
+  float warpM=1.-smoothstep(th-.06,th+.02,abs(fi));
+  float warpShade=.6+.4*cos(fi/th*1.57);
+  vec3 warpC=uA*(.35+spec*1.1)*warpShade;
+  // weft thread (horizontal) in woven rows, and the shuttle's partial row
+  float rowId=uRow-j;                     // absolute row number (j=0 current, j=1 the row before, …)
+  float isCur=step(abs(j),.1);
+  float wdt=res.x/res.y;
+  float goRight=1.-mod(uRow,2.);          // the shuttle alternates direction every row
+  float shut=mix(wdt*(1.-uShut),wdt*uShut,goRight);
+  float drawn=goRight>.5?step(uv.x,shut):step(shut,uv.x);
+  float weftPresent=(j<-.5)?0.:(isCur>.5?drawn:1.);
+  float weftM=(1.-smoothstep(th-.06,th+.02,abs(fj)))*weftPresent;
+  float weftShade=.6+.4*cos(fj/th*1.57);
+  float barHue=h11(floor(rowId/4.));
+  vec3 weftC=mix(uB,uB.gbr,barHue*.5)*(.5+.5*iLevel)*weftShade;
+  float top=over(i,rowId);
+  if(weftM>0.&&warpM>0.){ col=top>.5?warpC:weftC; }
+  else if(warpM>0.){ col=warpC*(j<-.5?.35:1.); }
+  else if(weftM>0.){ col=weftC; }
+  // shuttle glow at the throwing point
+  col+=uB*exp(-length(vec2(uv.x-shut,(yr)/N))*60.)*isCur*1.5;
+  // glints on highs + shimmer flash
+  float gl=step(1.-iHigh*.02-.001,h11(dot(floor(fc*.5),vec2(1.,113.))+floor(iTime*12.)));
+  col+=vec3(1.)*gl*(warpM+weftM)*.6;
+  col*=1.+uShim*.8;
+  col=1.-exp(-max(col,0.)*1.6);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { ca[j] += (P[0][j] - ca[j]) * k; cb[j] += (P[1][j] - cb[j]) * k }
+  shimmer *= Math.exp(-a.dt * 4)
+  const row = Math.max(0, a.beatCount)
+  const shut = Math.min(1, a.phase * 1.25)                       // the shuttle crosses in the first 80% of the beat
+  sh.draw(a, { uA: ca, uB: cb, uWeave: weave, uDens: dens, uRow: row % 4096, uShut: shut, uShim: shimmer })
+})
+</script></body></html>

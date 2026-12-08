@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jellyfish Deep · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Jellyfish Deep (2026-11-05) — bioluminescent jellyfish in a dark ocean. Each jelly listens to its own frequency
+   band and glows with it; on the beat (one jelly per beat, in turn) and on loud hits of its band a jelly contracts
+   its bell and jets upward, its tentacles trailing and swaying behind; marine snow drifts through the light.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Seven glowing jellyfish, one per band: each pulses and jets upward on the beat and when its band hits. Pads A–J pulse one jelly, K all together, L ; Q palettes, W–Y current (sideways drift).', origin: 'Bioluminescent jellyfish — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const NJ = 7, NT = 10, NS = 26
+const PALS = [[0.5, 0.55, 0.85, 0.95], [0.85, 0.9, 0.0, 0.08], [0.3, 0.35, 0.45, 0.6]]
+let pal = PALS[0], current = 0
+const kit = VizKit.create({ slug: 'jellyfish-deep', title: 'Jellyfish Deep', info: meta,
+  onHit(i, v) {
+    if (i < 7) pulse(i, v)
+    else if (i === 7) for (let j = 0; j < NJ; j++) pulse(j, v)
+    else if (i < 11) { pal = PALS[i - 8]; jellies.forEach((J, k) => J.hue = pal[k % 4]) }
+    else current += (i % 2 ? 1 : -1) * v * 0.8
+  },
+  onBeat(n) { pulse(n % NJ, n % 4 === 0 ? 1 : 0.7) } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100)
+camera.position.set(0, 0, 11)
+const bellGeo = new THREE.SphereGeometry(1, 48, 20, 0, Math.PI * 2, 0, Math.PI * 0.5)
+const vert = `uniform float uP, uT, uPh; varying vec3 vN; varying vec3 vV; varying vec3 vL;
+void main(){ vec3 p = position; float y = p.y; float a = atan(p.z, p.x);
+  float squeeze = 1. - uP * .32 * (1. - y * .6);
+  p.xz *= squeeze * (1. + .04 * sin(a * 8. + uT * 2. + uPh) * (1. - y));
+  p.y = y * (.85 + uP * .25) - (1. - y) * (1. - y) * .15 * (1. - uP);
+  vL = position; vec4 mv = modelViewMatrix * vec4(p, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv; }`
+const frag = `uniform float uHue, uG, uT, uP; varying vec3 vN; varying vec3 vV; varying vec3 vL;
+vec3 hue(float h){ return clamp(abs(mod(h * 6. + vec3(0., 4., 2.), 6.) - 3.) - 1., 0., 1.); }
+void main(){ float f = 1. - abs(dot(normalize(vN), normalize(vV))); float a = atan(vL.z, vL.x);
+  float canals = pow(abs(cos(a * 4.)), 30.) * smoothstep(.0, .9, vL.y);
+  float rim = smoothstep(.25, .0, vL.y);
+  vec3 c = hue(uHue) * (pow(f, 2.) * (.5 + uG * 1.2) + canals * (.25 + uG) + rim * (.4 + uG * 1.5 + uP)) + hue(uHue + .1) * .05;
+  gl_FragColor = vec4(c, 1.); }`
+const tentPos = new Float32Array(NJ * NT * (NS - 1) * 2 * 3), tentCol = new Float32Array(tentPos.length)
+const tentGeo = new THREE.BufferGeometry()
+tentGeo.setAttribute('position', new THREE.BufferAttribute(tentPos, 3).setUsage(THREE.DynamicDrawUsage)); tentGeo.setAttribute('color', new THREE.BufferAttribute(tentCol, 3).setUsage(THREE.DynamicDrawUsage))
+const tents = new THREE.LineSegments(tentGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }))
+tents.frustumCulled = false; scene.add(tents)
+const jellies = []
+for (let j = 0; j < NJ; j++) {
+  const U = { uP: { value: 0 }, uT: { value: 0 }, uPh: { value: j }, uHue: { value: pal[j % 4] }, uG: { value: 0 } }
+  const m = new THREE.Mesh(bellGeo, new THREE.ShaderMaterial({ uniforms: U, vertexShader: vert, fragmentShader: frag, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))
+  const s = 0.55 + Math.random() * 0.6; m.scale.setScalar(s); scene.add(m)
+  jellies.push({ m, U, s, band: j / (NJ - 1), hue: pal[j % 4], p: 0, vy: 0, pos: new THREE.Vector3((j - 3) * 2.2 + (Math.random() - 0.5), (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 5), lag: new Float32Array(NS) })
+}
+function pulse(j, v) { const J = jellies[j]; if (J && J.p < 0.35) { J.p = Math.max(J.p, v); J.vy += 1.4 * v } }
+// marine snow
+const NSN = 2200, sg = new THREE.BufferGeometry(), sp = new Float32Array(NSN * 3)
+for (let i = 0; i < NSN; i++) { sp[i * 3] = (Math.random() - 0.5) * 30; sp[i * 3 + 1] = (Math.random() - 0.5) * 20; sp[i * 3 + 2] = (Math.random() - 0.5) * 20 - 3 }
+sg.setAttribute('position', new THREE.BufferAttribute(sp, 3))
+const snow = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0x6f8fb0, size: 0.05, transparent: true, opacity: 0.55, depthWrite: false })); scene.add(snow)
+const hueC = new THREE.Color(), bg = new THREE.Color()
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.position.z = w < h ? 15 : 11; camera.updateProjectionMatrix() }
+  const nb = a.freq.length, dt = Math.min(a.dt, 0.05)
+  current *= Math.exp(-dt * 0.5)
+  let o = 0
+  for (let j = 0; j < NJ; j++) {
+    const J = jellies[j], k = J.band
+    const f0 = Math.floor(Math.pow(k * 0.9, 2) * nb * 0.6) + 1; let s = 0; for (let q = f0; q < f0 + 6; q++) s += a.freq[q]; s /= 6 * 255
+    if (a.onset && s > 0.55 && Math.random() < 0.5) pulse(j, s)
+    J.p *= Math.exp(-dt * 3.2); J.vy += -0.35 * dt; J.vy *= Math.exp(-dt * 1.2)
+    J.pos.y += J.vy * dt; J.pos.x += (current + Math.sin(a.t * 0.2 + j) * 0.1) * dt
+    if (J.pos.y > 7.5) J.pos.y = -7.5; if (J.pos.y < -7.5) J.pos.y = 7.5
+    if (J.pos.x > 9) J.pos.x = -9; if (J.pos.x < -9) J.pos.x = 9
+    J.m.position.copy(J.pos); J.m.rotation.z = Math.sin(a.t * 0.3 + j) * 0.15 - current * 0.1
+    J.U.uP.value = J.p; J.U.uT.value = a.t; J.U.uHue.value = J.hue; J.U.uG.value = s
+    // tentacles hang from the rim, sway, and stretch while jetting up
+    hueC.setHSL(J.hue, 0.9, 0.55)
+    const rim = J.s * (1 - J.p * 0.3), stretch = 1 + J.vy * 0.35
+    for (let t = 0; t < NT; t++) {
+      const an = t / NT * Math.PI * 2 + j
+      let px = J.pos.x + Math.cos(an) * rim * 0.85, py = J.pos.y - 0.1 * J.s, pz = J.pos.z + Math.sin(an) * rim * 0.85
+      for (let sgi = 0; sgi < NS - 1; sgi++) {
+        const seg = 0.16 * J.s * stretch, sw = Math.sin(a.t * 1.6 - sgi * 0.35 + an * 2 + j) * 0.05 * sgi * J.s
+        const nx = px + sw - current * 0.02 * sgi + Math.cos(an) * 0.012 * sgi * (1 - J.p), ny = py - seg, nz = pz + Math.cos(a.t * 1.3 - sgi * 0.3 + an) * 0.03 * sgi * J.s
+        const fade = (1 - sgi / NS) * (0.25 + s * 0.8 + J.p * 0.4)
+        tentPos[o] = px; tentPos[o + 1] = py; tentPos[o + 2] = pz; tentPos[o + 3] = nx; tentPos[o + 4] = ny; tentPos[o + 5] = nz
+        for (let c = 0; c < 2; c++) { tentCol[o + c * 3] = hueC.r * fade; tentCol[o + c * 3 + 1] = hueC.g * fade; tentCol[o + c * 3 + 2] = hueC.b * fade }
+        o += 6; px = nx; py = ny; pz = nz
+      }
+    }
+  }
+  tentGeo.attributes.position.needsUpdate = true; tentGeo.attributes.color.needsUpdate = true
+  for (let i = 0; i < NSN; i++) { sp[i * 3 + 1] += dt * 0.12; sp[i * 3] += current * dt * 0.5; if (sp[i * 3 + 1] > 10) sp[i * 3 + 1] = -10; if (sp[i * 3] > 15) sp[i * 3] = -15; if (sp[i * 3] < -15) sp[i * 3] = 15 }
+  sg.attributes.position.needsUpdate = true
+  camera.position.x = Math.sin(a.t * 0.07) * 1.5; camera.position.y = Math.sin(a.t * 0.05) * 1; camera.lookAt(0, 0, 0)
+  bg.setRGB(0.0, 0.02 + a.bass * 0.012, 0.05 + a.bass * 0.02); renderer.setClearColor(bg); renderer.render(scene, camera)
+})
+</script></body></html>

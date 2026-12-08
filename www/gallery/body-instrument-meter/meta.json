@@ -1,0 +1,19 @@
+{
+ "name": "Bounce Meter",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body, step back and bounce your knees: each bounce lands as a spark on a ring where it fell in the beat (top = on the beat); cluster them and the ring warms violet → green → gold. Shows bounces/min vs BPM. No camera: the demo dancer drifts in and out of the pocket. Pads = tap a bounce by hand.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "timing",
+  "feedback",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

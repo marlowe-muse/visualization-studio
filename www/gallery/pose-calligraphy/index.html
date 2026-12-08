@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pose Calligraphy · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Pose Calligraphy — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) follows your wrists (and, if you
+   like, your ankles); each one is a brush. Slow movement lays down a fat, wet stroke, fast movement a
+   thin flick, the bass loads the brush with more ink, onsets splatter. Wet ink glows in colour; on every
+   beat the wet layer dries into the paper (muted, darker) and the next strokes start wet again, so the
+   page records the dance beat by beat. Each bar the dried page fades a little. No camera → the synthetic
+   dancer writes. Pads: 1–4 brush (sumi, gold, neon, rainbow), 5 wipe the page, 6 ankles on/off, 7–16 inks. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and write in the air with your hands: slow = fat wet strokes, fast = thin flicks; every beat the wet ink dries into the page. Pads 1–4 brushes, 5 wipes the page, 6 adds your feet.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  let brushK = 0, wipe = true, feet = false, inkHue = 20, dryFlash = 0
+  const kit = VizKit.create({ slug: 'pose-calligraphy', title: 'Pose Calligraphy', info: meta,
+    onHit(i, v) { if (i < 4) brushK = i; else if (i === 4) wipe = true; else if (i === 5) feet = !feet; else inkHue = (i - 6) * 36; splat(v) },
+    onBeat(n) { dry(n) } })
+  const size = kit.param({ id: 'size', label: 'Brush size', min: 0.3, max: 3, value: 1.2 })
+  const fadeBar = kit.param({ id: 'fade', label: 'Page fade per bar', min: 0, max: 0.4, value: 0.12 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back and write with your hands' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const wet = document.createElement('canvas'), wg = wet.getContext('2d')
+  const paper = document.createElement('canvas'), pg = paper.getContext('2d')
+  const BR = [15, 16, 27, 28], lastP = {}, widthS = {}
+  let M = null, u = 1, curA = null
+  function brushColour(k, a, alpha) {
+    if (brushK === 0) return 'hsla(' + (inkHue + 200) + ',30%,' + (75 + a.high * 15) + '%,' + alpha + ')'
+    if (brushK === 1) return 'hsla(' + (inkHue + 40) + ',95%,' + (55 + a.high * 20) + '%,' + alpha + ')'
+    if (brushK === 2) return 'hsla(' + (inkHue + 160 + k * 60) + ',100%,60%,' + alpha + ')'
+    return 'hsla(' + (a.t * 60 + k * 90) + ',100%,62%,' + alpha + ')'
+  }
+  function splat(v) {
+    if (!curA || !M) return
+    const P = cam.pose; if (!P) return
+    for (const j of BR.slice(0, feet ? 4 : 2)) {
+      const x = M.X(P[j]), y = M.Y(P[j])
+      for (let i = 0; i < 6 + v * 10; i++) { const an = Math.random() * 6.283, r = Math.random() * 60 * u * (0.5 + v); wg.fillStyle = brushColour(j % 4, curA, 0.8); wg.beginPath(); wg.arc(x + Math.cos(an) * r, y + Math.sin(an) * r, (1 + Math.random() * 5) * u, 0, 6.283); wg.fill() }
+    }
+  }
+  function dry(n) {
+    // wet → paper: muted, slightly darker, a touch blurred by drawing twice offset
+    pg.globalCompositeOperation = 'source-over'
+    pg.globalAlpha = 0.55; pg.drawImage(wet, 1, 1); pg.globalAlpha = 0.45; pg.drawImage(wet, -1, 0); pg.globalAlpha = 1
+    pg.globalCompositeOperation = 'source-atop'; pg.fillStyle = 'rgba(30,20,40,0.12)'; pg.fillRect(0, 0, paper.width, paper.height)
+    pg.globalCompositeOperation = 'source-over'
+    wg.clearRect(0, 0, wet.width, wet.height); dryFlash = 1
+    if (n % 4 === 0 && fadeBar.value > 0) { pg.globalCompositeOperation = 'destination-out'; pg.fillStyle = 'rgba(0,0,0,' + fadeBar.value + ')'; pg.fillRect(0, 0, paper.width, paper.height); pg.globalCompositeOperation = 'source-over' }
+  }
+  kit.loop(a => {
+    curA = a
+    const changed = VizKit.util.fit(c, 1.5), W = c.width, H = c.height
+    if (changed || wet.width !== W || wet.height !== H) { wet.width = paper.width = W; wet.height = paper.height = H }
+    if (wipe) { pg.clearRect(0, 0, W, H); wg.clearRect(0, 0, W, H); wipe = false }
+    M = EcoCam.cover(W, H, 0.75); u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose
+    if (P) {
+      for (const j of BR.slice(0, feet ? 4 : 2)) {
+        const p = P[j]; if (!p || (p.v != null && p.v < 0.3)) { lastP[j] = null; continue }
+        const x = M.X(p), y = M.Y(p), q = lastP[j]
+        lastP[j] = { x, y }
+        if (!q) continue
+        const d = Math.hypot(x - q.x, y - q.y); if (d > W * 0.25) continue
+        const sp = d / a.dt / M.fh                                      // frame-heights per second
+        const target = Math.max(1.5, (26 / (1 + sp * 2.2)) * (0.6 + a.bass * 0.9)) * u * size.value
+        const w0 = widthS[j] || target, w1 = w0 + (target - w0) * 0.3; widthS[j] = w1
+        // a ribbon of dabs from q to p: smooth width change, bristle jitter
+        const steps = Math.max(1, Math.ceil(d / (2 * u)))
+        wg.fillStyle = brushColour(j % 4, a, 0.5)
+        for (let s = 1; s <= steps; s++) {
+          const f = s / steps, ww = w0 + (w1 - w0) * f, xx = q.x + (x - q.x) * f, yy = q.y + (y - q.y) * f
+          wg.beginPath(); wg.ellipse(xx, yy, ww, ww * 0.55, Math.atan2(y - q.y, x - q.x) + 0.6, 0, 6.283); wg.fill()
+        }
+        if (a.onset && Math.random() < 0.5) splat(0.3 + a.onsetStrength * 0.2)
+      }
+    }
+    dryFlash *= Math.exp(-a.dt * 6)
+    g.globalCompositeOperation = 'source-over'
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0d0b16'); bg.addColorStop(1, 'hsl(' + (inkHue + 230) + ',30%,' + (7 + a.bass * 4) + '%)')
+    g.fillStyle = bg; g.fillRect(0, 0, W, H)
+    g.drawImage(paper, 0, 0)
+    g.globalCompositeOperation = 'lighter'
+    g.globalAlpha = 0.85 + a.level * 0.15; g.drawImage(wet, 0, 0)
+    g.globalAlpha = 0.25 + a.bass * 0.25; g.drawImage(wet, -3 * u, -3 * u, W + 6 * u, H + 6 * u)     // wet glow
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'
+    if (dryFlash > 0.02) { g.fillStyle = 'rgba(255,240,220,' + dryFlash * 0.05 + ')'; g.fillRect(0, 0, W, H) }
+  })
+})()
+</script></body></html>

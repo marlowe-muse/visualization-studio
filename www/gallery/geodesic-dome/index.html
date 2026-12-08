@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Geodesic Dome · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Geodesic Dome (2026-11-05) — you stand inside a geodesic dome (a 500-face subdivided icosahedron) like a
+   festival dome or planetarium: every triangular panel owns a frequency band and lights with it, the struts glow,
+   every beat rolls a ring of light down from the zenith, pads launch rings from other directions and change how the
+   spectrum is mapped onto the panels (latitude, around, scattered, spiral). Step outside to see the whole dome.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const MAPS = ['Latitude', 'Around', 'Scattered', 'Spiral']
+const meta = { try: 'Stand inside a dome whose 500 panels each light with their own band; every beat rolls a ring down from the zenith. Pads A–F spectrum mappings, G–K rings from four sides, L ; Q palettes, W inside/outside, E–Y flash.', origin: 'Geodesic festival dome / planetarium — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0.0, 0.33, 0.67], [0.6, 0.7, 0.8], [0.9, 0.1, 0.3]]
+const DIRS = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+let ringI = 0, flash = 0, outside = false
+const kit = VizKit.create({ slug: 'geodesic-dome', title: 'Geodesic Dome', info: meta,
+  onHit(i, v) {
+    if (i < 4) { U.uMap.value = i; kit.notice(MAPS[i]) }
+    else if (i < 8) ring(DIRS[1 + i - 4], v)
+    else if (i < 11) U.uPal.value.set(...PALS[i - 8])
+    else if (i === 11) outside = !outside
+    else flash = Math.max(flash, v)
+  },
+  onBeat(n) { ring(DIRS[0], n % 4 === 0 ? 1 : 0.55) } })
+const camP = kit.param({ id: 'look', label: 'Look-around speed', min: 0, max: 1, value: 0.3 })
+let tNow = 0
+function ring(d, v) { ringI = (ringI + 1) % 6; U.uRing.value[ringI].set(tNow, v, 0, 0); U.uRingD.value[ringI].set(...d) }
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 1, 0.05, 200)
+const geo = new THREE.IcosahedronGeometry(10, 4)            // non-indexed: 500 faces
+const n = geo.attributes.position.count, P = geo.attributes.position.array
+const face = new Float32Array(n * 3), bary = new Float32Array(n * 3), rnd = new Float32Array(n)
+for (let f = 0; f < n / 3; f++) {
+  let cx = 0, cy = 0, cz = 0; for (let k = 0; k < 3; k++) { cx += P[(f * 3 + k) * 3]; cy += P[(f * 3 + k) * 3 + 1]; cz += P[(f * 3 + k) * 3 + 2] }
+  const l = Math.hypot(cx, cy, cz), r = Math.random()
+  for (let k = 0; k < 3; k++) { const o = (f * 3 + k) * 3; face[o] = cx / l; face[o + 1] = cy / l; face[o + 2] = cz / l; bary[o + k] = 1; rnd[f * 3 + k] = r }
+}
+geo.setAttribute('aFace', new THREE.BufferAttribute(face, 3)); geo.setAttribute('aBary', new THREE.BufferAttribute(bary, 3)); geo.setAttribute('aRnd', new THREE.BufferAttribute(rnd, 1))
+const specData = new Uint8Array(256), specTex = new THREE.DataTexture(specData, 256, 1, THREE.RedFormat)
+specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.needsUpdate = true
+const U = { uSpec: { value: specTex }, uT: { value: 0 }, uMap: { value: 0 }, uPal: { value: new THREE.Vector3(...PALS[0]) }, uFlash: { value: 0 }, uBass: { value: 0 },
+  uRing: { value: Array.from({ length: 6 }, () => new THREE.Vector4(-99, 0, 0, 0)) }, uRingD: { value: Array.from({ length: 6 }, () => new THREE.Vector3(0, 1, 0)) } }
+const mat = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+  vertexShader: `attribute vec3 aFace, aBary; attribute float aRnd; varying vec3 vF; varying vec3 vB; varying float vR;
+  void main(){ vF = aFace; vB = aBary; vR = aRnd; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+  fragmentShader: `
+  #define PI 3.14159265
+  uniform sampler2D uSpec; uniform float uT, uMap, uFlash, uBass; uniform vec3 uPal; uniform vec4 uRing[6]; uniform vec3 uRingD[6];
+  varying vec3 vF; varying vec3 vB; varying float vR;
+  void main(){
+    float lat = acos(clamp(vF.y, -1., 1.)) / PI, lon = atan(vF.z, vF.x) / (2. * PI) + .5, k;
+    if (uMap < .5) k = lat; else if (uMap < 1.5) k = abs(lon * 2. - 1.); else if (uMap < 2.5) k = vR; else k = fract(lat * 3. + lon);
+    float s = texture2D(uSpec, vec2(k * .92 + .03, .5)).r;
+    float rg = 0.;
+    for (int j = 0; j < 6; j++) { float tt = uT - uRing[j].x, ang = acos(clamp(dot(vF, uRingD[j]), -1., 1.)), front = tt * 2.2; rg += uRing[j].y * exp(-abs(ang - front) * 9.) * exp(-tt * .8) * step(0., tt); }
+    float e = min(vB.x, min(vB.y, vB.z));
+    float strut = smoothstep(.06, .0, e), gap = smoothstep(.02, .045, e);
+    vec3 col = .5 + .5 * cos(6.2831 * (uPal + k * .5 + uT * .02));
+    vec3 c = col * (s * s * 1.3 + .03) * gap + col * rg * .9 + vec3(.6, .7, 1.) * strut * (.15 + uBass * .5 + rg) + uFlash * .5 * gap;
+    if (vF.y < -.05) c *= .35;                     // the floor half is dim
+    gl_FragColor = vec4(c, 1.);
+  }` })
+const dome = new THREE.Mesh(geo, mat); scene.add(dome)
+let w = 0, h = 0, yaw = 0, outK = 0
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 95 : 80; camera.updateProjectionMatrix() }
+  const nb = a.freq.length
+  for (let i = 0; i < 256; i++) specData[i] = a.freq[Math.min(nb - 1, Math.floor(Math.pow(i / 256, 2) * nb * 0.6) + 1)]
+  specTex.needsUpdate = true
+  flash *= Math.exp(-a.dt * 6)
+  U.uT.value = a.t; U.uFlash.value = flash; U.uBass.value = a.bass
+  outK += ((outside ? 1 : 0) - outK) * Math.min(1, a.dt * 1.5)
+  yaw += a.dt * camP.value * (0.4 + a.mid * 0.4)
+  const pitch = 0.55 + Math.sin(a.t * 0.11) * 0.35
+  const inside = new THREE.Vector3(0, -2.5, 0), look = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(10).add(inside)
+  const outPos = new THREE.Vector3(Math.sin(yaw) * 26, 9, Math.cos(yaw) * 26)
+  camera.position.lerpVectors(inside, outPos, outK)
+  camera.lookAt(look.lerp(new THREE.Vector3(0, 0, 0), outK))
+  renderer.setClearColor(0x010104); renderer.render(scene, camera)
+})
+</script></body></html>

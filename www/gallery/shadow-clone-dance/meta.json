@@ -1,0 +1,17 @@
+{
+ "name": "Shadow Clone Dance",
+ "category": "original",
+ "origin": "Eco original (background-subtraction silhouette, re-implemented)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Prop the phone, press 📷, step out of frame a moment, then dance: your silhouette is cloned into a troupe, each copy one beat later (a canon); each beat lights the next clone. No camera: the synthetic dancer. Pads 1–4 layouts, 5–8 delay (¼–2 beats), 9 re-learn background.",
+ "tags": [
+  "camera",
+  "silhouette",
+  "canon",
+  "clones",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

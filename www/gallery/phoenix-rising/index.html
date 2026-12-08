@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phoenix Rising · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Phoenix Rising (2026-11-06) — a phoenix of 48,000 embers assembles itself out of a fire pit over sixteen bars:
+   embers fly up and find their place feather by feather while the bird starts to beat its wings on the tempo (one
+   down-stroke per beat, wider with the bass). When it is complete it rises, bursts into a cloud of sparks on the
+   downbeat and falls back into the fire — and builds again. A slow-building arc for ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'A phoenix of 48k embers builds itself from the fire over 16 bars, flapping on every beat (wider with the bass), then rises and bursts into sparks on the downbeat and rebuilds. Pads A–K burst now, L ; Q fire colours (flame, blue spirit, gold), W hold the phoenix, E–Y wing surge.', origin: 'Phoenix myth as a particle sculpture — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const FIRES = [[[1.0, 0.95, 0.7], [1.0, 0.35, 0.08]], [[0.8, 0.95, 1.0], [0.2, 0.35, 1.0]], [[1.0, 1.0, 0.8], [0.95, 0.6, 0.1]]]
+const CYCLE = 16
+let fireI = 0, hold = false, surge = 0, startBar = null, burstAt = -99, tNow = 0
+const kit = VizKit.create({ slug: 'phoenix-rising', title: 'Phoenix Rising', info: meta,
+  onHit(i, v) {
+    if (i < 8) { startBar = null; burstAt = tNow; forceBurst = true }
+    else if (i < 11) fireI = i - 8
+    else if (i === 11) { hold = !hold; kit.notice(hold ? 'Hold the phoenix' : 'Cycle') }
+    else surge = Math.max(surge, v)
+  },
+  onBeat(n) { beatT = tNow } })
+let beatT = -9, forceBurst = false
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false })
+const dpr = Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(dpr)
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200)
+// target shape: body, head, wings (feathered rows), tail plumes
+const N = 48000, tgt = new Float32Array(N * 3), seed = new Float32Array(N * 4)
+const R = Math.random
+for (let i = 0; i < N; i++) {
+  let x = 0, y = 0, z = 0, part = R(), kind = 0
+  if (part < 0.12) { const u = R() * Math.PI * 2, v = Math.acos(2 * R() - 1); x = Math.sin(v) * Math.cos(u) * 0.45; y = Math.cos(v) * 1.3; z = Math.sin(v) * Math.sin(u) * 0.4; kind = 0 }
+  else if (part < 0.16) { const u = R() * Math.PI * 2, v = Math.acos(2 * R() - 1); x = Math.sin(v) * Math.cos(u) * 0.25; y = 1.75 + Math.cos(v) * 0.28; z = Math.sin(v) * Math.sin(u) * 0.25 + 0.1; if (R() < 0.2) { y = 1.8 + R() * 0.7; x = (R() - 0.5) * 0.08; z = -0.1 - R() * 0.4 } kind = 0 }
+  else if (part < 0.74) { const side = R() < 0.5 ? -1 : 1, s = Math.pow(R(), 0.8), row = Math.floor(R() * 5), f = R()                 // span s 0..1, rows of feathers
+    const span = 0.4 + s * 6.2, lead = 0.6 + Math.sin(s * Math.PI) * 0.9 - s * 0.6, len = (0.5 + row * 0.35) * (1 - s * 0.35) + Math.pow(s, 3) * 1.5
+    x = side * span; y = lead - f * len - Math.sin(s * 3) * 0.2; z = (R() - 0.5) * 0.12 + row * 0.02; kind = side * (1 + s) }
+  else { const k = Math.floor(R() * 7), f = R(), ang = (k - 3) * 0.16; y = -1.1 - f * 5.5; x = Math.sin(ang) * f * 5.5 + Math.sin(f * 6 + k) * 0.15 * f; z = (R() - 0.5) * 0.15 - f * 0.6; kind = 0 }
+  tgt.set([x, y, z], i * 3); seed.set([R(), R(), kind, R()], i * 4)
+}
+const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(tgt, 3)); geo.setAttribute('aS', new THREE.BufferAttribute(seed, 4))
+const U = { uT: { value: 0 }, uBuild: { value: 0 }, uFlap: { value: 0 }, uBurst: { value: 0 }, uRise: { value: 0 }, uPx: { value: dpr }, uC1: { value: new THREE.Color() }, uC2: { value: new THREE.Color() }, uHigh: { value: 0 } }
+const pts = new THREE.Points(geo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `attribute vec4 aS; uniform float uT, uBuild, uFlap, uBurst, uRise, uPx, uHigh; varying float vHeat; varying float vA;
+  float h1(float n){ return fract(sin(n * 127.1) * 43758.5453); }
+  vec3 hdir(float n){ float u = h1(n) * 2. - 1., a = h1(n + 3.1) * 6.2831, s = sqrt(max(0., 1. - u * u)); return vec3(cos(a) * s, u, sin(a) * s); }
+  void main(){
+    vec3 p = position; float side = sign(aS.z), span = abs(aS.z);
+    if (span > .5) { float sx = side * .4; float ang = -side * uFlap * (.4 + (span - 1.) * .9); vec2 q = vec2(p.x - sx, p.y); p.xy = vec2(q.x * cos(ang) - q.y * sin(ang), q.x * sin(ang) + q.y * cos(ang)) + vec2(sx, 0.); }
+    p.y += uRise;
+    // build order: body first, then wings from root to tip, tail last
+    float order = span > .5 ? .2 + (span - 1.) * .55 + aS.w * .2 : (position.y < -1. ? .65 + aS.w * .3 : aS.w * .25);
+    float arrive = smoothstep(order, order + .12, uBuild);
+    vec3 pit = vec3((aS.x - .5) * 3., -7.5 + aS.y * .6, (aS.w - .5) * 2.);
+    vec3 flight = mix(pit, p, arrive) + hdir(aS.x * 91.) * sin(arrive * 3.14159) * 1.2;
+    vec3 burst = p + hdir(aS.y * 57. + aS.x) * uBurst * (4. + h1(aS.x * 13.) * 9.) + vec3(0., -uBurst * uBurst * 6., 0.);
+    vec3 fp = uBurst > 0. ? burst : flight;
+    fp += vec3(sin(uT * 3. + aS.x * 40.), cos(uT * 2.7 + aS.y * 30.), 0.) * .03;
+    vec4 mv = modelViewMatrix * vec4(fp, 1.); gl_Position = projectionMatrix * mv;
+    float spark = step(.992 - uHigh * .01, h1(aS.x * 77. + floor(uT * 9.)));
+    gl_PointSize = uPx * (1.1 + spark * 2.5 + (1. - arrive) * .6) * (8. / -mv.z);
+    vHeat = span > .5 ? 1. - (span - 1.) * .9 : (position.y < -1. ? .3 + aS.w * .3 : 1.);
+    vA = (.25 + .75 * arrive) * (1. - smoothstep(.4, 1., uBurst)) + spark * .5;
+  }`,
+  fragmentShader: 'uniform vec3 uC1, uC2; varying float vHeat; varying float vA; void main(){ vec2 q = gl_PointCoord - .5; float d = dot(q, q); if (d > .25) discard; gl_FragColor = vec4(mix(uC2, uC1, vHeat) * vA * (1. - d * 4.) * .55, 1.); }' }))
+pts.frustumCulled = false; scene.add(pts)
+// fire pit glow + embers rising from it
+const pitGlow = new THREE.Mesh(new THREE.CircleGeometry(4, 40), new THREE.MeshBasicMaterial({ color: 0xff6020, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })); pitGlow.rotation.x = -Math.PI / 2; pitGlow.position.y = -7.8; scene.add(pitGlow)
+const NE = 700, eg = new THREE.BufferGeometry(), ep = new Float32Array(NE * 3), ev = new Float32Array(NE)
+for (let i = 0; i < NE; i++) { ep.set([(R() - 0.5) * 3, -7.5 + R() * 12, (R() - 0.5) * 2], i * 3); ev[i] = 0.5 + R() * 1.5 }
+eg.setAttribute('position', new THREE.BufferAttribute(ep, 3)); const emberMat = new THREE.PointsMaterial({ color: 0xff8a30, size: 0.07, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }); scene.add(new THREE.Points(eg, emberMat))
+const c1 = new THREE.Color(), c2 = new THREE.Color()
+let w = 0, h = 0, flapPh = 0, burst = 0, rise = 0
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.position.set(0, 0, w < h ? 26 : 19); camera.lookAt(0, -0.5, 0); camera.updateProjectionMatrix() }
+  const F = FIRES[fireI]; c1.lerp(new THREE.Color(...F[0]), Math.min(1, a.dt * 2)); c2.lerp(new THREE.Color(...F[1]), Math.min(1, a.dt * 2)); U.uC1.value.copy(c1); U.uC2.value.copy(c2)
+  // build clock in bars; the demo thumbnail starts most of the way built
+  if (startBar === null) startBar = a.bar - (a.source === 'demo' && a.t < 8 && !forceBurst ? 11 : 0)
+  let cyc = (a.bar - startBar + a.barPhase)
+  if (hold) cyc = Math.min(cyc, CYCLE - 2)
+  const build = Math.min(1, cyc / (CYCLE - 3))
+  rise = cyc > CYCLE - 2 ? (cyc - (CYCLE - 2)) * 3 : rise * Math.exp(-a.dt * 3)
+  if (forceBurst) { burst = Math.max(burst, 0.001); forceBurst = false }
+  if (cyc >= CYCLE && burst === 0) { burst = 0.001 }
+  if (burst > 0) { burst += a.dt * 0.5; if (burst > 1.2) { burst = 0; startBar = a.bar; rise = 0 } }
+  // one down-stroke per beat, amplitude with bass and build
+  const beatPos = a.beatCount + a.phase
+  surge *= Math.exp(-a.dt * 1.5)
+  const flap = (Math.cos(beatPos * Math.PI * 2) * 0.5 + 0.2) * (0.35 + a.bass * 0.5 + surge * 0.6) * (0.3 + build * 0.7)
+  U.uT.value = a.t; U.uBuild.value = burst > 0 ? 1 : build; U.uFlap.value = flap; U.uBurst.value = burst; U.uRise.value = rise + Math.sin(beatPos * Math.PI * 2) * 0.15 * build; U.uHigh.value = a.high
+  pitGlow.material.opacity = 0.3 + a.level * 0.4 + (1 - build) * 0.2; pitGlow.material.color.copy(c2)
+  for (let i = 0; i < NE; i++) { ep[i * 3 + 1] += ev[i] * a.dt * (1 + a.bass); ep[i * 3] += Math.sin(a.t * 2 + i) * a.dt * 0.2; if (ep[i * 3 + 1] > 5) { ep[i * 3 + 1] = -7.5; ep[i * 3] = (R() - 0.5) * 3 } }
+  eg.attributes.position.needsUpdate = true; emberMat.color.copy(c2)
+  camera.position.x = Math.sin(a.t * 0.08) * 3; camera.lookAt(0, -0.5 + rise * 0.3, 0)
+  renderer.setClearColor(new THREE.Color(0.012, 0.006, 0.01).lerp(c2, 0.02 + a.level * 0.02)); renderer.render(scene, camera)
+})
+</script></body></html>

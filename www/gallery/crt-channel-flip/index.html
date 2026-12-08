@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CRT Channel Flip · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* CRT Channel Flip — Eco original, 2026-11-05, MIT.
+   An old curved-glass television surfing channels to the music: every bar (or pad) flips to another channel with a
+   burst of snow, a vertical roll and a green on-screen channel number. Channels are all generated live from the
+   audio: a test card with a pulsing circle, an oscilloscope, spectrum mountains, a kaleido show and a snow channel.
+   Phosphor RGB mask, scanlines, bloom, bass breathes the picture size. Pads 1–8 jump to channel 1–8,
+   9–12 phosphor (colour / green / amber / blue-white), 13–16 snow bursts. */
+const info = { try: 'An old TV that flips channel every bar with snow and a green channel number. A S D F G H J K jump to channel 1–8, L ; Q W phosphor colour, E R T Y bursts of snow.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let ch = 1, flip = 0, osd = 0, phos = 0, snow = 0, auto = true, everyV = 0
+function go(c) { ch = c; flip = 1; osd = 2.5 }
+const kit = VizKit.create({ slug: 'crt-channel-flip', title: 'CRT Channel Flip', info, onHit(i, v) {
+  if (i < 8) { go(i + 1); auto = false } else if (i < 12) phos = i - 8; else snow = 1
+}, onBeat(n) { if (auto && everyV < 2 && n % (everyV ? 8 : 4) === 0) go(1 + Math.floor(Math.random() * 7.99)); if (n % 32 === 0) auto = true } })
+const every = kit.param({ id: 'every', label: 'Auto flip', options: ['Every bar', 'Every 2 bars', 'Off'], value: 0 })
+const UNI = 'uniform float uCh,uFlip,uOsd,uPhos,uSnow;'
+const FRAG = `
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
+float digit(vec2 p,float n){ // 7-seg, p in 0..1 box
+  float d=1.;
+  // segments a b c d e f g
+  bool A=n!=1.&&n!=4.; bool B=n!=5.&&n!=6.; bool C=n!=2.; bool D=n!=1.&&n!=4.&&n!=7.;
+  bool E=n==0.||n==2.||n==6.||n==8.; bool F=n!=1.&&n!=2.&&n!=3.&&n!=7.; bool G=n!=0.&&n!=1.&&n!=7.;
+  if(A) d=min(d,seg(p,vec2(.2,.9),vec2(.8,.9)));
+  if(B) d=min(d,seg(p,vec2(.8,.9),vec2(.8,.5)));
+  if(C) d=min(d,seg(p,vec2(.8,.5),vec2(.8,.1)));
+  if(D) d=min(d,seg(p,vec2(.2,.1),vec2(.8,.1)));
+  if(E) d=min(d,seg(p,vec2(.2,.5),vec2(.2,.1)));
+  if(F) d=min(d,seg(p,vec2(.2,.9),vec2(.2,.5)));
+  if(G) d=min(d,seg(p,vec2(.2,.5),vec2(.8,.5)));
+  return d;
+}
+vec3 channel(vec2 uv,float c){ // uv: -aspect..aspect, -.5..5
+  float t=iTime; vec3 col=vec3(0.);
+  float spec=texture2D(iSpectrum,vec2(fract(uv.x*.5+.5)*.7+.02,.25)).r;
+  if(c<1.5){ // test card
+    float r=length(uv); float ang=atan(uv.y,uv.x);
+    col=.5+.5*cos(6.28*(floor((uv.x+.9)*4.)/8.+vec3(0.,.33,.67)));
+    col=mix(col,vec3(.1),step(.38+iBass*.06,r));
+    col=mix(col,vec3(1.),smoothstep(.012,0.,abs(r-.36-iBass*.06)));
+    col=mix(col,vec3(step(.5,fract(ang*3.18+t))),step(r,.12));
+  } else if(c<2.5){ // scope
+    float w=texture2D(iSpectrum,vec2(fract(uv.x*.5+.5),.75)).r-.5;
+    col=vec3(.1,1.,.4)*smoothstep(.02,0.,abs(uv.y-w*.9))+vec3(0.,.12,.05)*(step(.97,fract(uv.x*5.))+step(.97,fract(uv.y*5.)));
+  } else if(c<3.5){ // mountains
+    float sh=0.; for(int k=0;k<4;k++){float fk=float(k); float s=texture2D(iSpectrum,vec2(fract(uv.x*.3+fk*.13+.5)*.6+.02,.25)).r;
+      if(uv.y<-.4+fk*.15+s*.35-fk*.05) {col=mix(vec3(.9,.4,.2),vec3(.2,.1,.4),fk/3.)*(1.-fk*.15);}}
+    if(col==vec3(0.)) col=mix(vec3(1.,.6,.3),vec3(.3,.4,.9),uv.y+.5);
+  } else if(c<4.5){ // kaleido show
+    float a=atan(uv.y,uv.x),r=length(uv); a=abs(mod(a,1.047)-.52);
+    vec2 p=vec2(cos(a),sin(a))*r*6.;
+    col=.5+.5*cos(6.28*(sin(p.x+t)+cos(p.y-t*.7))*.3+vec3(0.,2.,4.)+iMid*3.);
+  } else if(c<5.5){ // snow channel
+    col=vec3(h21(uv*500.+fract(t)*91.));
+  } else if(c<6.5){ // bouncing logo
+    vec2 b=vec2(abs(fract(t*.13)*2.-1.)*1.2-.6,abs(fract(t*.19)*2.-1.)*.7-.35);
+    float d=length((uv-b)*vec2(1.,1.8))-.12-iBass*.05; col=vec3(.05,.05,.15)+(.5+.5*cos(floor(t*.4)+vec3(0.,2.,4.)))*smoothstep(.01,0.,d);
+  } else if(c<7.5){ // spectrum bars
+    float bx=floor((uv.x+.9)*12.)/12.; float s=texture2D(iSpectrum,vec2(bx*.38+.02,.25)).r;
+    col=mix(vec3(0.,1.,.3),vec3(1.,.1,0.),uv.y+.5)*step(uv.y,-.45+s*.95)*step(.15,fract((uv.x+.9)*12.));
+  } else { // concentric rings
+    col=vec3(.5+.5*sin(length(uv)*40.-t*6.-iBass*8.))*vec3(1.,.4,.8);
+  }
+  return col;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 q=fc/iResolution.xy; vec2 cc=q*2.-1.;
+  cc*=1.+dot(cc,cc)*vec2(.06,.09);       // barrel curvature
+  cc/=.97-iBass*.02;
+  if(abs(cc.x)>1.||abs(cc.y)>1.){o=vec4(0.,0.,0.,1.);return;}
+  vec2 uv=cc*.5; uv.x*=iResolution.x/iResolution.y;
+  uv.y=uv.y+uFlip*uFlip*.6; uv.y=mod(uv.y+.5,1.)-.5;         // vertical roll on flip
+  uv.x+=(h21(vec2(floor(fc.y*.5),floor(iTime*30.)))-.5)*.05*uFlip;
+  vec3 col=channel(uv,floor(uCh+.5));
+  float sn=h21(fc*.37+fract(iTime*7.)*100.);
+  col=mix(col,vec3(sn),clamp(uFlip*1.3+uSnow,0.,1.));
+  // OSD channel number
+  vec2 op=(cc*vec2(iResolution.x/iResolution.y,1.)-vec2(iResolution.x/iResolution.y-.45,.6))/vec2(.18,.28);
+  if(op.x>0.&&op.x<1.&&op.y>0.&&op.y<1.){ col=mix(col,vec3(.2,1.,.3),smoothstep(.09,.05,digit(op,floor(uCh+.5)))*clamp(uOsd,0.,1.)); }
+  // phosphor tint
+  float P=floor(uPhos+.5); float Y=dot(col,vec3(.3,.59,.11));
+  if(P>.5&&P<1.5) col=Y*vec3(.3,1.,.4); else if(P>1.5&&P<2.5) col=Y*vec3(1.,.65,.2); else if(P>2.5) col=Y*vec3(.8,.9,1.1);
+  // mask + scanlines + vignette
+  float m=mod(fc.x,3.); vec3 mask=vec3(m<1.?1.:.7,m>=1.&&m<2.?1.:.7,m>=2.?1.:.7);
+  col*=mask*(.75+.25*sin(fc.y*2.1));
+  col*=1.-pow(max(abs(cc.x),abs(cc.y)),8.);
+  col*=1.15+iLevel*.2;
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  everyV = every.value
+  flip *= Math.exp(-a.dt * 5); osd -= a.dt; snow *= Math.exp(-a.dt * 4)
+  sh.draw(a, { uCh: ch, uFlip: flip, uOsd: osd, uPhos: phos, uSnow: snow })
+})
+</script></body></html>

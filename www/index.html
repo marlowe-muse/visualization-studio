@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b12">
+  <title>Visualizer Lab</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <canvas id="cloud" aria-label="Particle cloud. Drag to orbit the camera."></canvas>
+  <div id="fsim-dots" aria-hidden="true" hidden></div>
+  <div id="fsim-rings" aria-hidden="true" hidden></div>
+  <header class="hud">
+    <div class="brand"><span class="brand-mark">◌</span><div><span class="brand-title">VISUALIZER <b>LAB</b></span><small><span class="brand-sub">HAND-PLAYED LIGHT / </span><span id="shape-name">Sphere</span></small></div></div>
+    <div class="hud-actions"><button id="beat" aria-label="Toggle metronome (Space)" title="Metronome (Space · ↑ ↓ BPM · Enter tap tempo)" aria-pressed="false"><i></i><span id="bpm-chip">120 BPM</span></button><button id="pads-toggle" class="pads-btn" title="Drum pads: show or hide the on-screen pads" aria-label="Drum pads" aria-controls="pads" aria-pressed="false"><span aria-hidden="true">🥁</span><span class="pads-label">Pads</span></button><button id="bank-chip" class="chip bank-chip" data-bank="1" data-short="1 · Classic" aria-label="Effect bank (tap = next bank, Alt+1 … Alt+7; all banks in the ☰ menu)">Bank 1 · Classic</button><button id="menu-toggle" class="menu-btn" title="Menu: inputs, banks, gate, view, settings" aria-label="Menu" aria-haspopup="true" aria-controls="menu" aria-expanded="false">☰</button></div>
+    <div class="hud-status"><span id="selected-chip" class="chip sel-chip" title="Selected pad (the encoder sets its parameter)">Pad 01</span><button id="auto-chip" class="chip auto-chip" data-on="0" aria-pressed="false" title="AUTO VJ: the lab plays itself (tap or Alt+A; play anything to take over)" aria-label="AUTO VJ (tap, Alt+A or Auto on the Mikro: the lab plays itself; play anything to take over)">Auto</button><span id="gate-badge" class="chip gate-badge" title="Gate mode is on (☰ → Play)" hidden>⊓ Gate</span><span id="spot-badge" class="chip spot-badge" title="Effect spot is on (☰ → Play, Alt+P)" hidden>◎ Spot</span><span id="follow-badge" class="chip follow-badge" title="Follow hands is on (☰ → Play, Alt+O)" hidden>🖐 Follow</span><span id="ferro-badge" class="chip spot-badge" title="Ferrofluid mode is on (☰ → Play, Alt+M)" hidden>🧲 Ferro</span><button id="ferro-pulse" class="chip auto-chip" title="Pulse the magnet (A or a kick pad does it too)" aria-label="Pulse the magnet" hidden>⚡ Pulse</button><button id="fsim-speed" class="chip auto-chip fsim-speed" title="Ferro Sim speed (tap = next speed)" aria-label="Ferro Sim speed (tap = next speed)" hidden>🐢 0.4×</button><span id="inputs-badge" class="chip inputs-badge" title="Inputs that are on (☰ → Inputs)" hidden></span><button id="lanxi-chip" class="chip lanxi-chip" hidden aria-label="LAN-XI channel activity (tap = settings)">LX</button><span id="fps" hidden></span></div>
+    <div id="menu" class="menu" role="menu" aria-label="Menu" hidden>
+      <div class="menu-head"><span>VISUALIZER <b>LAB</b> <small id="menu-version"></small></span><button id="menu-close" class="menu-x" aria-label="Close menu">×</button></div>
+      <section class="menu-sec" aria-label="Inputs"><h3>Inputs</h3>
+        <button id="hands-toggle" class="hands-toggle mi" role="menuitemcheckbox" title="Camera hands: pinch fires the pad, the other hand modulates it" aria-label="Camera hands" aria-pressed="false"><span class="mi-i">✋</span><span class="mi-l">Camera hands</span><span class="mi-s"></span></button>
+        <button id="body-toggle" class="hands-toggle body-toggle mi" role="menuitemcheckbox" title="Body tracking: stand back, your body plays the kit and bends the cloud" aria-label="Body tracking" aria-pressed="false"><span class="mi-i">🕺</span><span class="mi-l">Body tracking</span><span class="mi-s"></span></button>
+        <button id="ball-toggle" class="hands-toggle ball-toggle mi" role="menuitemcheckbox" title="Squishy ball: stretch it, tilt it, let it snap (Settings → 11 / Squishy ball)" aria-label="Squishy ball" aria-pressed="false"><span class="mi-i">◍</span><span class="mi-l">Squishy ball</span><span class="mi-s"></span></button>
+        <button id="listen-toggle" class="hands-toggle listen-toggle mi" role="menuitemcheckbox" title="🎤 Listen: the room's sound moves the Water droplet (bass jiggles it, mids and highs ripple it). Needs the https address or the app." aria-label="Listen (microphone drives the droplet)" aria-pressed="false"><span class="mi-i">🎤</span><span class="mi-l">Listen (mic)</span><span class="mi-s"></span></button>
+        <button id="conv-toggle" class="hands-toggle conv-toggle mi" role="menuitemcheckbox" title="💬 Conversation (Alt+C): two orbs show how a live conversation is going — talking past each other, engaged, warm, sad, tense. Records only after you both agree. Needs the https address." aria-label="Conversation visualizer" aria-pressed="false"><span class="mi-i">💬</span><span class="mi-l">Conversation <kbd>Alt+C</kbd></span><span class="mi-s"></span></button>
+        <button id="menu-lanxi" class="mi" role="menuitem" title="LAN-XI accelerometer taps (Settings → LAN-XI)"><span class="mi-i">〰</span><span class="mi-l">LAN-XI</span><span class="mi-s" id="menu-lanxi-state"></span></button>
+        <button id="menu-midi" class="mi" role="menuitem" title="MIDI devices (Settings → MIDI)"><span class="mi-i">🎹</span><span class="mi-l">MIDI</span><span id="midi-status" class="chip mi-s">MIDI: not connected</span></button>
+      </section>
+      <section class="menu-sec" aria-label="Play"><h3>Play</h3>
+        <div id="menu-banks" class="menu-banks" role="group" aria-label="Effect bank (Alt+1 … Alt+8; 9 Ferro pull and 10 Ferro FX play the Ferro Sim)"></div>
+        <div class="mi mi-row" data-for="gate-chip"><span class="mi-i">⊓</span><span class="mi-l">Gate <kbd>Alt+G</kbd></span><button id="gate-chip" class="chip gate-chip mi-pill" data-on="0" aria-pressed="false" aria-label="Gate mode (tap, Alt+G or Shift + Note Repeat: held keys pop out and back in)">⊓ Trigger</button></div>
+        <button id="menu-quantize" class="mi" role="menuitemcheckbox" aria-pressed="false" title="Gate quantize: attacks snap to the nearest 1/16 (Alt+Q)"><span class="mi-i">♩</span><span class="mi-l">Quantize 1/16 <kbd>Alt+Q</kbd></span><span class="mi-s"></span></button>
+        <div class="mi mi-row" data-for="strip-chip"><span class="mi-i">≋</span><span class="mi-l">Touch strip <kbd>\</kbd></span><button id="strip-chip" class="chip strip-chip mi-pill" aria-label="Touch-strip mode (tap = next mode)">≋ Morph</button></div>
+        <div class="mi mi-row" data-for="auto-pill"><span class="mi-i">∞</span><span class="mi-l">Auto VJ <kbd>Alt+A</kbd></span><button id="auto-pill" class="chip auto-chip mi-pill" data-on="0" aria-pressed="false" aria-label="AUTO VJ (tap, Alt+A or Auto on the Mikro: the lab plays itself; play anything to take over)">Auto off</button></div>
+        <div class="mi mi-row" data-for="spot-pill"><span class="mi-i">◎</span><span class="mi-l">Effect spot <kbd>Alt+P</kbd></span><button id="spot-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Effect spot (tap or Alt+P: effects only show inside a spot you move; drag on the cloud, hand A or the touch strip moves it)">Spot off</button></div>
+        <div class="mi mi-row" data-for="follow-pill"><span class="mi-i">🖐</span><span class="mi-l">Follow hands <kbd>Alt+O</kbd></span><button id="follow-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Follow hands (tap or Alt+O: with Camera hands on, the cloud is pulled toward your hands and stirred by them)">Follow off</button></div>
+        <div class="mi mi-row" data-for="ferro-pill"><span class="mi-i">🧲</span><span class="mi-l">Ferrofluid <kbd>Alt+M</kbd></span><button id="ferro-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Ferrofluid mode (tap or Alt+M: a magnet-driven fluid in a backlit window; drag moves the magnet, A or a kick pad pulses it; presets in Settings → Effects)">Ferro off</button></div>
+        <div class="mi mi-row" data-for="fsim-pill"><span class="mi-i">💧</span><span class="mi-l">Ferro Sim <kbd>Alt+Shift+M</kbd></span><button id="fsim-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Ferro Sim (tap or Alt+Shift+M: a particle simulation of a dense fluid floating in a lighter liquid; drag holds the magnet, A or a kick pad pulses it; forces in Settings → Effects)">Sim off</button></div>
+        <div class="mi mi-row" data-for="fsim-container"><span class="mi-i">▭</span><span class="mi-l">Container</span><button id="fsim-container" class="chip spot-pill mi-pill" data-on="0" aria-label="Ferro Sim container (tap = next: Round, Big, Obstacles with Pegs, Bars or Mixed)">◯ Round</button></div>
+        <button id="menu-fav" class="mi" role="menuitem" title="Star the last effect played (Alt+S · Numpad * · Star on the Mikro)"><span class="mi-i" id="menu-fav-icon">☆</span><span class="mi-l">Favourite <kbd>Alt+S</kbd></span><span class="mi-s" id="menu-fav-state">play an effect first</span></button>
+      </section>
+      <section class="menu-sec" aria-label="View"><h3>View</h3>
+        <button id="fs-toggle" class="mi" role="menuitem" title="Full screen: only the visuals (F11 · Lock on the Mikro; double-tap or Back to exit)" aria-label="Full screen"><span class="mi-i">⛶</span><span class="mi-l">Full screen <kbd>F11</kbd></span><span class="mi-s mi-go">›</span></button>
+        <button id="legend-toggle" class="mi" role="menuitem" title="Key legend (/)" aria-label="Key legend" aria-controls="legend" aria-expanded="false"><span class="mi-i">?</span><span class="mi-l">Key legend <kbd>/</kbd></span><span class="mi-s mi-go">›</span></button>
+        <a id="menu-gallery" class="mi" role="menuitem" href="gallery/" title="Gallery: open-source and original music visualizers to try (mic, file or demo beat)" style="text-decoration:none"><span class="mi-i">▦</span><span class="mi-l">Gallery</span><span class="mi-s mi-go">›</span></a>
+        <button id="panel-toggle" class="mi" role="menuitem" title="Settings (Tab)" aria-label="Settings" aria-controls="panel" aria-expanded="false"><span class="mi-i">⚙</span><span class="mi-l">Settings <kbd>Tab</kbd></span><span class="mi-s mi-go">›</span></button>
+      </section>
+    </div>
+  </header>
+  <div id="bank-toast" hidden aria-live="polite"></div>
+  <div id="notice" class="safe" role="status" aria-live="polite"></div>
+  <canvas id="hands-view" aria-hidden="true" hidden></canvas>
+  <video id="hands-video" playsinline muted hidden></video>
+  <div id="hands-status" class="safe" role="status" hidden></div>
+  <div id="overlay" aria-live="polite" hidden></div>
+  <div id="fs-hint" role="status" hidden></div>
+  <div id="conv-names" aria-hidden="true" hidden></div>
+  <div id="conv-topic" aria-live="polite" hidden></div>
+  <div id="conv-rec" role="status" hidden></div>
+  <aside id="conv" class="safe" aria-label="Conversation visualizer" hidden></aside>
+  <div id="conv-timeline" hidden></div>
+  <div id="conv-consent" hidden></div>
+  <aside id="panel" class="safe" aria-label="Settings" hidden></aside>
+  <section id="legend" class="safe" aria-label="Keyboard legend" hidden></section>
+  <section id="pads" class="safe" aria-label="Performance pads" hidden></section>
+  <div id="error" class="safe" role="alert" hidden><div><h1>Cloud unavailable</h1><p id="error-message"></p><p>Use a browser or WebView with WebGL2 and floating-point render targets enabled.</p><button id="retry">Retry renderer</button></div></div>
+  <footer class="hint safe">A S D F <span>make light</span><em>☰ menu · 🥁 drum pads · , . parameter · ; ' value · \ strip mode · F11 full screen · Tab settings · / keys · Space beat</em></footer>
+  <script src="vendor/capacitor.js"></script>
+  <script src="version.js"></script>
+  <script src="core/effects.js"></script>
+  <script src="core/gate.js"></script>
+  <script src="core/keymap.js"></script>
+  <script src="core/engine.js"></script>
+  <script src="core/midi.js"></script>
+  <script src="core/kit.js"></script>
+  <script src="core/strip.js"></script>
+  <script src="core/spot.js"></script>
+  <script src="core/ferro.js"></script>
+  <script src="core/ferro-sim.js"></script>
+  <script src="core/search.js"></script>
+  <script src="core/fullscreen.js"></script>
+  <script src="core/sources.js"></script>
+  <script src="core/lanxi.js"></script>
+  <script src="core/hands.js"></script>
+  <script src="core/body.js"></script>
+  <script src="core/ball.js"></script>
+  <script src="core/favourites.js"></script>
+  <script src="core/presets.js"></script>
+  <script src="core/live.js"></script>
+  <script src="core/mirror.js"></script>
+  <script src="core/droplet.js"></script>
+  <script src="core/groove.js"></script>
+  <script src="core/auto.js"></script>
+  <script src="core/conversation.js"></script>
+  <script src="core/conv-state.js"></script>
+  <script src="audio/drums.js"></script>
+  <script src="render/gl.js"></script>
+  <script src="render/ferro-sim.js"></script>
+  <script src="render/cloud.js"></script>
+  <script src="ui/overlay.js"></script>
+  <script src="ui/legend.js"></script>
+  <script src="ui/pads.js"></script>
+  <script src="ui/panel.js"></script>
+  <script src="ui/menu.js"></script>
+  <script src="input/keyboard.js"></script>
+  <script src="input/midi-io.js"></script>
+  <script src="input/lanxi.js"></script>
+  <script src="input/serial.js"></script>
+  <script src="input/camera.js"></script>
+  <script src="input/control.js"></script>
+  <script src="input/hands.js"></script>
+  <script src="input/body.js"></script>
+  <script src="input/ball.js"></script>
+  <script src="input/listen.js"></script>
+  <script src="input/conversation.js"></script>
+  <script src="ui/hands-view.js"></script>
+  <script src="ui/body-view.js"></script>
+  <script src="ui/ball-view.js"></script>
+  <script src="ui/live.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

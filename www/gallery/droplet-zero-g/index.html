@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Droplet Zero-G · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Droplet Zero-G — Eco original (2026-11-05), MIT, sellable. a contributor’s idea ("a large water droplet floating in
+   space that ripples and jiggles to the sound waves", via the player 2026-11-04), which the lab built as a point
+   cloud, here in a new style: a glossy 2D drop in a space-station window, acting as a LENS — the star field
+   behind it is seen magnified and flipped through the water. The outline is a sum of shape modes n = 2…7,
+   each a damped oscillator with the 2D capillary (Rayleigh-style) frequency ω ∝ √(n(n²−1)), so a big hit
+   wobbles oblate ↔ prolate and rings down, high modes dying first. Bass kicks mode 2, mids 3–4, highs
+   5–7; onsets send a ripple packet around the rim. Pads hit it from 16 directions; hard hits throw off a
+   satellite droplet that drifts and merges back. */
+const meta = { try: 'A floating water drop that jiggles to the sound: bass squashes it, mids and highs ripple the rim, onsets send ripples round; the stars behind are seen through it as through a lens. Pads hit it from 16 directions; hard hits throw off little droplets that drift back and merge.', origin: 'Eco original (a contributor\'s water-droplet idea, after the lab\'s Bank 7 · Droplet)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NM = 8                                   // modes 0..7 (0,1 unused)
+const A = new Float32Array(NM), V = new Float32Array(NM), PH = new Float32Array(NM)
+const rip = []                                 // travelling rim ripples {ang, dir, t, amp}
+const sats = []
+let lastBass = 0, spin = 0
+function kick(n, amp, ang) { // add amplitude along an axis: rotate the mode's phase toward the hit
+  if (n < 2 || n >= NM) return
+  PH[n] = ang; V[n] += amp * 6
+}
+const kit = VizKit.create({ slug: 'droplet-zero-g', title: 'Droplet Zero-G', info: meta,
+  onHit(i, v) { const ang = i / 16 * Math.PI * 2; kick(2, -0.09 * v, ang); kick(3, 0.04 * v, ang); rip.push({ ang, dir: 1, t: 0, amp: 0.04 * v }); rip.push({ ang, dir: -1, t: 0, amp: 0.04 * v }); if (v > 0.7 && sats.length < 6) sats.push({ ang, d: 1.05, vd: 0.5 + v * 0.4, r: 0.06 + Math.random() * 0.05, va: (Math.random() - 0.5) * 0.4 }) } })
+const visc = kit.param({ id: 'visc', label: 'Viscosity', min: 0.2, max: 3, value: 1 })
+const sens = kit.param({ id: 'sens', label: 'Sensitivity', min: 0.2, max: 3, value: 1 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const bgc = document.createElement('canvas'), bgg = bgc.getContext('2d')
+const stars = []; for (let k = 0; k < 260; k++) stars.push({ x: Math.random(), y: Math.random(), s: Math.random(), h: Math.random() < 0.2 ? 30 : 210 })
+function radius(th) {
+  let r = 1 + A[0]
+  for (let n = 2; n < NM; n++) r += A[n] * Math.cos(n * (th - PH[n]))
+  for (const p of rip) { const a0 = p.ang + p.dir * p.t * 1.6, d = Math.atan2(Math.sin(th - a0), Math.cos(th - a0)); r += p.amp * Math.exp(-d * d * 30) * Math.cos(d * 18) * Math.exp(-p.t * 1.2) }
+  return r
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, dt = Math.min(a.dt, 0.04)
+  if (bgc.width !== W || bgc.height !== H) { bgc.width = W; bgc.height = H }
+  // audio excitation
+  const s = sens.value, bassAtk = Math.max(0, a.bass - lastBass); lastBass = a.bass
+  if (bassAtk > 0.12) kick(2, -bassAtk * 0.25 * s, spin)
+  V[3] += (Math.random() - 0.5) * a.mid * 0.6 * s * dt * 10; V[4] += (Math.random() - 0.5) * a.mid * 0.5 * s * dt * 10
+  for (let n = 5; n < NM; n++) V[n] += (Math.random() - 0.5) * a.high * 0.35 * s * dt * 10
+  if (a.onset) rip.push({ ang: Math.random() * 6.283, dir: Math.random() < 0.5 ? 1 : -1, t: 0, amp: 0.02 * (0.5 + a.onsetStrength) * s })
+  A[0] += ((a.level * 0.04 + Math.pow(1 - a.phase, 3) * a.bass * 0.03) - A[0]) * Math.min(1, dt * 6)   // breathe
+  // mode oscillators: ω_n ∝ sqrt(n(n²−1)), damping ∝ (n−1)(n+1)·viscosity
+  for (let n = 2; n < NM; n++) {
+    const w = 7 * Math.sqrt(n * (n * n - 1)) / Math.sqrt(6), damp = 0.35 * (n - 1) * (n + 1) * visc.value * 0.3
+    for (let k = 0, h = dt / 3; k < 3; k++) { V[n] += (-w * w * A[n] - damp * V[n]) * h; A[n] += V[n] * h }   // 3 substeps: stable up to ω·h < 2
+    V[n] = Math.max(-4, Math.min(4, V[n]))
+    A[n] = Math.max(-0.35, Math.min(0.35, A[n]))
+  }
+  for (let i = rip.length - 1; i >= 0; i--) { rip[i].t += dt; if (rip[i].t > 4) rip.splice(i, 1) }
+  while (rip.length > 12) rip.shift()
+  spin += dt * (0.1 + a.mid * 0.3)
+  // background: station window star field (drawn to bgc so the drop can lens it)
+  bgg.fillStyle = '#02030a'; bgg.fillRect(0, 0, W, H)
+  for (const st of stars) { const tw = 0.5 + 0.5 * Math.sin(a.t * (1 + st.s * 2) + st.x * 50); bgg.fillStyle = 'hsla(' + st.h + ',60%,' + (60 + st.s * 30) + '%,' + (0.3 + tw * 0.6 * (0.4 + a.high)) + ')'; const r = (0.6 + st.s * 1.6) * u; bgg.fillRect(st.x * W, st.y * H, r, r) }
+  bgg.strokeStyle = 'rgba(80,140,200,0.10)'; bgg.lineWidth = 1; bgg.beginPath(); for (let x = 0; x < W; x += 60 * u) { bgg.moveTo(x, 0); bgg.lineTo(x, H) } for (let y = 0; y < H; y += 60 * u) { bgg.moveTo(0, y); bgg.lineTo(W, y) } bgg.stroke()
+  g.drawImage(bgc, 0, 0)
+  const cx = W / 2, cy = H / 2, R = M * 0.28
+  const outline = (rr, ox, oy, fn) => { g.beginPath(); for (let k = 0; k <= 96; k++) { const th = k / 96 * Math.PI * 2, r = rr * fn(th); const x = ox + Math.cos(th) * r, y = oy + Math.sin(th) * r; k ? g.lineTo(x, y) : g.moveTo(x, y) } g.closePath() }
+  // the drop as a lens: the background magnified + flipped inside
+  g.save(); outline(R, cx, cy, radius); g.clip()
+  g.translate(cx, cy); g.scale(-1.6, -1.6); g.translate(-cx, -cy); g.drawImage(bgc, 0, 0); g.restore()
+  // body tint, rim and highlight
+  outline(R, cx, cy, radius)
+  const body = g.createRadialGradient(cx - R * 0.3, cy - R * 0.35, R * 0.1, cx, cy, R * 1.1)
+  body.addColorStop(0, 'rgba(160,230,255,0.25)'); body.addColorStop(0.7, 'rgba(30,110,190,0.25)'); body.addColorStop(1, 'rgba(120,220,255,0.55)')
+  g.fillStyle = body; g.fill()
+  g.strokeStyle = 'rgba(200,245,255,' + (0.55 + a.level * 0.4) + ')'; g.lineWidth = (2 + a.high * 3) * u; g.stroke()
+  g.globalCompositeOperation = 'lighter'
+  g.strokeStyle = 'rgba(120,200,255,0.18)'; g.lineWidth = 10 * u; g.stroke()
+  const hx = cx - R * 0.35 * radius(-2.3), hy = cy - R * 0.4 * radius(-2.3)
+  const hl = g.createRadialGradient(hx, hy, 0, hx, hy, R * 0.3); hl.addColorStop(0, 'rgba(255,255,255,0.8)'); hl.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = hl; g.beginPath(); g.ellipse(hx, hy, R * 0.28, R * 0.16, -0.6, 0, 6.283); g.fill()
+  g.globalCompositeOperation = 'source-over'
+  // satellites: fly out, slow, fall back and merge with a jiggle
+  for (let i = sats.length - 1; i >= 0; i--) {
+    const sd = sats[i]; sd.vd -= 0.9 * dt; sd.d += sd.vd * dt; sd.ang += sd.va * dt
+    if (sd.d < 1) { kick(2, 0.03, sd.ang); rip.push({ ang: sd.ang, dir: 1, t: 0, amp: 0.025 }); rip.push({ ang: sd.ang, dir: -1, t: 0, amp: 0.025 }); sats.splice(i, 1); continue }
+    const x = cx + Math.cos(sd.ang) * R * (sd.d + 0.05), y = cy + Math.sin(sd.ang) * R * (sd.d + 0.05), r = Math.max(1, R * sd.r)
+    const gr = g.createRadialGradient(x - r * 0.3, y - r * 0.3, 0, x, y, r)
+    gr.addColorStop(0, 'rgba(230,250,255,0.9)'); gr.addColorStop(0.6, 'rgba(80,170,230,0.5)'); gr.addColorStop(1, 'rgba(150,230,255,0.8)')
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill()
+  }
+})
+</script></body></html>

@@ -1,0 +1,19 @@
+{
+ "name": "Marey Strobe",
+ "category": "original",
+ "origin": "Eco original (after Étienne-Jules Marey’s 1880s chronophotography; pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance across the frame: on every beat (or ½ / ¼ beat) a white-line exposure of you is laid on a dark plate, older ones drifting sideways and fading, with the hand and foot paths traced through them, like Marey’s chronophotographs. No camera: the synthetic dancer. Pads 1–3 rate, 4–5 drift, 6 clears, 7–16 tints.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "chronophotography",
+  "strobe",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

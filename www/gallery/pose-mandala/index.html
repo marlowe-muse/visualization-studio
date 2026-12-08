@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pose Mandala · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Pose Mandala — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺): your live pose is copied 8 times
+   round the centre of the screen, every other copy mirrored, feet to the middle and heads out, so a
+   wave of your arm becomes a blooming petal and the whole ring is a living mandala. Long glowing trails,
+   a slow turn that kicks on every beat, bass breathes the ring, colours walk round the copies. No camera
+   → the synthetic dancer makes the mandala. Pads 1–4 copies (6, 8, 12, 16), 5 heads in / out, 6 mirror
+   on/off, 7 trails long/short, 8 freeze rotation, 9–16 palettes. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: your pose is copied 8× round the centre into a live mandala, each arm wave a blooming petal; it turns a notch on every beat. Pads 1–4 copies (6/8/12/16), 5 heads in/out, 6 mirror.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  let copies = 8, headsIn = false, mirror = true, longTrail = true, frozen = false, hue0 = 280, rot = 0, rotV = 0, pulse = 0
+  const kit = VizKit.create({ slug: 'pose-mandala', title: 'Pose Mandala', info: meta,
+    onHit(i, v) { if (i < 4) copies = [6, 8, 12, 16][i]; else if (i === 4) headsIn = !headsIn; else if (i === 5) mirror = !mirror; else if (i === 6) longTrail = !longTrail; else if (i === 7) frozen = !frozen; else hue0 = (i - 8) * 45; pulse = Math.max(pulse, v) },
+    onBeat(n) { rotV += 0.5; pulse = 1 } })
+  const ring = kit.param({ id: 'ring', label: 'Ring radius', min: 0, max: 0.5, value: 0.12 })
+  const size = kit.param({ id: 'size', label: 'Figure size', min: 0.4, max: 1.4, value: 0.85 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back and dance big' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, u = Math.min(W, H) / 700, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2
+    cam.update(a)
+    const P = cam.pose
+    if (!frozen) rot += (0.06 + rotV) * a.dt
+    rotV *= Math.exp(-a.dt * 3); pulse *= Math.exp(-a.dt * 4)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,2,9,' + (longTrail ? 0.12 : 0.4) + ')'; g.fillRect(0, 0, W, H)
+    if (!P) return
+    // local figure coords: feet at 0, head upward (−y) in units of the body height
+    const fy = Math.max(P[27].y, P[28].y), hx = (P[23].x + P[24].x) / 2, bh = Math.max(0.2, fy - P[0].y + 0.06)
+    const S = R * size.value / (1 + ring.value) * (1 + a.bass * 0.06 + pulse * 0.04), off = R * ring.value
+    const L = q => [(q.x - hx) / bh * 1.33 * S, (q.y - fy) / bh * S]
+    const pts = P.map(L)
+    g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'; g.lineJoin = 'round'
+    for (let k = 0; k < copies; k++) {
+      const an = rot + k / copies * 6.283, m = mirror && k % 2 ? -1 : 1, flip = headsIn ? -1 : 1
+      g.save(); g.translate(cx, cy); g.rotate(an); g.translate(0, -off * flip); g.scale(m, flip)
+      const hue = hue0 + k / copies * 120 + a.t * 8
+      for (const [w, al, l] of [[16, 0.08, 55], [6, 0.3, 60], [2, 0.9, 78]]) {
+        g.strokeStyle = 'hsla(' + hue + ',95%,' + l + '%,' + al * (0.7 + a.level * 0.5) + ')'; g.lineWidth = w * u * (1 + pulse * 0.5)
+        g.beginPath(); for (const [p, q] of EcoCam.BONES) { g.moveTo(pts[p][0], pts[p][1]); g.lineTo(pts[q][0], pts[q][1]) } g.stroke()
+      }
+      g.fillStyle = 'hsla(' + (hue + 40) + ',100%,80%,' + (0.5 + a.high * 0.5) + ')'
+      for (const j of [15, 16]) { g.beginPath(); g.arc(pts[j][0], pts[j][1], (4 + a.high * 6) * u, 0, 6.283); g.fill() }
+      g.strokeStyle = 'hsla(' + hue + ',95%,75%,0.8)'; g.lineWidth = 2 * u; g.beginPath(); g.arc(pts[0][0], pts[0][1], S * 0.055, 0, 6.283); g.stroke()
+      g.restore()
+    }
+    // centre jewel
+    const r = (10 + a.bass * 30 + pulse * 20) * u, jg = g.createRadialGradient(cx, cy, 0, cx, cy, r * 3)
+    jg.addColorStop(0, 'hsla(' + (hue0 + 60) + ',100%,85%,0.9)'); jg.addColorStop(1, 'hsla(' + hue0 + ',100%,50%,0)')
+    g.fillStyle = jg; g.beginPath(); g.arc(cx, cy, r * 3, 0, 6.283); g.fill()
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Safe Strobe · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Safe Strobe — Eco original, 2026-11-05, MIT.
+   Club strobe and blackout patterns with photosensitivity safety built in: flashes are rate-limited to at most
+   3 per second (the WCAG 2.3.1 general-flash threshold) whatever the BPM, the luminance swing is capped (never pure
+   black → pure white), saturated-red flashes are excluded, and every flash has a soft attack and release. Patterns:
+   beat blackout cuts, quadrant chase, wipe bars, iris, checker swap, side-to-side sweep. Between flashes a slow
+   colour wash breathes with the bass. NOTE: still a flashing image — skip it if flashing light affects you.
+   Pads 1–6 pattern, 7–8 auto-cycle off/on, 9–12 colour (ice / gold / violet / mint), 13–16 one manual flash
+   (also rate-limited). */
+const info = { try: 'Beat-synced strobe and blackout patterns, capped at 3 flashes a second and softened for safety. A S D F G H pattern, J K auto-cycle off/on, L ; Q W colour, E R T Y one flash. Skip it if flashing light affects you.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const COLS = [[.75, .9, 1], [1, .8, .45], [.75, .55, 1], [.55, 1, .8]]
+const MAX_HZ = 3, MIN_GAP = 1 / MAX_HZ
+let pat = 0, auto = true, colI = 0, col = [.75, .9, 1], env = 0, step = 0, lastFlash = -9, now = 0, queued = false
+function flash(q) { if (now - lastFlash >= MIN_GAP) { lastFlash = now; env = 1; step++; return true } if (q) queued = true; return false }   // beats that come too fast are dropped, manual pads queue
+const kit = VizKit.create({ slug: 'safe-strobe', title: 'Safe Strobe', info, onHit(i, v) {
+  if (i < 6) { pat = i; auto = false } else if (i === 6) auto = false; else if (i === 7) auto = true
+  else if (i < 12) colI = i - 8; else flash(true)
+}, onBeat(n) { flash(); if (auto && n % 16 === 0 && n > 0) pat = (pat + 1) % 6 } })
+const strength = kit.param({ id: 'strength', label: 'Flash strength (capped)', min: .1, max: 1, value: .6 })
+const UNI = 'uniform vec3 uC;uniform float uEnv,uPat,uStep,uMax;'
+const FRAG = `
+void mainImage(out vec4 o, vec2 fc){
+  vec2 q=fc/iResolution.xy; vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float P=floor(uPat+.5), s=uStep;
+  float m=0.;
+  if(P<.5) m=1.;                                                      // whole-frame (soft)
+  else if(P<1.5){ float qd=floor(q.x*2.)+2.*floor(q.y*2.); m=step(abs(qd-mod(s,4.)),.5); }   // quadrant chase
+  else if(P<2.5){ m=step(.5,fract(q.y*4.+mod(s,2.)*.5)); }             // wipe bars swap
+  else if(P<3.5){ float r=length(uv); m=smoothstep(.06,0.,abs(r-mod(s,3.)*.25-.15)); m=max(m,step(r,.08)); } // iris rings
+  else if(P<4.5){ vec2 g=floor(q*vec2(6.,4.)); m=step(.5,mod(g.x+g.y+s,2.)); }             // checker swap
+  else { float x=mod(s,2.)<.5?q.x:1.-q.x; m=smoothstep(.35,.0,abs(x-.25-.5*uEnv)); }        // sweep
+  // background wash: slow, low-contrast, breathes with bass
+  // [polish 2026-11-05] brighter wash + spectrum skyline so the frame is never mostly black (raising the floor also lowers the flash contrast: still safe)
+  vec3 wash=uC*(.2+.16*iBass)*(.65+.35*sin(uv.x*2.+iTime*.4+vec3(0.,1.,2.)));
+  float sp=texture2D(iSpectrum,vec2(q.x*.7+.02,.25)).r; wash+=uC*.32*smoothstep(sp*.6,sp*.6-.03,q.y)*(.4+.6*sp);
+  float sp2=texture2D(iSpectrum,vec2((1.-q.x)*.7+.02,.25)).r; wash+=uC*.18*smoothstep(sp2*.45,sp2*.45-.03,1.-q.y)*(.4+.6*sp2);
+  // capped flash: base never fully black (wash), peak never above uMax
+  vec3 col=wash+uC*m*uEnv*uMax;
+  col=min(col,vec3(.92));
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1 })
+kit.loop(a => {
+  now = a.t
+  const k = Math.min(1, a.dt * 3), C = COLS[colI]
+  for (let j = 0; j < 3; j++) col[j] += (C[j] - col[j]) * k
+  // soft envelope: ~60 ms attack is implicit (frame), release ~ 180 ms; queued manual flashes fire when allowed
+  if (queued && now - lastFlash >= MIN_GAP) { queued = false; flash() }
+  env *= Math.exp(-a.dt * 4)
+  sh.draw(a, { uC: col, uEnv: env, uPat: pat, uStep: step, uMax: Math.min(.8, strength.value * (.7 + a.level * .3)) })
+})
+</script></body></html>

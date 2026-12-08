@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VHS Tracking · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* VHS Tracking — Eco original, 2026-11-05, MIT.
+   A worn VHS tape of a generated scene (sun disc, dancing spectrum bars, a bouncing waveform): chroma bleeds
+   sideways, lines wobble, head-switching noise frays the bottom edge, and on the beat a tracking error tears a
+   noisy band through the picture. Bass = tear strength, high = tape hiss, mid = line wobble.
+   Pads 1–4 tape stock (fresh / worn / chewed / B&W), 5–8 scene (sun / bars / scope / SMPTE),
+   9–12 tracking slips, 13–16 pause-jitter freeze. */
+const info = { try: 'A worn tape: every beat a tracking error tears a band through the picture. A S D F tape wear, G H J K scene (sun / bars / scope / colour bars), L ; Q W tracking slips, E R T Y pause jitter.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const WEAR = [.35, .7, 1.1, .6]
+let wear = .7, wearT = .7, bw = 0, scene = 0, track = 0, trackY = .5, pause = 0, ptime = 0, tt = 0
+const kit = VizKit.create({ slug: 'vhs-tracking', title: 'VHS Tracking', info, onHit(i, v) {
+  if (i < 4) { wearT = WEAR[i]; bw = i === 3 ? 1 : 0 } else if (i < 8) scene = i - 4
+  else if (i < 12) { track = Math.min(2, track + v * 1.2); trackY = Math.random() } else { pause = 1; ptime = tt }
+}, onBeat(n) { track = Math.max(track, .7 + (n % 4 === 0 ? .6 : 0)); trackY = Math.random() } })
+const tear = kit.param({ id: 'tear', label: 'Tracking errors', min: 0, max: 2, value: 1 })
+const UNI = 'uniform float uWear,uBW,uScene,uTrack,uTrackY,uT;'
+const FRAG = `
+float h11(float x){return fract(sin(x*127.1)*43758.5453);}
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+vec3 scene(vec2 uv){ // uv 0..1
+  float m=floor(uScene+.5); vec2 p=uv-.5; p.x*=iResolution.x/iResolution.y;
+  vec3 c;
+  if(m<.5){ // sunset + sun + grid of bars
+    c=mix(vec3(.95,.35,.25),vec3(.15,.05,.35),uv.y);
+    float sun=smoothstep(.22+iBass*.05,.21+iBass*.05,length(p-vec2(0.,.08)));
+    float stripes=step(.5,fract(uv.y*18.-uT*.3))+step(.6,uv.y);
+    c=mix(c,vec3(1.,.85,.3),sun*clamp(stripes,0.,1.));
+    float bx=floor(uv.x*24.)/24.; float hgt=texture2D(iSpectrum,vec2(bx*.7+.02,.25)).r*.35;
+    if(uv.y<hgt) c=mix(c,vec3(.1,.9,.8),.85);
+  } else if(m<1.5){
+    float bx=floor(uv.x*16.)/16.; float hgt=texture2D(iSpectrum,vec2(bx*.7+.02,.25)).r;
+    c=vec3(.03,.03,.08); if(uv.y<hgt*.9) c=.5+.5*cos(6.28*(bx+vec3(0.,.33,.67))+uT);
+  } else if(m<2.5){
+    float w=texture2D(iSpectrum,vec2(uv.x,.75)).r-.5;
+    c=vec3(.02,.06,.02)+vec3(.2,1.,.3)*smoothstep(.02,0.,abs(uv.y-.5-w*.8))+vec3(.0,.08,0.)*step(.98,fract(uv.x*10.));
+  } else {
+    float i=floor(uv.x*7.);
+    vec3 bars[7]; bars[0]=vec3(.75); bars[1]=vec3(.75,.75,0.); bars[2]=vec3(0.,.75,.75); bars[3]=vec3(0.,.75,0.); bars[4]=vec3(.75,0.,.75); bars[5]=vec3(.75,0.,0.); bars[6]=vec3(0.,0.,.75);
+    c=vec3(0.); for(int k=0;k<7;k++) if(abs(float(k)-i)<.5) c=bars[k];
+    if(uv.y<.25) c=vec3(step(.5,fract(uv.x*4.+uT*.2)))*.8;
+    c*=.7+.6*iBass;
+  }
+  return c;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=fc/iResolution.xy;
+  float t=uT;
+  float line=floor(uv.y*240.);
+  // line wobble + tape wrinkle
+  float wob=(h11(line+floor(t*30.))-.5)*.004*uWear*(1.+iMid*2.);
+  wob+=sin(uv.y*30.+t*3.)*.0015*uWear;
+  // tracking error band
+  float band=uTrackY+sin(t*.7)*.1; float bd=uv.y-band;
+  float tb=exp(-bd*bd*400.)*uTrack;
+  wob+=tb*(h11(line*1.7+floor(t*60.))-.3)*.08;
+  // head-switching at the bottom
+  float hs=smoothstep(.05,.0,uv.y); wob+=hs*(.03+.02*sin(line))*uWear;
+  // vertical roll on big tears
+  uv.y=fract(uv.y+uTrack*.02*step(1.2,uTrack));
+  vec2 u2=vec2(uv.x+wob,uv.y);
+  float bleed=.004+.006*uWear;
+  vec3 c;
+  c.r=scene(u2+vec2(bleed,0.)).r;
+  c.g=scene(u2).g;
+  c.b=scene(u2-vec2(bleed*1.5,0.)).b;
+  // luma/chroma: soften chroma
+  float Y=dot(c,vec3(.299,.587,.114));
+  c=mix(vec3(Y),c,mix(.85,.6,uWear/1.2));
+  c=mix(c,vec3(Y),uBW);
+  // noise: hiss, dropouts, band snow
+  float n=h21(vec2(uv.x*400.,line+fract(t)*100.));
+  c+=(n-.5)*(.06+.12*iHigh)*uWear;
+  float drop=step(.997-.003*uWear,h21(vec2(floor(uv.x*30.),line+floor(t*24.))));
+  c=mix(c,vec3(1.),drop*.7);
+  c=mix(c,vec3(n),clamp(tb*1.2,0.,1.)*.8);
+  c=mix(c,vec3(n*.8),hs*.6);
+  // scanlines + vignette + glow
+  c*=.85+.15*sin(fc.y*3.14159);
+  vec2 q=fc/iResolution.xy-.5; c*=1.-dot(q,q)*.9;
+  c=pow(max(c,0.),vec3(.9))*1.05;
+  // REC dot
+  float rec=smoothstep(.012,.008,length((fc/iResolution.y)-vec2(.06,.92*1.)));
+  c=mix(c,vec3(1.,.1,.1),rec*step(.5,fract(t*.5)));
+  o=vec4(c,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  tt = a.t; wear += (wearT - wear) * Math.min(1, a.dt * 3)
+  track *= Math.exp(-a.dt * (4 - a.bass * 2)); pause *= Math.exp(-a.dt * 1.5)
+  const T = pause > .2 ? ptime + Math.sin(a.t * 40) * .01 : a.t
+  sh.draw(a, { uWear: wear, uBW: bw, uScene: scene, uTrack: track * tear.value * (.7 + a.bass * .6), uTrackY: trackY, uT: T })
+})
+</script></body></html>

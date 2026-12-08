@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ocean Swell · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Ocean Swell — Eco original, 2026-11-05, MIT (written from scratch; not a port of any Shadertoy ocean).
+   A raymarched open sea (48-step heightfield march + bisection): the bass raises the swell, the beat lifts the
+   camera over each crest, highs whip up chop and spray glitter, the sky's sun pulses with the level.
+   Pads 1–4 skies (dusk / midnight neon / tropical noon / blood moon), 5–8 seas (swell / storm / glass / waves
+   of light), 9–16 rogue waves. */
+const info = { try: 'Ride the swell: bass raises the sea, each beat lifts you over a crest, highs whip up glitter. A S D F sky, G H J K sea state, the rest send rogue waves.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const SKIES = [[[1, .55, .3], [.25, .2, .45], [.05, .12, .2]], [[.9, .2, 1], [.05, .02, .15], [.0, .05, .12]], [[1, .95, .8], [.35, .6, .95], [.0, .25, .35]], [[1, .15, .1], [.15, .02, .03], [.06, .02, .03]]]
+const SEAS = [[1, 1], [1.8, 1.6], [0.25, 0.3], [1, 1]]
+let s = SKIES[0].map(c => c.slice()), palI = 0, mode = 0, kick = 0, rogue = 0, tt = 0, sea = [1, 1]
+const kit = VizKit.create({ slug: 'ocean-swell', title: 'Ocean Swell', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4; else rogue = Math.min(1.5, rogue + v)
+} })
+const swell = kit.param({ id: 'swell', label: 'Swell', min: 0, max: 2, value: 1 })
+const UNI = 'uniform float uKick,uRogue,uT,uMode,uSwell;uniform vec2 uSea;uniform vec3 uSun,uSky,uWater;'
+const FRAG = `
+float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+vec2(1,1)),f.x),f.y);}
+float wave(vec2 p,float ch){float n=vn(p*.7)*2.;float s=.5+.5*sin(p.x+n)*cos(p.y*.7-n*.5);return pow(s,ch*.5+.5);}
+float sea(vec2 p,int oct){
+  float amp=(.45+iBass*.5*uSwell)*uSea.x+uRogue*.6, fr=.18, ch=4.-uSea.y*1.5, h=0.;
+  mat2 m=mat2(1.6,1.2,-1.2,1.6);
+  for(int i=0;i<5;i++){
+    if(i>=oct) break;
+    float d=wave((p+uT)*fr,ch)+wave((p-uT)*fr,ch);
+    h+=d*amp; p=m*p; fr*=1.9; amp*=.22+iHigh*.06; ch=mix(ch,1.,.2);
+  }
+  return h;
+}
+float mapH(vec3 p,int oct){return p.y-sea(p.xz,oct);}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float cy=2.6+uKick*.5+iBass*.4+uRogue*.8;
+  vec3 ro=vec3(0.,cy,uT*4.), rd=normalize(vec3(uv.x,uv.y-.12,1.));
+  vec3 sunD=normalize(vec3(0.,.18,1.));
+  float sk=max(rd.y,0.);
+  vec3 sky=mix(uSun*.6,uSky,pow(sk,.5));
+  float sd=max(dot(rd,sunD),0.);
+  sky+=uSun*pow(sd,300.)*(2.+iLevel*3.)+uSun*pow(sd,8.)*.35*(1.+uKick);
+  vec3 col=sky;
+  if(rd.y<.05){
+    float t0=0.,t1=60.,tm=0.;
+    float h0=mapH(ro,3);
+    float tx=0.,hx=h0; bool hit=false;
+    for(int i=0;i<48;i++){
+      tx=t0+(t1-t0)*float(i+1)/48.*float(i+1)/48.;
+      hx=mapH(ro+rd*tx,3);
+      if(hx<0.){ t1=tx; hit=true; break; }
+      t0=tx; h0=hx;
+    }
+    for(int i=0;i<5;i++){ tm=mix(t0,t1,.5); if(mapH(ro+rd*tm,3)<0.) t1=tm; else t0=tm; }
+    tm=t1;
+    if(hit){
+      vec3 p=ro+rd*tm; float e=.02+tm*.002;
+      float hc=sea(p.xz,5);
+      vec3 n=normalize(vec3(hc-sea(p.xz+vec2(e,0.),5),e,hc-sea(p.xz+vec2(0.,e),5)));
+      float fr=pow(1.-max(dot(n,-rd),0.),3.)*.65;
+      vec3 rf=reflect(rd,n); rf.y=abs(rf.y);
+      vec3 refl=mix(uSun*.6,uSky,pow(rf.y,.5))+uSun*pow(max(dot(rf,sunD),0.),120.)*3.;
+      vec3 water=uWater*(.4+.6*max(n.y,0.))+uWater*.6*max(p.y-.3,0.)*(1.+iMid);
+      vec3 sc=mix(water,refl,fr);
+      if(uMode>2.5){ float spec=texture2D(iSpectrum,vec2(fract(p.x*.05+.5)*.6+.02,.25)).r; sc+=uSun*smoothstep(.04,0.,abs(fract(p.z*.2-uT*.3)-.5))*spec*1.5; }
+      float glit=step(.985-iHigh*.02,hash2(floor(p.xz*12.)))*pow(max(dot(rf,sunD),0.),4.)*iHigh*3.;
+      sc+=uSun*glit;
+      col=mix(sc,sky,smoothstep(20.,58.,tm));
+    }
+  }
+  col+=iHit*.05;
+  o=vec4(pow(col,vec3(.9)),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 2), P = SKIES[palI], S = SEAS[mode]
+  for (let q = 0; q < 3; q++) for (let j = 0; j < 3; j++) s[q][j] += (P[q][j] - s[q][j]) * k
+  for (let j = 0; j < 2; j++) sea[j] += (S[j] - sea[j]) * k
+  if (a.beat) kick = 1; kick *= Math.exp(-a.dt * 3); rogue *= Math.exp(-a.dt * 1.2)
+  tt += a.dt * (0.5 + a.bass * 0.5) * (mode === 1 ? 1.6 : 1)
+  sh.draw(a, { uKick: kick, uRogue: rogue, uT: tt, uMode: mode, uSwell: swell.value, uSea: sea, uSun: s[0], uSky: s[1], uWater: s[2] })
+})
+</script></body></html>

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prayer Flags · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Prayer Flags — Eco original (2026-11-05), MIT, sellable.
+   Strings of five-colour prayer flags (blue, white, red, green, yellow) across a mountain sky at dusk. The
+   hats are the flutter: each flag ripples with the high end; the bass is the gusts that billow the strings
+   and swing them on the beat. On onsets the wind lifts little lights off the flags and carries them away
+   (the old idea that the wind spreads the blessing). Pads 1–8 gust from the left, 9–16 from the right. */
+const meta = { try: 'Hats make the flags flutter, bass gusts billow the strings, each beat swings them; onsets lift little lights off the flags and the wind carries them away. Pads A–K gust from the left, Q–Y from the right.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const COLS = ['hsl(212,80%,50%)', 'hsl(40,30%,92%)', 'hsl(355,80%,50%)', 'hsl(140,60%,40%)', 'hsl(48,95%,55%)']
+const LIGHT = [212, 40, 355, 140, 48]
+let gust = 0, gustDir = 1, swing = 0
+const motes = []
+const kit = VizKit.create({ slug: 'prayer-flags', title: 'Prayer Flags', info: meta,
+  onHit(i, v) { gustDir = i < 8 ? 1 : -1; gust = Math.min(2, gust + v * 1.2) },
+  onBeat() { swing = 1 } })
+const strings = kit.param({ id: 'strings', label: 'Strings', min: 1, max: 5, step: 1, value: 3 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let flutter = 0, wind = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700, T = a.t
+  flutter += (a.high - flutter) * Math.min(1, a.dt * 8)
+  gust *= Math.exp(-a.dt * 1.2); swing *= Math.exp(-a.dt * 3)
+  wind = 0.3 + a.bass * 0.8 + gust
+  // sky + mountains
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#1a2050'); sky.addColorStop(0.55, 'hsl(' + (20 + a.mid * 20) + ',60%,' + (45 + a.level * 10) + '%)'); sky.addColorStop(1, '#2a1a30')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  for (let layer = 0; layer < 3; layer++) {
+    g.fillStyle = ['#3a3050', '#2a2238', '#17121f'][layer]; g.beginPath(); g.moveTo(0, H)
+    for (let x = 0; x <= W; x += W / 40) { const t = x / W; g.lineTo(x, H * (0.62 + layer * 0.1) - Math.abs(Math.sin(t * (3 + layer) + layer * 2)) * H * (0.18 - layer * 0.04) - Math.sin(t * 17 + layer) * H * 0.01) }
+    g.lineTo(W, H); g.fill()
+    if (layer === 0) { g.fillStyle = 'rgba(255,255,255,0.12)'; g.fill() }
+  }
+  const nS = strings.value | 0
+  for (let s = 0; s < nS; s++) {
+    const y0 = H * (0.16 + s * 0.13), y1 = H * (0.26 + s * 0.11), sag = H * (0.1 + 0.05 * s) * (1 - wind * 0.15) + Math.sin(T * 0.7 + s) * H * 0.01
+    const nF = 16 + s * 2
+    const pt = t => { const x = W * (-0.02 + t * 1.04), base = y0 + (y1 - y0) * t, y = base + Math.sin(t * Math.PI) * sag; const sw = Math.sin(t * Math.PI) * (swing * 10 + Math.sin(T * 1.3 + s) * 4 * wind) * u; return [x, y + sw] }
+    g.strokeStyle = 'rgba(30,20,20,0.8)'; g.lineWidth = 1.5 * u; g.beginPath()
+    for (let k = 0; k <= 40; k++) { const p = pt(k / 40); k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]) }
+    g.stroke()
+    const fw = W * 1.04 / nF * 0.82, fh = fw * 1.15
+    for (let f = 0; f < nF; f++) {
+      const t0 = (f + 0.08) / nF, t1 = (f + 0.08) / nF + fw / (W * 1.04)
+      const A = pt(t0), B = pt(t1), ci = (f + s * 2) % 5
+      // flag: a cloth hanging from A→B, blown sideways by the wind, rippling with the flutter
+      const slices = 6
+      g.fillStyle = COLS[ci]; g.beginPath()
+      const top = [], botm = []
+      for (let k = 0; k <= slices; k++) {
+        const q = k / slices, x = A[0] + (B[0] - A[0]) * q, y = A[1] + (B[1] - A[1]) * q
+        const rip = Math.sin(T * (8 + flutter * 14) + f * 1.7 + q * 5 + s) * (2 + flutter * 9) * u
+        const blow = gustDir * wind * fh * 0.35 * (1 + Math.sin(T * 2 + f) * 0.2)
+        top.push([x, y]); botm.push([x + blow + rip * 0.5, y + fh * (1 - wind * 0.12) + rip])
+      }
+      g.moveTo(top[0][0], top[0][1]); for (const p of top) g.lineTo(p[0], p[1]); for (let k = botm.length - 1; k >= 0; k--) g.lineTo(botm[k][0], botm[k][1]); g.closePath(); g.fill()
+      g.fillStyle = 'rgba(0,0,0,' + (0.08 + 0.1 * Math.sin(T * 9 + f)) + ')'; g.fill()
+      if (a.onset && Math.random() < 0.08 + a.onsetStrength * 0.1 && motes.length < 300) motes.push({ x: (top[3][0] + botm[3][0]) / 2, y: (top[3][1] + botm[3][1]) / 2, vx: gustDir * (40 + Math.random() * 60) * u, vy: -(10 + Math.random() * 40) * u, life: 1, h: LIGHT[ci] })
+    }
+  }
+  g.globalCompositeOperation = 'lighter'
+  for (let i = motes.length - 1; i >= 0; i--) {
+    const m = motes[i]; m.life -= a.dt * 0.3; if (m.life <= 0) { motes.splice(i, 1); continue }
+    m.vx += gustDir * wind * 30 * u * a.dt; m.vy += Math.sin(T * 2 + i) * 15 * u * a.dt; m.x += m.vx * a.dt; m.y += m.vy * a.dt
+    g.fillStyle = 'hsla(' + m.h + ',90%,75%,' + m.life + ')'; g.beginPath(); g.arc(m.x, m.y, (1.5 + m.life * 2) * u, 0, 6.283); g.fill()
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

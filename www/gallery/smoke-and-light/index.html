@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smoke and Light · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Smoke and Light — Eco original, 2026-11-06, MIT.
+   One club spotlight cutting through rolling haze: the smoke is several layers of drifting fractal noise sampled
+   inside the light cone (a cheap volumetric look), so the beam shows billows and curls only where the light hits.
+   Each beat punches the lamp, bass thickens the smoke, mids stir it, highs glint dust in the beam, the spectrum
+   tints the cone from edge to core. Pads 1–4 lamp colour (white / amber / UV / red-magenta), 5–8 beam
+   (spot from above / side shaft / gobo pattern / slow sweep), 9–12 smoke puff, 13–16 lamp flash. */
+const info = { try: 'One spotlight through rolling smoke; each beat punches the lamp, bass thickens the haze. A S D F lamp colour, G H J K beam (spot / side shaft / gobo / sweep), L ; Q W smoke puff, E R T Y lamp flash.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const LAMPS = [[1, .97, .9], [1, .7, .3], [.55, .3, 1], [1, .15, .45]]
+let lamp = [1, .97, .9], lampI = 0, beam = 0, puff = 0, punch = 0, flash = 0
+const kit = VizKit.create({ slug: 'smoke-and-light', title: 'Smoke and Light', info, onHit(i, v) {
+  if (i < 4) lampI = i; else if (i < 8) beam = i - 4; else if (i < 12) puff = Math.min(2, puff + v); else flash = 1
+}, onBeat(n) { punch = n % 4 === 0 ? 1 : .6 } })
+const UNI = 'uniform vec3 uLamp;uniform float uBeam,uPuff,uPunch,uFlash;'
+const FRAG = `
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.1+vec2(3.1,1.7);a*=.5;}return s;}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float t=iTime, B=floor(uBeam+.5);
+  vec2 src; vec2 dir; float spread=.22;
+  if(B<.5){src=vec2(0.,.6);dir=vec2(sin(t*.2)*.15,-1.);}
+  else if(B<1.5){src=vec2(-1.2,.55);dir=vec2(1.,-.45);spread=.16;}
+  else if(B<2.5){src=vec2(0.,.62);dir=vec2(0.,-1.);spread=.3;}
+  else {src=vec2(0.,.62);dir=vec2(sin(t*.5)*.8,-1.);}
+  dir=normalize(dir);
+  vec2 r=uv-src; float along=dot(r,dir); float perp=r.x*dir.y-r.y*dir.x;
+  float w=spread*max(along,0.)+.015;
+  float cone=smoothstep(w,w*.55,abs(perp))*step(0.,along);
+  if(B>1.5&&B<2.5){ // gobo: rotating cut-out pattern projected in the cone
+    float ga=atan(perp/max(w,.001),1.)*6.+t*.8; cone*=.35+.65*step(.4,fract(perp/max(w,.001)*2.5+.5+sin(ga)*.1)); }
+  // smoke: 3 drifting layers, denser with bass and puffs
+  float sm=0.;
+  for(int l=0;l<3;l++){ float L=float(l);
+    vec2 q=uv*(1.5+L*.9)+vec2(t*(.05+L*.03),-t*(.04+L*.02));
+    q+=vec2(fbm(q+t*.1),fbm(q-t*.1))*(.6+iMid*.6);
+    sm+=fbm(q)*(.55-L*.12);
+  }
+  sm=smoothstep(.25,1.05,sm*(.9+iBass*.5+uPuff*.35));
+  float fall=exp(-max(along,0.)*.9)*(1.+uPunch*.8+uFlash*1.8);
+  float spec=texture2D(iSpectrum,vec2(clamp(abs(perp)/max(w,.001),0.,1.)*.6+.02,.25)).r;
+  vec3 beamCol=uLamp*(.6+.4*spec);
+  vec3 col=vec3(.006,.006,.01)+uLamp*.02*sm;                // faint ambient haze
+  col+=beamCol*cone*fall*(.08+sm*1.2);
+  col+=uLamp*cone*fall*.18*exp(-abs(perp)/max(w,.001)*3.);  // core
+  // dust glints in the beam
+  float dust=step(1.-iHigh*.015-.002,h21(floor(fc*.5)+floor(t*20.)));
+  col+=uLamp*dust*cone*.8;
+  // the lamp itself + floor pool
+  col+=uLamp*exp(-length(r)*25.)*(1.+uPunch);
+  col=1.-exp(-col*1.6);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), L = LAMPS[lampI]
+  for (let j = 0; j < 3; j++) lamp[j] += (L[j] - lamp[j]) * k
+  puff *= Math.exp(-a.dt * .6); punch *= Math.exp(-a.dt * 5); flash *= Math.exp(-a.dt * 3.5)
+  sh.draw(a, { uLamp: lamp, uBeam: beam, uPuff: puff, uPunch: punch, uFlash: flash })
+})
+</script></body></html>

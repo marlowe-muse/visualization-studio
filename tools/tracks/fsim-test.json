@@ -1,0 +1,6 @@
+{
+ "name": "Ferro Sim · step tests: free float 0–4 s, magnet pulses at 4 and 7 s",
+ "seconds": 10, "fps": 30, "preRoll": 1,
+ "state": { "fsim.on": true, "ferro.trigger": "hits", "ferro.magnetX": -0.5, "ferro.magnetY": 0.8 },
+ "events": [ { "t": 4, "pulse": 1 }, { "t": 7, "pulse": 1 } ]
+}

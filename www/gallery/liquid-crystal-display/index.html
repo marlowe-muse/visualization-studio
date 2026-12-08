@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Liquid Crystal Display · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Liquid Crystal Display — Eco original, 2026-11-06, MIT.
+   Liquid crystal seen between crossed polarizers, the way it looks under a polarizing microscope: a schlieren
+   texture of brushes radiating from moving defects, filled with birefringence interference colours (the
+   Michel-Lévy sequence, computed as sin²(πΓ/λ) over red, green and blue wavelengths). The bass is the voltage:
+   it raises the retardation Γ so the colours sweep through orders; each beat twists the director field; mids drift
+   the defects; highs add sparkle grains. Pads 1–4 texture (schlieren / LCD segments / thin-film flow / fingerprint
+   cholesteric), 5–8 retardation range (low grey-yellow / 1st order / 2nd–3rd order / high pastel), 9–12 rotate the
+   polarizers (crossed → parallel), 13–16 voltage spike. */
+const info = { try: 'Liquid crystal between crossed polarizers: the bass is the voltage, sweeping the interference colours; each beat twists the brushes. A S D F texture, G H J K colour order, L ; Q W rotate the polarizers, E R T Y voltage spike.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const RANGES = [[.15, .35], [.3, .6], [.6, 1.4], [1.4, 2.6]]
+let tex = 0, rng = [.3, .6], rngI = 1, pol = 0, polT = 0, twist = 0, twistT = 0, spike = 0
+const kit = VizKit.create({ slug: 'liquid-crystal-display', title: 'Liquid Crystal Display', info, onHit(i, v) {
+  if (i < 4) tex = i; else if (i < 8) rngI = i - 4; else if (i < 12) polT = (i - 8) / 3 * 1.5708; else spike = 1
+}, onBeat(n) { twistT += n % 4 === 0 ? .9 : .35 } })
+const UNI = 'uniform float uTex,uG0,uG1,uPol,uTwist,uSpike;'
+const FRAG = `
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+vec3 interference(float G){ // G = retardation in µm; wavelengths R .65, G .55, B .45 µm
+  vec3 s=sin(3.14159*G/vec3(.65,.55,.45)); return s*s;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float t=iTime, T=floor(uTex+.5);
+  float theta=0., thick=.5;
+  if(T<.5){ // schlieren: director angle = sum of ±1/2 and ±1 defect windings
+    for(int k=0;k<5;k++){ float fk=float(k);
+      vec2 c=vec2(sin(t*.11*(1.+iMid)+fk*2.1)*.6,cos(t*.09+fk*1.3)*.35);
+      float s=mod(fk,2.)<.5?.5:-.5; if(k==4) s=1.;
+      vec2 d=uv-c; theta+=s*atan(d.y,d.x+1e-6);
+    }
+    thick=.7+.3*vn(uv*3.+t*.05);
+  } else if(T<1.5){ // LCD segments: twisted-nematic pixels switching with spectrum bands
+    vec2 g=floor(uv*vec2(10.,6.)); vec2 f=fract(uv*vec2(10.,6.));
+    float sp=texture2D(iSpectrum,vec2(fract(h21(g))*.6+.02,.25)).r;
+    float on=step(.08,f.x)*step(f.x,.92)*step(.1,f.y)*step(f.y,.9);
+    theta=on*sp*1.5708+uv.x*.3; thick=.8+.2*h21(g);
+  } else if(T<2.5){ // thin-film flow
+    vec2 q=uv*2.+vec2(vn(uv*2.+t*.1),vn(uv*2.-t*.1))*.8;
+    theta=vn(q*1.5)*6.; thick=.4+vn(q*.8+t*.05)*1.2;
+  } else { // cholesteric fingerprint
+    float w=vn(uv*2.+t*.03)*6.;
+    theta=(uv.x*cos(w)+uv.y*sin(w))*40.; thick=.8;
+  }
+  theta+=uTwist;
+  float G=mix(uG0,uG1,clamp(iBass*1.1+uSpike*.6,0.,1.4))*thick;
+  // crossed polarizers: I = sin²(2(θ−φ)) · sin²(πΓ/λ); parallel: 1 − that
+  float br=sin(2.*theta); br*=br;   // polarizer rotation is the crossed↔parallel mix below
+  vec3 I=interference(G)*br;
+  vec3 col=mix(I,vec3(1.)-I*0.85,sin(uPol)*sin(uPol));
+  float spark=step(1.-iHigh*.02-.001,h21(floor(fc*.5)+floor(t*15.)));
+  col+=spark*.5;
+  col*=1.-.25*dot(uv,uv);
+  o=vec4(clamp(col,0.,1.),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), R = RANGES[rngI]
+  rng[0] += (R[0] - rng[0]) * k; rng[1] += (R[1] - rng[1]) * k
+  pol += (polT - pol) * k; twist += (twistT - twist) * Math.min(1, a.dt * 5); spike *= Math.exp(-a.dt * 3)
+  sh.draw(a, { uTex: tex, uG0: rng[0], uG1: rng[1], uPol: pol, uTwist: twist, uSpike: spike })
+})
+</script></body></html>

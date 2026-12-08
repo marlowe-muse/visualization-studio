@@ -1,0 +1,114 @@
+apply plugin: 'com.android.application'
+
+// Release signing inputs: environment first (CI), then user-level Gradle properties (PC).
+// Nothing secret lives in this repo (2026-11-13, commit-20261113-3).
+def signingValue(String envName, String propName) {
+    def v = System.getenv(envName)
+    if (v == null || v.trim().isEmpty()) {
+        v = project.findProperty("visualizer-lab.release." + propName)
+    }
+    return (v == null || v.toString().trim().isEmpty()) ? null : v.toString().trim()
+}
+ext.releaseSigning = [
+    storeFile    : signingValue("ANDROID_KEYSTORE_PATH", "storeFile"),
+    storePassword: signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword"),
+    keyAlias     : signingValue("ANDROID_KEY_ALIAS", "keyAlias"),
+    keyPassword  : signingValue("ANDROID_KEY_PASSWORD", "keyPassword"),
+    storeType    : signingValue("ANDROID_KEYSTORE_TYPE", "storeType"),
+]
+
+android {
+    namespace = "com.sharky.visualizerlab"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.sharky.visualizerlab"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 23
+        versionName "0.21.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            // Release signing (2026-11-13, commit-20261113-3): the keystore and its passwords are
+            // NOT in this repo any more. Set these values to use your own release key. Values come from, in order:
+            //   1. environment (CI): ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD,
+            //      ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, ANDROID_KEYSTORE_TYPE (optional)
+            //   2. Gradle properties, user-level (~/.gradle/gradle.properties on the PC):
+            //      visualizer-lab.release.storeFile / .storePassword / .keyAlias / .keyPassword / .storeType
+            // A release build with neither fails (see the taskGraph check below); it never
+            // falls back to the debug key.
+            if (releaseSigning.storeFile) {
+                storeFile file(releaseSigning.storeFile)
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+                if (releaseSigning.storeType) {
+                    storeType releaseSigning.storeType
+                }
+            }
+        }
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// A release build must be signed with the real key. Fail loudly when the signing inputs
+// are missing, instead of producing an unsigned or debug-signed APK that cannot update
+// the installed app (2026-11-13, commit-20261113-3).
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { t -> t.project == project && t.name.toLowerCase().contains("release") }
+    if (!wantsRelease) return
+    def missing = ["storeFile", "storePassword", "keyAlias", "keyPassword"].findAll { !releaseSigning[it] }
+    if (missing.isEmpty() && !file(releaseSigning.storeFile).isFile()) {
+        missing = ["storeFile (no file at the configured path)"]
+    }
+    if (!missing.isEmpty()) {
+        throw new GradleException("visualizer-lab: release signing is not configured (missing: " + missing.join(", ") +
+            "). Set ANDROID_KEYSTORE_PATH / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD, " +
+            "or visualizer-lab.release.storeFile / .storePassword / .keyAlias / .keyPassword in ~/.gradle/gradle.properties. " +
+            "Refusing to build an APK that is not signed with the release key.")
+    }
+}

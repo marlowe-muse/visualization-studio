@@ -1,0 +1,19 @@
+{
+ "name": "Limb Spectrum",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance: your body is a 10-band equalizer, shins sub-bass, thighs bass, torso mids, arms presence, head air, with peak-hold and a giant EQ behind you; each beat rings your outline. No camera: the synthetic dancer. Pads 1–3 styles (glow, LED segments, outline), 4 flips the mapping, 5–16 palettes.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "equalizer",
+  "spectrum",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

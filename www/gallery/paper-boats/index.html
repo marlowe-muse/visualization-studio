@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Paper Boats · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Paper Boats — Eco original (2026-11-05), MIT, sellable. A night river seen from the bank. Every musical hit
+   folds a little paper boat with a candle in it and sets it on the water at the near shore; the boats drift
+   downstream on the current (the mids), bob on the waves (the bass rolls the swell through on every beat),
+   and their candles flicker with the highs, reflected in the water. Big hits launch bigger boats. A boat
+   that reaches the far bend fades into a star. Pads launch a boat from their spot along the bank, each with
+   its own paper colour, like setting off a wish. */
+const meta = { try: 'Each hit in the music folds a paper boat with a candle and sets it on a night river: they drift with the mids, bob on the bass swell each beat, candles flicker with the highs; at the far bend they become stars. Pads launch your own boat from their spot on the bank.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const boats = [], stars = []
+const PAPER = ['#f4efe4', '#f6d8c8', '#d8e8f4', '#f4e6b8', '#e2d4f2', '#d4f0dc']
+const kit = VizKit.create({ slug: 'paper-boats', title: 'Paper Boats', info: meta, onHit(i, v) { launch((i + 0.5) / 16, 0.7 + v * 0.5, PAPER[i % PAPER.length]) } })
+const maxB = kit.param({ id: 'max', label: 'Max boats', min: 10, max: 80, step: 1, value: 40 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let lastLaunch = 0, flow = 0.4
+function launch(x, s, col) { if (boats.length >= maxB.value) return; boats.push({ x, d: 0, s, col: col || PAPER[(Math.random() * PAPER.length) | 0], ph: Math.random() * 6, flick: Math.random() }) }
+for (let k = 0; k < 8; k++) boats.push({ x: Math.random(), d: Math.random() * 0.8, s: 0.6 + Math.random() * 0.4, col: PAPER[k % 6], ph: Math.random() * 6, flick: Math.random() })
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H)
+  if (a.onset && a.t - lastLaunch > 0.25) { lastLaunch = a.t; launch(0.1 + Math.random() * 0.8, 0.5 + a.onsetStrength * 0.4) }
+  flow += (0.03 + a.mid * 0.08 - flow) * Math.min(1, a.dt)
+  // sky + far bank
+  const horizon = H * 0.36
+  const sky = g.createLinearGradient(0, 0, 0, horizon); sky.addColorStop(0, '#03040c'); sky.addColorStop(1, '#141633'); g.fillStyle = sky; g.fillRect(0, 0, W, horizon)
+  for (const s of stars) { s.l = Math.min(1, s.l + a.dt * 0.3); g.fillStyle = 'rgba(255,240,200,' + s.l * (0.5 + 0.5 * Math.sin(a.t * 2 + s.p)) + ')'; g.fillRect(s.x * W, s.y * H, 2.2, 2.2) }
+  g.fillStyle = '#07080f'; g.beginPath(); g.moveTo(0, horizon); for (let x = 0; x <= W; x += W / 30) g.lineTo(x, horizon - Math.abs(Math.sin(x / W * 7)) * H * 0.04 - H * 0.01); g.lineTo(W, horizon); g.fill()
+  // water with swell lines; the beat rolls a swell from near to far
+  const wat = g.createLinearGradient(0, horizon, 0, H); wat.addColorStop(0, '#0d1430'); wat.addColorStop(1, '#03050c'); g.fillStyle = wat; g.fillRect(0, horizon, W, H - horizon)
+  const depthY = d => horizon + (H - horizon) * Math.pow(1 - d, 1.6)     // d 0 = near bank, 1 = far
+  const swellAt = (d, x) => Math.sin(x * 9 + a.t * 1.2 + d * 6) * 0.3 + Math.exp(-Math.pow((d - a.phase) * 5, 2)) * a.bass
+  g.strokeStyle = 'rgba(120,150,220,0.12)'; g.lineWidth = 1
+  for (let k = 1; k < 18; k++) { const d = k / 18, y = depthY(d); g.beginPath(); for (let x = 0; x <= W; x += W / 40) g.lineTo(x, y + swellAt(d, x / W) * 6 * (1 - d)); g.stroke() }
+  // boats far → near so near ones overlap
+  boats.sort((p, q) => q.d - p.d)
+  for (let i = boats.length - 1; i >= 0; i--) {
+    const b = boats[i]
+    b.d += flow * a.dt * 0.25; b.x += Math.sin(a.t * 0.3 + b.ph) * 0.004 * a.dt
+    if (b.d > 1) { stars.push({ x: b.x, y: Math.random() * 0.3, l: 0, p: Math.random() * 6 }); if (stars.length > 200) stars.shift(); boats.splice(i, 1); continue }
+  }
+  for (const b of boats) {
+    const sc = (1 - b.d * 0.85) * M * 0.07 * b.s, y0 = depthY(b.d), x = (0.5 + (b.x - 0.5) * (1 - b.d * 0.6)) * W
+    const bob = swellAt(b.d, b.x) * sc * 0.35, tilt = Math.cos(a.t * 1.5 + b.ph) * 0.12 * (0.5 + a.bass)
+    const y = y0 + bob, fade = Math.min(1, (1 - b.d) * 4)
+    // reflection of the candle
+    const fl = 0.6 + 0.4 * Math.sin(a.t * (12 + b.flick * 8) + b.ph) * (0.4 + a.high)
+    const rg = g.createLinearGradient(0, y, 0, y + sc * 3); rg.addColorStop(0, 'rgba(255,190,90,' + 0.35 * fl * fade + ')'); rg.addColorStop(1, 'rgba(255,190,90,0)')
+    g.fillStyle = rg; g.fillRect(x - sc * 0.2, y, sc * 0.4, sc * 3)
+    g.save(); g.translate(x, y); g.rotate(tilt); g.globalAlpha = fade
+    // hull: the classic folded paper boat
+    g.fillStyle = b.col; g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1
+    g.beginPath(); g.moveTo(-sc, -sc * 0.3); g.lineTo(sc, -sc * 0.3); g.lineTo(sc * 0.7, sc * 0.15); g.lineTo(-sc * 0.7, sc * 0.15); g.closePath(); g.fill(); g.stroke()
+    g.beginPath(); g.moveTo(-sc * 0.55, -sc * 0.3); g.lineTo(0, -sc * 1.05); g.lineTo(sc * 0.55, -sc * 0.3); g.closePath(); g.fill(); g.stroke()
+    // candle
+    const cg = g.createRadialGradient(0, -sc * 0.45, 0, 0, -sc * 0.45, sc * 1.4 * fl); cg.addColorStop(0, 'rgba(255,220,140,0.9)'); cg.addColorStop(1, 'rgba(255,160,60,0)')
+    g.globalCompositeOperation = 'lighter'; g.fillStyle = cg; g.beginPath(); g.arc(0, -sc * 0.45, sc * 1.4 * fl, 0, 6.283); g.fill(); g.globalCompositeOperation = 'source-over'
+    g.restore(); g.globalAlpha = 1
+  }
+  // near bank
+  g.fillStyle = '#05060a'; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += W / 20) g.lineTo(x, H * 0.985 - Math.abs(Math.sin(x / W * 13)) * H * 0.02); g.lineTo(W, H); g.fill()
+})
+</script></body></html>

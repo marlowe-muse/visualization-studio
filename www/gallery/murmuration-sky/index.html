@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Murmuration Sky · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Murmuration Sky — Eco original (2026-11-05), MIT, sellable. The lab's point-cloud murmuration (and Bank 4 ·
+   Swarm) told the way you would see it in a field at dusk: hundreds of dark starlings against an orange and
+   violet sky, flocking with the classic three rules (separation, alignment, cohesion; Reynolds 1987,
+   implemented from scratch) on a spatial grid. The music steers them: each BEAT pulls the flock tighter
+   (a cohesion pulse, so the cloud visibly breathes on the beat), the bass sets the speed, highs add
+   flutter. Pads are hawks: a hit sends a predator diving through from that pad's side, and the flock
+   splits and folds around it — the real reason murmurations ripple. */
+const meta = { try: 'Starlings at dusk: the flock tightens on every beat so the cloud breathes with the music, bass sets the speed. Pads send a hawk diving through from their side (A–K left half of the sky, Q–Y right) and the flock splits and folds around it.', origin: 'Eco original (boids after Craig Reynolds 1987, written from scratch)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const hawks = []
+let pulse = 0
+const kit = VizKit.create({ slug: 'murmuration-sky', title: 'Murmuration Sky', info: meta,
+  onHit(i, v) { const left = i < 8; hawks.push({ x: left ? -0.05 : 1.05, y: 0.1 + ((i % 8) / 7) * 0.6, vx: (left ? 1 : -1) * (0.5 + v * 0.4), vy: 0.12, life: 3 }) },
+  onBeat() { pulse = 1 } })
+const count = kit.param({ id: 'n', label: 'Starlings', min: 200, max: 1400, step: 50, value: 700, onChange: () => { B.length = 0 } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const B = []
+function seed() { B.length = 0; for (let k = 0; k < count.value; k++) { const a = Math.random() * 6.283, r = Math.random() * 0.12; B.push({ x: 0.5 + Math.cos(a) * r * 1.5, y: 0.4 + Math.sin(a) * r, vx: Math.cos(a + 1.6) * 0.15, vy: Math.sin(a + 1.6) * 0.08 }) } }
+const CELL = 0.05, grid = new Map()
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  if (!B.length) seed()
+  const W = c.width, H = c.height, asp = W / H, u = Math.min(W, H) / 700, dt = Math.min(a.dt, 0.05)
+  pulse *= Math.exp(-dt * 5)
+  grid.clear()
+  for (let k = 0; k < B.length; k++) { const b = B[k], key = ((b.x / CELL) | 0) * 1000 + ((b.y / CELL) | 0); let L = grid.get(key); if (!L) grid.set(key, L = []); L.push(k) }
+  let mx = 0, my = 0; for (const b of B) { mx += b.x; my += b.y } mx /= B.length; my /= B.length
+  const speed = 0.16 + a.bass * 0.14, coh = 0.6 + pulse * 3.5, R2 = CELL * CELL, sep2 = 0.012 * 0.012
+  for (const b of B) {
+    const gx = (b.x / CELL) | 0, gy = (b.y / CELL) | 0
+    let n = 0, ax = 0, ay = 0, cx = 0, cy = 0, sx = 0, sy = 0
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const L = grid.get((gx + ox) * 1000 + gy + oy); if (!L) continue
+      for (let m = 0; m < L.length && m < 24; m++) { const o = B[L[m]]; if (o === b) continue; const dx = o.x - b.x, dy = o.y - b.y, d2 = dx * dx + dy * dy; if (d2 > R2) continue; n++; ax += o.vx; ay += o.vy; cx += dx; cy += dy; if (d2 < sep2) { sx -= dx / (d2 + 1e-5) * 1e-4; sy -= dy / (d2 + 1e-5) * 1e-4 } }
+    }
+    let fx = 0, fy = 0
+    if (n) { fx += (ax / n - b.vx) * 1.6 + cx / n * coh * 2 + sx * 3; fy += (ay / n - b.vy) * 1.6 + cy / n * coh * 2 + sy * 3 }
+    fx += (mx - b.x) * 0.25 * (0.5 + pulse) + (0.5 - mx) * 0.3; fy += (my - b.y) * 0.25 * (0.5 + pulse) + (0.4 - my) * 0.3
+    if (b.x < 0.05) fx += 0.8; if (b.x > 0.95) fx -= 0.8; if (b.y < 0.08) fy += 0.8; if (b.y > 0.75) fy -= 1
+    for (const h of hawks) { const dx = b.x - h.x, dy = b.y - h.y, d2 = dx * dx + dy * dy; if (d2 < 0.03) { fx += dx / (d2 + 0.002) * 0.05; fy += dy / (d2 + 0.002) * 0.05 } }
+    fx += (Math.random() - 0.5) * a.high * 1.2; fy += (Math.random() - 0.5) * a.high * 1.2
+    b.vx += fx * dt; b.vy += fy * dt
+    const v = Math.hypot(b.vx, b.vy) || 1e-6, k = Math.min(1.5, Math.max(0.6, v / speed)) / (v / speed)
+    b.vx *= k; b.vy *= k
+    b.x += b.vx * dt; b.y += b.vy * dt
+  }
+  for (let i = hawks.length - 1; i >= 0; i--) { const h = hawks[i]; h.x += h.vx * dt * 0.6; h.y += h.vy * dt * 0.6; h.vy -= 0.05 * dt; h.life -= dt; if (h.life <= 0) hawks.splice(i, 1) }
+  // dusk sky
+  const sky = g.createLinearGradient(0, 0, 0, H)
+  sky.addColorStop(0, 'hsl(' + (250 - a.mid * 10) + ',45%,22%)'); sky.addColorStop(0.55, 'hsl(' + (15 + a.level * 10) + ',75%,' + (52 + a.level * 6) + '%)'); sky.addColorStop(0.8, 'hsl(35,90%,62%)'); sky.addColorStop(1, '#2a1a20')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  g.fillStyle = '#140d14'; g.beginPath(); g.moveTo(0, H)
+  for (let x = 0; x <= W; x += W / 40) g.lineTo(x, H * 0.86 - Math.abs(Math.sin(x / W * 9)) * H * 0.03 - (x / W > 0.6 && x / W < 0.66 ? H * 0.08 : 0))
+  g.lineTo(W, H); g.fill()
+  // starlings: small dark dashes along their heading
+  const sx = W / 1, sy = H
+  g.strokeStyle = 'rgba(20,12,22,0.85)'; g.lineWidth = Math.max(1, 1.8 * u); g.lineCap = 'round'; g.beginPath()
+  for (const b of B) { const x = b.x * sx, y = b.y * sy, v = Math.hypot(b.vx, b.vy) || 1, l = 3.2 * u; g.moveTo(x - b.vx / v * l, y - b.vy / v * l); g.lineTo(x + b.vx / v * l, y + b.vy / v * l) }
+  g.stroke()
+  for (const h of hawks) { const x = h.x * W, y = h.y * H, l = 14 * u; g.strokeStyle = 'rgba(10,5,10,0.95)'; g.lineWidth = 3 * u; g.beginPath(); g.moveTo(x - l, y - l * 0.3); g.lineTo(x, y); g.lineTo(x + l, y - l * 0.3); g.stroke() }
+})
+</script></body></html>

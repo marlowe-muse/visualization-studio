@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Edge Neon Cam · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Edge Neon Cam — Eco original (2026-11-05), MIT, sellable.
+   The camera (optional, 📷) through a Sobel edge filter on the GPU: you become a neon outline. The bass
+   sets the line thickness (the Sobel kernel widens and a halo blooms), the spectral centroid sets the hue
+   (dark bassy music = red/violet, bright music = cyan/green), and each screen column glows with its slice
+   of the spectrum, so a hi-hat lights the right side of your outline. Onsets strobe; pads change modes.
+   No camera → the synthetic dancer under moving stage lights is outlined instead. */
+const meta = { try: 'Press 📷 and dance: you are drawn as a neon outline, thick on the bass, coloured by the music. Pads 1–4 line styles, 5–8 palettes, 9 strobe, 10 mirror.', origin: 'Eco original (Sobel operator, Sobel & Feldman 1968, re-implemented)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let style = 0, pal = 0, strobe = 0, mirror = 0, flash = 0
+const kit = VizKit.create({ slug: 'edge-neon-cam', title: 'Edge Neon Cam', info: meta,
+  onHit(i, v) { if (i < 4) style = i; else if (i < 8) pal = i - 4; else if (i === 8) strobe = 1 - strobe; else if (i === 9) mirror = 1 - mirror; flash = v },
+  onBeat() { flash = Math.max(flash, 0.3) } })
+const gain = kit.param({ id: 'gain', label: 'Edge gain', min: 0.5, max: 6, value: 2.5 })
+const thick = kit.param({ id: 'thick', label: 'Bass thickness', min: 0, max: 6, value: 3 })
+const ghost = kit.param({ id: 'ghost', label: 'Show me', min: 0, max: 0.6, value: 0.08 })
+const cam = EcoCam.create(kit, { w: 320, h: 240, hint: 'a plain wall behind you gives the cleanest outline' })
+const c = document.getElementById('c')
+const FRAG = `
+vec3 hue(float h){ return clamp(abs(mod(h*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.); }
+float L(vec2 s){ return dot(texture2D(uCam, vec2(s.x, 1.-s.y)).rgb, vec3(.3,.59,.11)); }
+float sobel(vec2 s, float k){
+  vec2 d = uTexel * k;
+  float tl=L(s+vec2(-d.x,-d.y)), t=L(s+vec2(0.,-d.y)), tr=L(s+vec2(d.x,-d.y));
+  float l=L(s+vec2(-d.x,0.)), r=L(s+vec2(d.x,0.));
+  float bl=L(s+vec2(-d.x,d.y)), b=L(s+vec2(0.,d.y)), br=L(s+vec2(d.x,d.y));
+  float gx = -tl-2.*l-bl+tr+2.*r+br, gy = -tl-2.*t-tr+bl+2.*b+br;
+  return length(vec2(gx, gy));
+}
+void mainImage(out vec4 o, in vec2 fc){
+  vec2 q = fc / iResolution.xy;
+  float ar = (iResolution.x / iResolution.y) / (4./3.);                // cover-fit the 4:3 camera
+  vec2 s = q;
+  if (ar > 1.) s.y = (q.y - .5) / ar + .5; else s.x = (q.x - .5) * ar + .5;
+  if (uMirror > .5) s.x = s.x < .5 ? s.x : 1. - s.x;
+  float core = sobel(s, 1.) * uGain;
+  float halo = sobel(s, 1. + uThick) * uGain * .55;
+  float band = texture2D(iSpectrum, vec2(pow(q.x, 1.4) * .9 + .02, .25)).r;
+  float h = uHue + q.y * .15 + band * .25;
+  if (uPal > .5 && uPal < 1.5) h = .55 + .1 * sin(iTime*.3 + q.y*3.);
+  if (uPal > 1.5 && uPal < 2.5) h = floor((q.x + iTime*.05) * 6.) / 6.;
+  vec3 tint = uPal > 2.5 ? vec3(1.) : hue(h);
+  float e = smoothstep(.15, .7, core);
+  if (uStyle > .5 && uStyle < 1.5) e = step(.45, core);                                    // hard ink
+  if (uStyle > 1.5 && uStyle < 2.5) e *= .5 + .5 * sin(fc.y * .6 + iTime * 8.);              // scanlines
+  if (uStyle > 2.5) e = smoothstep(.15, .7, core) * step(.5, fract((fc.x + fc.y) * .08 - iTime));  // dashed
+  vec3 col = tint * e * (1.2 + band * 1.5) + tint * smoothstep(.1, 1., halo) * (.25 + iBass * .9);
+  col += vec3(1.) * smoothstep(.9, 1.6, core) * .5;
+  col += texture2D(uCam, vec2(s.x, 1.-s.y)).rgb * uGhost;
+  col *= 1. + uFlash * .5;
+  if (uStrobe > .5) col *= .25 + .75 * step(.5, fract(iPhase * 2.));
+  o = vec4(col, 1.);
+}`
+let sh = null, gl = null, tex = null, g2 = null
+try {
+  sh = VizKit.util.shader(c, FRAG, { uniforms: 'uniform sampler2D uCam;uniform vec2 uTexel;uniform float uGain,uThick,uHue,uStyle,uPal,uStrobe,uMirror,uFlash,uGhost;' })
+  gl = sh.gl; tex = gl.createTexture()
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex)
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.useProgram(sh.prog); gl.uniform1i(gl.getUniformLocation(sh.prog, 'uCam'), 1)
+} catch (e) { console.warn('WebGL unavailable, 2D fallback', e); sh = null; g2 = c.getContext('2d') }
+if (!sh && !g2) kit.notice('This device cannot draw this entry (no WebGL)')
+let hueS = 0.6
+
+kit.loop(a => {
+  cam.update(a)
+  flash *= Math.exp(-a.dt * 6)
+  // spectral centroid → hue (0 = red for bassy, ~0.5 cyan for bright)
+  let num = 0, den = 1e-6; for (let i = 2; i < 400; i++) { const v = a.freqF[i]; num += i * v; den += v }
+  const cen = Math.min(1, (num / den) / 160)
+  hueS += ((0.85 + cen * 0.6) % 1 - hueS) * Math.min(1, a.dt * 2)
+  if (!sh && !g2) return
+  if (!sh) { VizKit.util.fit(c, 1); g2.drawImage(cam.canvas, 0, 0, c.width, c.height); return }
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cam.canvas)
+  gl.activeTexture(gl.TEXTURE0)
+  sh.draw(a, { uTexel: [1 / cam.W, 1 / cam.H], uGain: gain.value * (0.7 + a.level * 0.6) + (a.onset ? 1.5 : 0), uThick: thick.value * a.bass + 0.5, uHue: hueS, uStyle: style, uPal: pal, uStrobe: strobe, uMirror: mirror, uFlash: flash, uGhost: ghost.value })
+})
+</script></body></html>

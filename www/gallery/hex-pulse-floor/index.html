@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hex Pulse Floor · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Hex Pulse Floor — Eco original, 2026-11-05, MIT.
+   A dance floor of hexagon tiles seen in perspective: every beat sends a ring of light rippling out from the
+   centre, each tile's glow is the spectrum band for its distance (bass in the middle, highs at the edge),
+   pads drop extra ripples at random spots. Pads 1–4 palettes, 5–8 views (floor / top-down / tilted / ceiling
+   mirror), 9–16 drop ripples. */
+const info = { try: 'A hex dance floor: each beat ripples light out from the centre, tiles glow with the spectrum (bass in the middle). A S D F colour, G H J K view, the rest drop ripples where they land.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, 1], [.5, .6, .7]], [[1, .7, .4], [0, .15, .2]], [[2, 1, 0], [.5, .2, .25]]]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, mode = 0, kick = 0, beatT = 0, drops = [0, 0, -9, 0, 0, -9], dropI = 0, cam = 0
+const kit = VizKit.create({ slug: 'hex-pulse-floor', title: 'Hex Pulse Floor', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else { const a = (i - 8) / 8 * 6.2832, r = 2 + Math.random() * 4; drops[dropI * 3] = Math.cos(a) * r; drops[dropI * 3 + 1] = Math.sin(a) * r + 3; drops[dropI * 3 + 2] = kitT; dropI = (dropI + 1) % 2 }
+} })
+let kitT = 0
+const ripple = kit.param({ id: 'ripple', label: 'Ripple speed', min: 0.3, max: 3, value: 1.2 })
+const UNI = 'uniform float uKick,uBeatT,uMode,uRip,uT,uCam;uniform vec3 uPc,uPd,uD0,uD1;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+float spec(float x){return texture2D(iSpectrum,vec2(clamp(x,0.,1.)*.7+.01,.25)).r;}
+// hex tiling: returns (local xy, cell id xy)
+vec4 hex(vec2 p){
+  vec2 s=vec2(1.,1.7320508);
+  vec2 a=mod(p,s)-s*.5, b=mod(p-s*.5,s)-s*.5;
+  vec2 gv=dot(a,a)<dot(b,b)?a:b;
+  return vec4(gv,p-gv);
+}
+float hexD(vec2 p){p=abs(p);return max(dot(p,normalize(vec2(1.,1.7320508))),p.x);}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec2 fp; float fog=1.;
+  if(uMode>.5&&uMode<1.5){ fp=uv*9.; fp=mat2(cos(uCam),-sin(uCam),sin(uCam),cos(uCam))*fp; fp.y+=3.; }
+  else {
+    float hz=uMode>1.5&&uMode<2.5?.05+.1*sin(iTime*.3):.18;
+    float y=uMode>2.5?abs(uv.y):uv.y;
+    float h=hz-y; if(h<=0.){ o=vec4(pal(.6)*.06*(1.+uKick),1.); return; }
+    float z=1./h; fp=vec2(uv.x*z,z*1.)*1.2; fog=exp(-z*.06);
+    float c=cos(uCam*.3),s=sin(uCam*.3); fp.x=fp.x*c-(fp.y-3.)*s*.2;
+  }
+  vec4 h=hex(fp*1.4);
+  vec2 id=h.zw/1.4;
+  float r=length(id-vec2(0.,3.));
+  float sp=sqrt(spec(r/12.));
+  float rip=exp(-pow((r-uBeatT*uRip*6.),2.)*1.5)*(1.-clamp(uBeatT,0.,1.)*.6);
+  float d0=length(id-uD0.xy),d1=length(id-uD1.xy);
+  float e0=uT-uD0.z,e1=uT-uD1.z;
+  float drop=exp(-pow(d0-e0*6.,2.)*2.)*exp(-e0*1.2)+exp(-pow(d1-e1*6.,2.)*2.)*exp(-e1*1.2);
+  float edge=hexD(h.xy);
+  float tile=smoothstep(.5,.44,edge);
+  float rim=smoothstep(.03,0.,abs(edge-.45));
+  float glow=sp*sp*(.5+iBass*.8)+rip*(1.2+iBass)+drop*1.5+uKick*.15;
+  vec3 col=pal(r*.08+sp*.3+iTime*.03)*tile*(.12+glow*1.4);
+  col+=pal(.5+r*.05)*rim*(.45+glow*1.2+iHigh*.6);
+  col*=fog;
+  col+=pal(.6)*.08*(1.-fog);
+  col+=iHit*.05;
+  o=vec4(1.-exp(-col*1.8),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  kitT = a.t
+  const k = Math.min(1, a.dt * 4), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  if (a.beat) { kick = 1; beatT = 0 } kick *= Math.exp(-a.dt * 5); beatT += a.dt
+  cam += a.dt * 0.1 * (1 + a.mid)
+  sh.draw(a, { uKick: kick, uBeatT: beatT, uMode: mode, uRip: ripple.value, uT: a.t, uCam: cam, uPc: pc, uPd: pd, uD0: drops.slice(0, 3), uD1: drops.slice(3, 6) })
+})
+</script></body></html>

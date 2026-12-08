@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sun and Moon · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Sun and Moon — Eco original (2026-11-05), MIT, sellable. Two huge bodies for the dance floor: a burning sun
+   and a pale moon orbiting a shared centre, one full orbit per 16 bars, so they pass each other — an eclipse —
+   at every big phrase boundary. On a DROP (the energy jumps back after a quieter stretch) the moon swings
+   straight in front of the sun for a total eclipse: the sky goes dark, the corona blazes with the bass and
+   rays strobe on the beat. The sun's surface boils with the mids, the moon glows with the highs, and both
+   swell slightly on each beat. Pads A–D: eclipse now · sun leads · moon leads · orbit faster; the rest flare. */
+const meta = { try: 'A sun and a moon orbit each other once per 16 bars, eclipsing at the phrase boundary; on a drop the moon swings in front for a total eclipse with a blazing corona. Pads: A eclipse now, S / D swap which one passes in front, F orbit faster; others flare the sun.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let ang = 0, eclipse = 0, eclT = 0, flare = 0, fast = 0, slow = 0, peakRef = 0.05, wasLow = false, speedMul = 1, swap = 0
+const kit = VizKit.create({ slug: 'sun-and-moon', title: 'Sun and Moon', info: meta,
+  onHit(i, v) { if (i === 0) eclT = 8 * 60 / kit.bpm * 4 / 4; else if (i === 1) swap = 0; else if (i === 2) swap = 1; else if (i === 3) speedMul = speedMul === 1 ? 2 : speedMul === 2 ? 4 : 1; else flare = Math.max(flare, v) } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H)
+  let s = 0; for (let i = 0; i < a.wave.length; i += 4) s += a.wave[i] * a.wave[i]
+  const rms = Math.sqrt(s / (a.wave.length / 4)); peakRef = Math.max(rms, peakRef * Math.exp(-a.dt / 120), 0.02)
+  const e = rms / peakRef; fast += (e - fast) * Math.min(1, a.dt / 0.8); slow += (e - slow) * Math.min(1, a.dt / 10)
+  if (fast < slow * 0.6) wasLow = true
+  else if (wasLow && fast > slow * 1.1) { wasLow = false; eclT = 4 * 4 * 60 / a.bpm }          // 4-bar total eclipse
+  eclT = Math.max(0, eclT - a.dt)
+  flare *= Math.exp(-a.dt * 3)
+  // orbit: one turn per 16 bars, aligned so the pass happens at the phrase start
+  const orbit = (((a.bar % 16) + a.barPhase) / 16) * Math.PI * 2 * speedMul
+  ang = orbit
+  const want = eclT > 0 ? 1 : 0; eclipse += (want - eclipse) * Math.min(1, a.dt * 2)
+  const cx = W / 2, cy = H / 2, orbR = M * 0.26 * (1 - eclipse)
+  const sunR = M * 0.2 * (1 + Math.pow(1 - a.phase, 3) * 0.05 * (1 + a.bass)), moonR = sunR * 0.98
+  // positions: sun and moon on opposite sides of the centre; passing (eclipse) when the orbit puts the moon in front
+  const sx = cx + Math.cos(ang) * orbR * 0.9, sy = cy + Math.sin(ang) * orbR * 0.35
+  const mx = cx - Math.cos(ang) * orbR * 0.9, my = cy - Math.sin(ang) * orbR * 0.35
+  const moonInFront = (Math.sin(ang) < 0) !== (swap === 1) || eclipse > 0.5
+  const overlap = Math.max(0, 1 - Math.hypot(sx - mx, sy - my) / (sunR + moonR))
+  const dark = Math.max(overlap * overlap, eclipse) * (moonInFront ? 1 : 0.3)
+  // sky
+  const sky = g.createRadialGradient(sx, sy, 0, sx, sy, Math.hypot(W, H))
+  sky.addColorStop(0, 'hsl(' + (35 - dark * 10) + ',80%,' + (40 * (1 - dark * 0.85) + flare * 15) + '%)'); sky.addColorStop(0.5, 'hsl(' + (260 - dark * 30) + ',45%,' + (14 * (1 - dark * 0.7)) + '%)'); sky.addColorStop(1, '#020208')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  const drawSun = () => {
+    // corona: bigger and brighter as the eclipse deepens; rays strobe on the beat
+    const cr = sunR * (1.4 + dark * 0.9 + a.bass * 0.3 + flare * 0.4)
+    const co = g.createRadialGradient(sx, sy, sunR * 0.9, sx, sy, cr * 1.6)
+    co.addColorStop(0, 'rgba(255,230,180,' + (0.5 + dark * 0.5) + ')'); co.addColorStop(1, 'rgba(255,140,60,0)')
+    g.fillStyle = co; g.beginPath(); g.arc(sx, sy, cr * 1.6, 0, 6.283); g.fill()
+    if (dark > 0.4) { g.strokeStyle = 'rgba(255,240,220,' + (dark - 0.4) * Math.pow(1 - a.phase, 2) + ')'; g.lineWidth = M * 0.008; g.beginPath(); for (let k = 0; k < 24; k++) { const A = k / 24 * 6.283 + a.t * 0.05; g.moveTo(sx + Math.cos(A) * sunR * 1.05, sy + Math.sin(A) * sunR * 1.05); g.lineTo(sx + Math.cos(A) * cr * (1.2 + (k % 3) * 0.25), sy + Math.sin(A) * cr * (1.2 + (k % 3) * 0.25)) } g.stroke() }
+    const sf = g.createRadialGradient(sx - sunR * 0.3, sy - sunR * 0.3, 0, sx, sy, sunR)
+    sf.addColorStop(0, '#fff6d8'); sf.addColorStop(0.6, 'hsl(' + (38 + a.mid * 10) + ',100%,60%)'); sf.addColorStop(1, 'hsl(18,100%,50%)')
+    g.fillStyle = sf; g.beginPath(); g.arc(sx, sy, sunR, 0, 6.283); g.fill()
+    g.fillStyle = 'rgba(255,120,40,' + (0.15 + a.mid * 0.25) + ')'; for (let k = 0; k < 7; k++) { const A = k * 2.4 + a.t * 0.3, r = sunR * (0.3 + (k % 3) * 0.2); g.beginPath(); g.arc(sx + Math.cos(A) * r, sy + Math.sin(A) * r, sunR * 0.14 * (0.6 + a.mid), 0, 6.283); g.fill() }
+  }
+  const drawMoon = () => {
+    const lit = moonInFront ? 0.05 + (1 - dark) * 0.3 : 0.75
+    const mf = g.createRadialGradient(mx - moonR * 0.3, my - moonR * 0.3, 0, mx, my, moonR)
+    mf.addColorStop(0, 'hsl(220,15%,' + (lit * 95) + '%)'); mf.addColorStop(1, 'hsl(230,20%,' + (lit * 55) + '%)')
+    g.fillStyle = mf; g.beginPath(); g.arc(mx, my, moonR, 0, 6.283); g.fill()
+    g.fillStyle = 'rgba(0,0,0,' + (0.1 + lit * 0.12) + ')'; for (let k = 0; k < 6; k++) { const A = k * 1.9, r = moonR * (0.2 + (k % 3) * 0.22); g.beginPath(); g.arc(mx + Math.cos(A) * r, my + Math.sin(A) * r, moonR * (0.08 + (k % 2) * 0.06), 0, 6.283); g.fill() }
+    g.strokeStyle = 'rgba(200,220,255,' + (0.2 + a.high * 0.6) + ')'; g.lineWidth = M * 0.006; g.beginPath(); g.arc(mx, my, moonR, 0, 6.283); g.stroke()
+  }
+  if (moonInFront) { drawSun(); drawMoon() } else { drawMoon(); drawSun() }
+})
+</script></body></html>

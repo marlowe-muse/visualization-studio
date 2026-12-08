@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neon Words · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Neon Words — Eco original, 2026-11-05, MIT.
+   Neon-tube typography on a dark brick wall for the dance floor: DANCE · BREATHE · NOW · FEEL IT · LET GO · HERE.
+   The word changes every bar (or on a pad), each beat pulses the tubes, onsets make a tube section stutter like a
+   failing transformer, bass blooms the glow, a wet floor reflects it all. The word is drawn once to an offscreen
+   canvas (tube + baked blur glow) and uploaded as a texture; the shader does the electricity.
+   Pads 1–6 pick a word, 7–8 auto-cycle on/off, 9–12 tube colour (pink / cyan / amber / violet+lime two-tone),
+   13–16 power surge (full-brightness flash with a buzz-flicker). */
+const WORDS = ['DANCE', 'BREATHE', 'NOW', 'FEEL IT', 'LET GO', 'HERE']
+const info = { try: 'Neon words that change every bar and pulse on the beat: DANCE, BREATHE, NOW… A S D F G H pick a word, J K auto-cycle off/on, L ; Q W tube colour, E R T Y power surge.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const COLS = [[[1, .15, .55], [1, .3, .7]], [[.1, .85, 1], [.3, .9, 1]], [[1, .55, .1], [1, .75, .2]], [[.6, .2, 1], [.5, 1, .2]]]
+let word = 0, auto = true, colI = 0, ca = [1, .15, .55], cb = [1, .3, .7], pulse = 0, stut = 0, stutSeg = 0, surge = 0, dirty = true
+const kit = VizKit.create({ slug: 'neon-words', title: 'Neon Words', info, onHit(i, v) {
+  if (i < 6) { word = i; dirty = true } else if (i === 6) auto = false; else if (i === 7) auto = true
+  else if (i < 12) colI = i - 8; else surge = 1
+}, onBeat(n) { pulse = 1; if (auto && n % 4 === 0 && n > 0) { word = (word + 1) % WORDS.length; dirty = true } } })
+const UNI = 'uniform sampler2D uTxt;uniform vec3 uA,uB;uniform float uPulse,uStut,uSeg,uSurge,uAsp;'
+const FRAG = `
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+vec2 txt(vec2 uv){ // uv centred, height 1; text box aspect uAsp (2:1)
+  float S=min(.62,iResolution.x/iResolution.y*.95/uAsp);   // fit the width on a portrait phone
+  vec2 t=vec2(uv.x/(uAsp*S)+.5,.5-uv.y/S);
+  if(t.x<0.||t.x>1.||t.y<0.||t.y>1.) return vec2(0.);
+  return texture2D(uTxt,t).rg;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float floorY=-.36;
+  bool refl=uv.y<floorY;
+  vec2 p=uv; p.y-=.06;
+  if(refl){ p.y=2.*floorY-uv.y-.06; p.x+=sin(uv.y*80.+iTime*2.)*.004; }
+  vec2 tg=txt(p);
+  // section stutter: one of 6 horizontal sections drops out / flickers
+  float S=min(.62,iResolution.x/iResolution.y*.95/uAsp);
+  float sec=floor((p.x/(uAsp*S)+.5)*6.);
+  float buzz=step(.5,h21(vec2(floor(iTime*30.),sec)));
+  float alive=1.-uStut*step(abs(sec-uSeg),.5)*buzz;
+  float surgeF=1.+uSurge*(2.+buzz);
+  float bright=(.55+.45*uPulse+iBass*.35)*alive*surgeF;
+  vec3 tint=mix(uA,uB,smoothstep(-.3,.3,p.x));
+  // background: dark brick
+  vec2 b=uv*vec2(9.,18.); b.x+=step(1.,mod(b.y,2.))*.5;
+  vec2 bf=fract(b); float mortar=smoothstep(.04,.08,min(min(bf.x,1.-bf.x),min(bf.y,1.-bf.y)*2.));
+  vec3 wall=vec3(.07,.035,.03)*(.6+.4*h21(floor(b)))*mortar;
+  vec3 col=wall;
+  // wall lit by the sign
+  col+=tint*wall*8.*exp(-length(uv*vec2(.6,1.2))*2.)*bright*.6;
+  float tube=tg.r, glow=tg.g;
+  col+=tint*glow*(.9+iBass*.8)*bright;
+  col+=mix(tint,vec3(1.),.7)*tube*bright*1.2;
+  // highs: little spark noise around the glow
+  col+=tint*glow*step(.985,h21(fc+fract(iTime)*50.))*iHigh*2.;
+  if(refl){ float wet=.35*exp((uv.y-floorY)*4.); col=mix(vec3(.01,.01,.015),col,wet); col+=vec3(.02)*smoothstep(.003,0.,abs(uv.y-floorY)); }
+  col=1.-exp(-col*1.4);
+  o=vec4(col,1.);
+}`
+const cv = document.getElementById('c')
+const sh = VizKit.util.shader(cv, FRAG, { uniforms: UNI, dpr: 1.5 })
+const gl = sh.gl
+const off = document.createElement('canvas'); off.width = 1024; off.height = 512
+const g2 = off.getContext('2d')
+const tex = gl.createTexture()
+gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+gl.activeTexture(gl.TEXTURE0)
+gl.useProgram(sh.prog); gl.uniform1i(gl.getUniformLocation(sh.prog, 'uTxt'), 1)
+function render(w) {
+  // R = the tube (thin rounded stroke), G = blurred glow; drawn separately then packed by channel.
+  const fs = Math.min(300, 1900 / Math.max(3, w.length))
+  const draw = (lw, blur) => {
+    g2.globalCompositeOperation = 'source-over'; g2.filter = 'none'; g2.fillStyle = '#000'; g2.fillRect(0, 0, 1024, 512)
+    g2.filter = blur ? 'blur(' + blur + 'px)' : 'none'
+    g2.font = '700 ' + fs + 'px "Trebuchet MS", "Helvetica Neue", Arial, sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'
+    g2.lineJoin = 'round'; g2.lineCap = 'round'; g2.strokeStyle = '#fff'; g2.lineWidth = lw
+    g2.strokeText(w, 512, 262); if (blur) { g2.lineWidth = lw * 2.5; g2.strokeText(w, 512, 262) }
+    return g2.getImageData(0, 0, 1024, 512).data
+  }
+  const tube = draw(9, 0), glow = draw(10, 22)
+  const out = new Uint8Array(1024 * 512 * 4)
+  for (let k = 0; k < out.length; k += 4) { out[k] = tube[k]; out[k + 1] = Math.min(255, glow[k] * 1.6); out[k + 2] = 0; out[k + 3] = 255 }
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1024, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, out)
+  gl.activeTexture(gl.TEXTURE0)
+}
+kit.loop(a => {
+  if (dirty) { render(WORDS[word]); dirty = false }
+  const k = Math.min(1, a.dt * 4), C = COLS[colI]
+  for (let j = 0; j < 3; j++) { ca[j] += (C[0][j] - ca[j]) * k; cb[j] += (C[1][j] - cb[j]) * k }
+  if (a.onset && Math.random() < .5) { stut = 1; stutSeg = Math.floor(Math.random() * 6) }
+  pulse *= Math.exp(-a.dt * 4); stut *= Math.exp(-a.dt * 6); surge *= Math.exp(-a.dt * 3)
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); gl.activeTexture(gl.TEXTURE0)
+  sh.draw(a, { uA: ca, uB: cb, uPulse: pulse, uStut: stut, uSeg: stutSeg, uSurge: surge, uAsp: 2 })
+})
+</script></body></html>

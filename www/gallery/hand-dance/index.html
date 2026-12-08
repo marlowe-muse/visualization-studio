@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Hand Dance · Visualizer Lab Gallery</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: manipulation; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #go { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #000; color: #cfd6e4; font: 15px/1.4 system-ui, sans-serif; text-align: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  #go[hidden] { display: none; }
+  #go h1 { margin: 0; font-weight: 300; letter-spacing: .3em; font-size: clamp(22px, 6vw, 44px); color: #fff; }
+  #go .tap { margin: 22px auto 6px; width: 132px; height: 132px; border-radius: 50%; border: 1px solid #ffffff40; display: grid; place-items: center; font-size: 46px; box-shadow: 0 0 60px #6cf3, inset 0 0 40px #f6c3; animation: br 3s ease-in-out infinite; }
+  @keyframes br { 50% { box-shadow: 0 0 90px #6cf6, inset 0 0 60px #f6c6; } }
+  #go .sub { color: #8a94a8; font-size: 13px; }
+  #go button { font: inherit; margin: 18px 6px 0; padding: 12px 22px; border-radius: 999px; border: 1px solid #6cf8; background: #0c1626; color: #e6f3ff; cursor: pointer; }
+  #go button[hidden] { display: none; }
+  #go .warn { color: #f5c04a; font-size: 12px; max-width: 420px; margin: 14px auto 0; }
+  #go .warn[hidden] { display: none; }
+</style></head>
+<body><canvas id="c"></canvas>
+<div id="go" hidden><div>
+  <h1>HAND DANCE</h1>
+  <div class="tap">✋</div>
+  <div class="sub">tap to start · camera + mic · wave both hands, pinch to burst</div>
+  <div><button id="vr" hidden>Enter VR</button><button id="ar" hidden>Room view</button></div>
+  <p class="warn" id="warn" hidden></p>
+  <p class="sub" style="margin-top:16px;opacity:.6">double-tap (or H) for the menu</p>
+</div></div>
+<script src="../shared/viz-kit.js"></script>
+<script src="handdance.js"></script>
+<script src="render.js"></script>
+<script src="inputs.js"></script>
+<script>
+/* Hand Dance — Eco original (2026-11-16, task-1077), MIT, sellable. EXPERIMENT, NOT A COMMITMENT.
+   Two tracked hands drive the visuals: each fingertip leaves a light trail, a pinch (thumb + index)
+   bursts a shell of sparks (harder snap = bigger burst), the distance between the hands sets the size,
+   how fast they move sets the energy, their height turns the colour, and the room's sound (mic) adds
+   energy and makes the fingertips spark on the beat. Two inputs behind one hand-pose interface
+   (handdance.js): WebXR hand tracking in a headset browser (Quest 2: Enter VR), or the phone / laptop
+   front camera (MediaPipe Hands, vendored in the lab, Apache-2.0). No camera → two synthetic hands. */
+const meta = { try: 'Tap once (camera + mic), then dance with your hands in front of the camera: fingertips paint light, pinch to burst, hands apart = bigger, move fast = more energy. In a headset browser: Enter VR. Double-tap for the menu.', origin: 'Eco original (hand tracking: WebXR Hand Input, or Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const qs = new URLSearchParams(location.search)
+const auto = qs.has('shot') || qs.has('embed')       // headless thumbnails / VJ Play: synthetic hands, no start screen
+const HD = window.HandDance
+const c = document.getElementById('c')
+const hitAt = { hitY: 0, hitZ: -0.6 }
+let R = null
+const kit = VizKit.create({ slug: 'hand-dance', title: 'Hand Dance', info: meta, onHit(i, v) { if (R) R.hit(v) } })
+// the context comes after the kit (like every other WebGL entry); no depth buffer: additive sparks need none
+VizKit.util.fit(c, 1.5)                               // size first: no resize right after the context is made
+const gl = c.getContext('webgl2', { antialias: false, depth: false, alpha: false })
+const vkStart = document.querySelector('.vk-start'); if (vkStart) vkStart.hidden = true
+document.body.classList.add('vk-full')                // no HUD while dancing; double-tap / H brings it back
+if (!gl) { kit.notice('WebGL2 is not available in this browser'); throw new Error('WebGL2 unavailable') }
+R = HandDanceRender.create(gl, Object.assign(hitAt, { max: 16000, lines: !qs.has('nolines') }))
+let frames = 0, lostAt = null, restored = 0
+// a lost GPU context (driver reset, the phone reclaiming memory) is rebuilt instead of leaving a black screen
+c.addEventListener('webglcontextlost', e => { e.preventDefault(); lostAt = { frame: frames, t: performance.now() }; console.warn('Hand Dance: WebGL context lost at frame ' + frames + ', waiting for it to come back') })
+c.addEventListener('webglcontextrestored', () => { R = HandDanceRender.create(gl, Object.assign(hitAt, { max: 16000, lines: !qs.has('nolines') })); restored++; console.warn('Hand Dance: WebGL context restored') })
+const mapper = HD.createMapper()
+const cam = HandDanceInputs.camera(), xr = HandDanceInputs.xr(gl)
+const FOV = 50 * Math.PI / 180
+let synthetic = auto, lastResult = null, noHandsSince = 0, hinted = false
+const rec = []                                      // the last 240 hand frames, for fixtures: HandDanceDebug.dump()
+
+function flatHands(a) {
+  const aspect = c.width / Math.max(1, c.height)
+  if (cam.on) {
+    const det = cam.read(a.t)
+    if (!det) return { t: a.t, source: 'camera', hands: [] }
+    const plane = HD.coverPlane(aspect, cam.videoAspect, FOV, 0.6)
+    return { t: a.t, source: 'camera', hands: det.map(d => HD.fromMediaPipe(d.landmarks, d.label, plane)).filter(Boolean), raw: det }
+  }
+  if (synthetic) {
+    const plane = HD.coverPlane(aspect, 4 / 3, FOV, 0.6), det = HD.synthLandmarks(a.t, a.phase, a.beatCount)
+    return { t: a.t, source: 'synthetic', hands: det.map(d => HD.fromMediaPipe(d.landmarks, d.label, plane)).filter(Boolean) }
+  }
+  return { t: a.t, source: 'none', hands: [] }
+}
+function remember(f) { rec.push(f); if (rec.length > 240) rec.shift() }
+
+let flatOn = true
+function flatFrame() {
+  if (!flatOn) return
+  requestAnimationFrame(flatFrame)
+  try {
+    VizKit.util.fit(c, 1.5)
+    frames++
+    const a = kit.frame(), f = flatHands(a)
+    remember(f)
+    if (cam.on && !f.hands.length) { if (!noHandsSince) noHandsSince = a.t; if (!hinted && a.t - noHandsSince > 4) { hinted = true; kit.notice('Show both hands to the camera, palms out, about an arm away') } } else noHandsSince = 0
+    lastResult = mapper.step(f, a, a.dt)
+    R.update(a.dt, lastResult, a)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, c.width, c.height)
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT)
+    if (gl.isContextLost()) return
+    R.draw(HandDanceRender.perspective(FOV, c.width / Math.max(1, c.height), 0.02, 30), HandDanceRender.IDENTITY, c.height)
+  } catch (e) { console.error(e); kit.notice('Error: ' + e.message); flatOn = false }
+}
+
+let xrLast = 0
+function xrFrame(t, frame) {
+  const dt = xrLast ? Math.min((t - xrLast) / 1000, 0.1) : 1 / 72; xrLast = t
+  const a = kit.frame()                              // window rAF sleeps in VR: the session drives the audio clock
+  const { frame: f, pose } = xr.readHands(frame, a.t)
+  remember(f)
+  if (!pose) return
+  hitAt.hitY = f.headY - 0.15; hitAt.hitZ = pose.transform.position.z - 0.7
+  lastResult = mapper.step(f, a, dt)
+  R.update(dt, lastResult, a)
+  const layer = frame.session.renderState.baseLayer
+  gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer)
+  gl.clearColor(0, 0, 0, xr.seeThrough ? 0 : 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+  for (const view of pose.views) {
+    const vp = layer.getViewport(view); if (!vp || !vp.width) continue
+    gl.viewport(vp.x, vp.y, vp.width, vp.height)
+    R.draw(view.projectionMatrix, view.transform.inverse.matrix, vp.height)
+  }
+}
+async function enterXR(mode) {
+  try {
+    if (kit.source !== 'mic') kit.useSource('mic')   // the headset's mic hears the room; refused = hands only
+    if (cam.on) cam.stop()
+    flatOn = false; xrLast = 0
+    await xr.enter(mode, xrFrame, () => { hitAt.hitY = 0; hitAt.hitZ = -0.6; flatOn = true; requestAnimationFrame(flatFrame) })
+    go.hidden = true
+  } catch (e) { flatOn = true; requestAnimationFrame(flatFrame); kit.notice('The headset refused to start: ' + (e.message || e)) }
+}
+
+// ---- one tap to start: full screen, camera hands, mic; no camera → synthetic hands keep dancing ----
+const go = document.getElementById('go')
+async function startFlat() {
+  go.hidden = true
+  try { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}) } catch (_) {}
+  const micP = kit.useSource('mic')
+  try { const d = await cam.start(); synthetic = false; kit.notice('✋ Hands tracking (' + d + '). Pinch to burst') }
+  catch (e) { synthetic = true; kit.notice('Camera unavailable (' + ((e && (e.message || e.name)) || 'refused') + '): synthetic hands dance instead') }
+  try { await micP } catch (_) {}
+}
+go.addEventListener('click', e => { if (!e.target.closest('button')) startFlat() })
+document.getElementById('vr').onclick = () => enterXR('immersive-vr')
+document.getElementById('ar').onclick = () => enterXR('immersive-ar')
+if (!auto) {
+  go.hidden = false
+  xr.supported().then(s => {
+    document.getElementById('vr').hidden = !s.vr; document.getElementById('ar').hidden = !s.ar
+    const w = document.getElementById('warn')
+    if (!s.secure) { w.hidden = false; w.textContent = 'This page is plain http: the camera, mic and VR need the https address (or, on the Quest, chrome://flags → "Insecure origins treated as secure" → ' + location.origin + ').' }
+    else if (s.vr) document.querySelector('#go .sub').textContent = 'in the headset: Enter VR, put the controllers down, dance with your hands'
+  })
+} else kit.useSource('demo')
+
+// double-tap or H: the gallery menu (audio source, BPM, back to the gallery) comes and goes
+let lastTap = 0
+c.addEventListener('pointerdown', () => { const n = performance.now(); if (n - lastTap < 320) document.body.classList.toggle('vk-full'); lastTap = n })
+addEventListener('keydown', e => { if (e.code === 'KeyH' && !e.repeat) document.body.classList.toggle('vk-full') })
+document.addEventListener('visibilitychange', () => { if (document.hidden && cam.on) { cam.stop(); synthetic = false; go.hidden = false } })
+
+window.HandDanceDebug = {
+  get renderer() { return R }, get result() { return lastResult }, get lostAt() { return lostAt }, get restored() { return restored }, get frames_() { return frames },
+  get renderer_() { const x = gl.getExtension('WEBGL_debug_renderer_info'); return x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) }, mapper, camera: cam, xr,
+  frames: () => rec.slice(),
+  // draw one frame now and count lit pixels straight from the GL buffer (headless smoke)
+  probe() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, c.width, c.height); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT)
+    R.draw(HandDanceRender.perspective(FOV, c.width / Math.max(1, c.height), 0.02, 30), HandDanceRender.IDENTITY, c.height)
+    const px = new Uint8Array(c.width * c.height * 4); gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, px)
+    let lit = 0; for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 90) lit++
+    return Object.assign({ lit, w: c.width, h: c.height }, R.stats())
+  },
+  dump: () => JSON.stringify(rec.map(f => ({ t: +f.t.toFixed(3), source: f.source, raw: f.raw, hands: f.hands.map(h => ({ side: h.side, scale: +h.scale.toFixed(4), height: +h.height.toFixed(3), thumb: h.thumb.map(v => +v.toFixed(4)), index: h.index.map(v => +v.toFixed(4)), palm: h.palm.map(v => +v.toFixed(4)) })) }))),
+}
+requestAnimationFrame(flatFrame)
+</script></body></html>

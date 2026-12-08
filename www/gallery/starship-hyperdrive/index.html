@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Starship Hyperdrive · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Starship Hyperdrive (2026-11-05) — the view from a starship cockpit. Cruising: stars drift past, a nebula and a
+   planet ahead, the dashboard HUD plays the spectrum. When a drop lands (detected: energy jumps back after a quieter
+   stretch), or every 16 bars, or on a pad, the drive spools up for one bar — stars stretch into streaks, the cabin
+   shakes — and on the next downbeat the ship jumps: white flash, a blue hyperspace tunnel for four bars, then it
+   drops out somewhere new (new nebula colours, new planet). Own code by Eco (MIT) using three.js r187 (MIT). */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Cockpit view: cruise past stars and a planet with the HUD playing the spectrum; on a drop (or every 16 bars) the drive spools for a bar and jumps to hyperspace on the downbeat, dropping out somewhere new. Pads A–K jump now, L ; Q cabin colours, W auto-jump on/off, E–Y thrusters.', origin: 'Hyperspace jump (sci-fi cockpit) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const CABINS = [0x30e0ff, 0xff9a30, 0x7aff5a]
+let state = 'cruise', stateBar = 0, wantJump = false, autoJump = true, thrust = 0, flash = 0, hyper = 0, spool = 0, cabin = 0
+let slow = 0.2, fast = 0, cool = 0, lastBar = -1, world = 0
+const kit = VizKit.create({ slug: 'starship-hyperdrive', title: 'Starship Hyperdrive', info: meta,
+  onHit(i, v) {
+    if (i < 8) wantJump = true
+    else if (i < 11) cabin = i - 8
+    else if (i === 11) { autoJump = !autoJump; kit.notice(autoJump ? 'Auto-jump every 16 bars' : 'Auto-jump off') }
+    else thrust = Math.max(thrust, v)
+  } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(70, 1, 0.05, 1200); scene.add(camera)
+// nebula backdrop
+const NU = { uA: { value: new THREE.Color(0x3a1a6a) }, uB: { value: new THREE.Color(0xff4a7a) }, uSeed: { value: 0 } }
+const nebula = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({ uniforms: NU, side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform vec3 uA, uB; uniform float uSeed; varying vec3 vD;
+  float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.71))) * 43758.5453); }
+  float n3(vec3 p){ return sin(p.x * 2.1 + uSeed + sin(p.y * 3.3)) * sin(p.y * 1.7 - uSeed + sin(p.z * 2.9)) * sin(p.z * 2.3 + sin(p.x * 1.9)); }
+  void main(){ vec3 d = normalize(vD); float a = n3(d * 2.) * .5 + n3(d * 5. + 3.) * .3 + n3(d * 11.) * .2; float m = smoothstep(-.1, .7, a) * smoothstep(-.6, .2, -d.z);
+    vec3 c = mix(uA, uB, smoothstep(.2, .8, a)) * m * .55;
+    float s = step(.9975, h(floor(d * 400.))); c += s * .8;
+    gl_FragColor = vec4(c, 1.); }` }))
+scene.add(nebula)
+// planet ahead
+const PU = { uC: { value: new THREE.Color(0xc87a4a) }, uL: { value: new THREE.Vector3(-1, 0.4, 0.6).normalize() } }
+const planet = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 32), new THREE.ShaderMaterial({ uniforms: PU,
+  vertexShader: 'varying vec3 vN; varying vec3 vP; void main(){ vP = position; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: 'uniform vec3 uC, uL; varying vec3 vN; varying vec3 vP; void main(){ float b = sin(vP.y * .25 + sin(vP.x * .05) * 2.) * .5 + .5; float l = max(dot(normalize(vN), uL), 0.); vec3 c = uC * (.6 + b * .5) * (.03 + l); c += vec3(.4, .6, 1.) * pow(1. - abs(normalize(vN).z), 4.) * .4 * l; gl_FragColor = vec4(c, 1.); }' }))
+planet.position.set(140, -60, -700); scene.add(planet)
+// stars as streaks
+const NS = 2600, sx = new Float32Array(NS), sy = new Float32Array(NS), sz = new Float32Array(NS), spos = new Float32Array(NS * 6)
+for (let i = 0; i < NS; i++) { sx[i] = (Math.random() - 0.5) * 140; sy[i] = (Math.random() - 0.5) * 140; sz[i] = -Math.random() * 400; if (Math.hypot(sx[i], sy[i]) < 4) sx[i] += 8 }
+const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(spos, 3).setUsage(THREE.DynamicDrawUsage))
+const starMat = new THREE.LineBasicMaterial({ color: 0xdfe8ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+const stars = new THREE.LineSegments(sg, starMat); stars.frustumCulled = false; scene.add(stars)
+// hyperspace tunnel
+const HU = { uT: { value: 0 }, uI: { value: 0 } }
+const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 900, 32, 1, true), new THREE.ShaderMaterial({ uniforms: HU, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'varying vec2 vUv; varying float vZ; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.); vZ = -mv.z; gl_Position = projectionMatrix * mv; }',
+  fragmentShader: `uniform float uT, uI; varying vec2 vUv; varying float vZ;
+  void main(){ float a = vUv.x * 6.2831; float s1 = pow(.5 + .5 * sin(a * 24. + vUv.y * 40. + uT * 2.), 14.), s2 = pow(.5 + .5 * sin(a * 9. - vUv.y * 90. - uT * 30.), 6.);
+    float streak = pow(.5 + .5 * sin(vUv.y * 600. + uT * 60. + floor(a * 30.) * 7.), 20.);
+    vec3 c = vec3(.25, .55, 1.) * (s1 * .5 + s2 * .4) + vec3(.85, .95, 1.) * streak * .8;
+    gl_FragColor = vec4(c * uI * smoothstep(400., 30., vZ), 1.); }` }))
+tunnel.rotation.x = Math.PI / 2; tunnel.position.z = -400; scene.add(tunnel)
+// cockpit (in camera space)
+const cock = new THREE.Group(); camera.add(cock)
+const frameMat = new THREE.MeshBasicMaterial({ color: 0x07090c })
+const strut = (w, h, x, y, rz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), frameMat); m.position.set(x, y, -1); m.rotation.z = rz; cock.add(m) }
+strut(3.4, 0.22, 0, 0.72, 0); strut(0.16, 2, -1.05, 0.05, -0.32); strut(0.16, 2, 1.05, 0.05, 0.32); strut(0.09, 0.9, 0, 0.62, 0)
+const specData = new Uint8Array(64), specTex = new THREE.DataTexture(specData, 64, 1, THREE.RedFormat); specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.needsUpdate = true
+const DU = { uSpec: { value: specTex }, uC: { value: new THREE.Color(CABINS[0]) }, uT: { value: 0 }, uSpool: { value: 0 }, uHyper: { value: 0 } }
+const dash = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.9), new THREE.ShaderMaterial({ uniforms: DU, transparent: true,
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform sampler2D uSpec; uniform vec3 uC; uniform float uT, uSpool, uHyper; varying vec2 vUv;
+  void main(){ vec2 p = vUv; vec3 c = vec3(.02, .025, .03);
+    vec2 b = vec2((p.x - .3) / .4, (p.y - .15) / .7);                     // centre panel: spectrum bars
+    if (b.x > 0. && b.x < 1. && b.y > 0. && b.y < 1.) { float cell = floor(b.x * 24.), s = texture2D(uSpec, vec2((cell + .5) / 24. * .9 + .05, .5)).r; float bar = step(b.y, s) * step(.15, fract(b.x * 24.)) * step(.2, fract(b.y * 12.)); c += uC * bar * (.4 + b.y); }
+    vec2 r1 = (p - vec2(.15, .5)) * vec2(3.4 / .9, 1.); float d1 = length(r1);      // left gauge: drive charge ring
+    c += uC * smoothstep(.02, 0., abs(d1 - .28)) * step(atan(r1.y, r1.x) / 6.2831 + .5, uSpool + uHyper) * 1.2 + uC * smoothstep(.01, 0., abs(d1 - .33)) * .3;
+    vec2 r2 = (p - vec2(.85, .5)) * vec2(3.4 / .9, 1.); float d2 = length(r2);       // right: radar sweep
+    float sweep = fract(atan(r2.y, r2.x) / 6.2831 - uT * .5); c += uC * smoothstep(.36, .34, d2) * pow(sweep, 8.) * .6 + uC * smoothstep(.01, 0., abs(d2 - .35)) * .4;
+    c += uC * smoothstep(.005, 0., abs(p.y - .96)) * .4;
+    gl_FragColor = vec4(c, .96); }` }))
+dash.position.set(0, -0.55, -1); dash.rotation.x = -0.5; cock.add(dash)
+const flashM = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthTest: false, blending: THREE.AdditiveBlending })); flashM.position.z = -0.9; flashM.renderOrder = 10; cock.add(flashM)
+const NEB = [[0x3a1a6a, 0xff4a7a, 0xc87a4a], [0x0a3a5a, 0x3affc8, 0x5a8aff], [0x4a1a0a, 0xffb040, 0xd0d0e0], [0x1a0a3a, 0x8a5aff, 0x50c070]]
+function arrive() { world = (world + 1) % NEB.length; const N = NEB[world]; NU.uA.value.set(N[0]); NU.uB.value.set(N[1]); NU.uSeed.value = world * 3.7; PU.uC.value.set(N[2]); planet.position.set((Math.random() - 0.5) * 300, (Math.random() - 0.5) * 160, -700); planet.scale.setScalar(0.6 + Math.random() * 0.8) }
+let w = 0, h = 0, speed = 6
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 90 : 70; camera.updateProjectionMatrix(); cock.scale.setScalar(w < h ? 0.62 : 1) }
+  const nb = a.freq.length
+  for (let i = 0; i < 64; i++) specData[i] = a.freq[Math.min(nb - 1, Math.floor(Math.pow(i / 64, 1.9) * nb * 0.6) + 1)]
+  specTex.needsUpdate = true
+  fast += (a.level - fast) * Math.min(1, a.dt * 4); slow += (a.level - slow) * Math.min(1, a.dt * 0.12); cool -= a.dt
+  if (cool <= 0 && fast > slow * 1.45 + 0.08 && a.bass > 0.6 && state === 'cruise') { wantJump = true; cool = 20 }
+  if (a.source === 'demo' && a.t > 1.5 && a.t < 2 && state === 'cruise') wantJump = true            // thumbnails catch the jump
+  const newBar = a.bar !== lastBar; lastBar = a.bar
+  if (state === 'cruise' && autoJump && newBar && a.bar % 16 === 15) wantJump = true
+  if (state === 'cruise' && wantJump) { state = 'spool'; stateBar = a.bar; wantJump = false }
+  else if (state === 'spool' && newBar && a.bar > stateBar) { state = 'hyper'; stateBar = a.bar; flash = 1 }
+  else if (state === 'hyper' && newBar && a.bar >= stateBar + 4) { state = 'cruise'; flash = 1; arrive() }
+  spool = state === 'spool' ? Math.min(1, spool + a.dt * a.bpm / 60 / 4) : state === 'hyper' ? 1 : Math.max(0, spool - a.dt * 2)
+  hyper += ((state === 'hyper' ? 1 : 0) - hyper) * Math.min(1, a.dt * 3)
+  thrust *= Math.exp(-a.dt * 1.2); flash *= Math.exp(-a.dt * 3)
+  const target = state === 'hyper' ? 520 : state === 'spool' ? 6 + spool * spool * 160 : 6 + a.bass * 6 + thrust * 30
+  speed += (target - speed) * Math.min(1, a.dt * (state === 'hyper' ? 6 : 2))
+  const len = Math.max(0.15, speed * 0.04 + spool * 6)
+  for (let i = 0; i < NS; i++) {
+    sz[i] += speed * a.dt; if (sz[i] > 1) { sz[i] -= 400; sx[i] = (Math.random() - 0.5) * 140; sy[i] = (Math.random() - 0.5) * 140; if (Math.hypot(sx[i], sy[i]) < 4) sy[i] += 8 }
+    const o = i * 6; spos[o] = sx[i]; spos[o + 1] = sy[i]; spos[o + 2] = sz[i]; spos[o + 3] = sx[i]; spos[o + 4] = sy[i]; spos[o + 5] = sz[i] - len
+  }
+  sg.attributes.position.needsUpdate = true; starMat.opacity = 0.6 + spool * 0.4 - hyper * 0.3
+  HU.uT.value = a.t; HU.uI.value = hyper * (0.8 + a.level * 0.6)
+  nebula.visible = hyper < 0.95; planet.visible = hyper < 0.95
+  planet.position.z += a.dt * (2 + (state === 'cruise' ? speed * 0.05 : 0)); if (planet.position.z > -150) planet.position.z = -150
+  planet.rotation.y += a.dt * 0.02
+  DU.uT.value = a.t; DU.uSpool.value = spool * 0.7; DU.uHyper.value = hyper * 0.3; DU.uC.value.set(CABINS[cabin])
+  flashM.material.opacity = flash
+  const shake = spool * 0.012 + hyper * 0.004 + a.bass * 0.002
+  camera.position.set((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, 0)
+  camera.rotation.set(Math.sin(a.t * 0.11) * 0.03, Math.sin(a.t * 0.07) * 0.05, Math.sin(a.t * 0.05) * 0.04 + (state === 'hyper' ? Math.sin(a.t * 0.8) * 0.1 : 0))
+  nebula.position.copy(camera.position)
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

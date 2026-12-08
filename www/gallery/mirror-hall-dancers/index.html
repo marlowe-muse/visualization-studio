@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mirror Hall Dancers · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Mirror Hall Dancers — Eco original, 2026-11-05, MIT.
+   A neon dancer silhouette (signed-distance stick figure) grooves on the beat in a hall of mirrors: every
+   reflection is flipped, smaller, dimmer — and a little late, so the reflections ripple the move down the hall
+   like an echo. The beat clock drives the step, bass drops the hips, mids swing the arms, highs shimmer the outline.
+   Pads 1–4 colour, 5–8 move (bounce / arms up / sway / spin-kick), 9–12 echo delay (tight → long ripple),
+   13–16 mirror shatter flash. */
+const info = { try: 'A neon dancer in a hall of mirrors; each reflection is a little late so the move ripples down the hall. A S D F colour, G H J K dance move, L ; Q W echo delay, E R T Y mirror flash.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, .5], [.8, .9, .3]], [[2, 1, 0], [.5, .2, .25]], [[1, .5, .5], [.6, .1, .8]]]
+const DELAYS = [.06, .12, .2, .32]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, move = 0, delay = .12, delayT = .12, shatter = 0, beatT = 0, auto = true
+const kit = VizKit.create({ slug: 'mirror-hall-dancers', title: 'Mirror Hall Dancers', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) { move = i - 4; auto = false } else if (i < 12) delayT = DELAYS[i - 8]; else shatter = 1
+}, onBeat(n) { if (auto && n % 8 === 0 && n > 0) move = (move + 1) % 4; if (n % 32 === 0) auto = true } })
+const UNI = 'uniform vec3 uPc,uPd;uniform float uMove,uDelay,uShatter,uBeatT;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+float seg(vec2 p,vec2 a,vec2 b,float r){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h)-r;}
+vec2 ang(float a,float l){return vec2(sin(a),-cos(a))*l;}
+float dancer(vec2 p,float bt){ // bt = beat time (beats), figure ~1.0 tall, feet at y=-.5
+  float ph=fract(bt), b=sin(ph*6.28318), bb=abs(sin(ph*3.14159));
+  float M=floor(uMove+.5);
+  float bounce=-.04*bb-iBass*.04;
+  float sway=sin(bt*3.14159)*.06;
+  vec2 hip=vec2(sway,-.05+bounce), chest=hip+vec2(sway*.5,.32), neck=chest+vec2(0.,.06), head=neck+vec2(sway*.3,.09);
+  float aL=.4+iMid*.6, aR=-.4-iMid*.6, fL=.3, fR=-.3, kL=.1, kR=-.1;
+  if(M<.5){ aL=.5+bb*.6; aR=-.5-bb*.6; fL=.5; fR=-.5; }
+  else if(M<1.5){ aL=2.6+b*.3; aR=-2.6+b*.3; fL=.6+b*.4; fR=-.6+b*.4; }
+  else if(M<2.5){ aL=1.2+sin(bt*3.14159)*1.; aR=-1.2+sin(bt*3.14159)*1.; fL=1.2; fR=-1.2; kL=.25*b; kR=.25*b; }
+  else { float s=sin(bt*1.5708); aL=1.6+s; aR=-1.6+s; fL=.3; fR=-.3; kL=.9*max(0.,b); kR=-.2; }
+  vec2 sL=chest+vec2(.09,0.), sR=chest-vec2(.09,0.);
+  vec2 eL=sL+ang(aL,.17), eR=sR+ang(aR,.17);
+  vec2 hL=eL+ang(aL+fL,.16), hR=eR+ang(aR+fR,.16);
+  vec2 pL=hip+vec2(.06,0.), pR=hip-vec2(.06,0.);
+  vec2 knL=pL+ang(kL+.1,.23), knR=pR+ang(kR-.1,.23);
+  vec2 ftL=knL+ang(-.05+kL*.3,.23), ftR=knR+ang(.05+kR*.3,.23);
+  float d=length(p-head)-.065;
+  d=min(d,seg(p,hip,neck,.045));
+  d=min(d,seg(p,sL,sR,.035));
+  d=min(d,seg(p,sL,eL,.028)); d=min(d,seg(p,eL,hL,.024));
+  d=min(d,seg(p,sR,eR,.028)); d=min(d,seg(p,eR,hR,.024));
+  d=min(d,seg(p,pL,pR,.04));
+  d=min(d,seg(p,pL,knL,.034)); d=min(d,seg(p,knL,ftL,.03));
+  d=min(d,seg(p,pR,knR,.034)); d=min(d,seg(p,knR,ftR,.03));
+  return d;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec3 col=vec3(.01,.008,.02);
+  float horizon=-.12;
+  // floor gradient + spectrum floor lines
+  if(uv.y<horizon){ float z=1./max(horizon-uv.y,.01); float sp=texture2D(iSpectrum,vec2(fract(abs(uv.x)*.5)*.6+.02,.25)).r;
+    col+=pal(.6)*smoothstep(.06,0.,abs(fract(z*.25-iTime*.5)-.5)*2.-.9)*.12*(.4+sp); }
+  for(int L=4;L>=0;L--){
+    float fl=float(L);
+    float s=pow(.62,fl);
+    vec2 p=vec2(uv.x/s,(uv.y-horizon)/s+horizon);   // each reflection: smaller, standing closer to the horizon
+    float per=.9;
+    float cell=floor((p.x+per*.5)/per);
+    float lx=p.x-cell*per; if(mod(cell,2.)>.5) lx=-lx;
+    float echo=fl+abs(cell);
+    float d=dancer(vec2(lx,p.y-horizon-.16),uBeatT-echo*uDelay)*s;
+    float bright=pow(.62,echo*.7);
+    vec3 c=pal(echo*.12+iTime*.03);
+    float shim=1.+.3*sin(fc.y*.8+iTime*30.)*iHigh;
+    col+=c*smoothstep(.006,0.,abs(d))*bright*1.2*shim;          // neon outline
+    col+=c*exp(-max(d,0.)*60.)*bright*.25*(1.+iBass);            // glow
+    col=mix(col,vec3(.0),smoothstep(.002,-.002,d)*.85);          // dark body
+    // mirror frame edges between reflections
+    col+=pal(.3)*smoothstep(.003,0.,abs(fract((p.x+per*.5)/per)-0.)*per*s)*.15*bright*step(abs(p.y-horizon),.6);
+    col+=vec3(.6,.8,1.)*uShatter*bright*.25*step(.97,fract(sin(dot(floor(p*12.),vec2(12.9,78.2)))*43758.5));
+  }
+  o=vec4(1.-exp(-col*1.6),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 4), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  delay += (delayT - delay) * k; shatter *= Math.exp(-a.dt * 4)
+  beatT = a.beatCount + a.phase
+  sh.draw(a, { uPc: pc, uPd: pd, uMove: move, uDelay: delay, uShatter: shatter, uBeatT: beatT })
+})
+</script></body></html>

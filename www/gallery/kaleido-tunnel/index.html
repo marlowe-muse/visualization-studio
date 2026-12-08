@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kaleido Tunnel · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Kaleido Tunnel — Eco original, 2026-11-05, MIT.
+   A polar tunnel folded through a kaleidoscope: the mirror count snaps on the pads, each beat lurches you forward,
+   bass swells the walls, the waveform draws a ring of light down the throat, highs etch fine lace.
+   Pads 1–4 palettes, 5–8 mirrors (6 / 8 / 12 / 5), 9–12 twist kicks, 13–16 strobe-invert. */
+const info = { try: 'Fall down a mirrored throat: each beat lurches you forward, the waveform rings the centre. A S D F colour, G H J K mirror count, L ; Q W twist, E R T Y strobe.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, 1], [.5, .6, .7]], [[2, 1, 0], [.5, .2, .25]], [[1, 1, .5], [.8, .9, .3]]]
+const MIRRORS = [6, 8, 12, 5]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, segs = 6, segT = 6, kick = 0, z = 0, tw = 0, twV = 0, inv = 0
+const kit = VizKit.create({ slug: 'kaleido-tunnel', title: 'Kaleido Tunnel', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) segT = MIRRORS[i - 4]
+  else if (i < 12) twV += (i % 2 ? -2 : 2) * v; else inv = 1
+} })
+const speed = kit.param({ id: 'speed', label: 'Fall speed', min: 0, max: 3, value: 1 })
+const UNI = 'uniform float uZ,uSegs,uTw,uKick,uInv;uniform vec3 uPc,uPd;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float r=length(uv),a=atan(uv.y,uv.x);
+  float seg=6.28318/floor(uSegs+.5);
+  a=mod(a+uTw*.2,seg); a=abs(a-seg*.5);
+  float z=.3/max(r,.001)+uZ;
+  vec2 p=vec2(a*3.,z);
+  p.x+=sin(z*.7+iTime)*.2*iMid;
+  float wav=texture2D(iSpectrum,vec2(fract(a/seg)*.98+.01,.75)).r-.5;
+  float spec=texture2D(iSpectrum,vec2(fract(z*.05)*.6+.02,.25)).r;
+  vec2 g=fract(p*vec2(2.,1.))-.5;
+  float tiles=smoothstep(.45,.4,max(abs(g.x),abs(g.y))*(1.-iBass*.25));
+  float lace=.5+.5*sin(p.x*30.+z*20.); lace=pow(lace,8.)*iHigh;
+  float diam=smoothstep(.08,0.,abs(abs(g.x)+abs(g.y)-.3-spec*.15));
+  vec3 col=pal(z*.1+spec*.5+iTime*.03)*(tiles*.35+diam*(.7+spec))+pal(.5+a)*lace;
+  float ring=smoothstep(.02,0.,abs(r-.12-wav*.15-iBass*.05));
+  col+=pal(.8)*ring*1.5;
+  col*=smoothstep(0.,.18,r)*(.8+uKick*.6);
+  col+=pal(.2)*exp(-r*8.)*(iBass+uKick)*.6;
+  col=mix(col,1.-col,uInv);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 4), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  if (a.beat) kick = 1; kick *= Math.exp(-a.dt * 5); inv *= Math.exp(-a.dt * 8)
+  segs += (segT - segs) * Math.min(1, a.dt * 10)
+  twV *= Math.exp(-a.dt * 1.5); tw += (twV + Math.sin(a.t * 0.2) * 0.3) * a.dt
+  z += a.dt * speed.value * (0.3 + a.bass * 0.6 + kick * 2.5)
+  sh.draw(a, { uZ: z, uSegs: segs, uTw: tw, uKick: kick, uInv: inv, uPc: pc, uPd: pd })
+})
+</script></body></html>

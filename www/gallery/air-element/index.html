@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Air Element · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Air Element — Eco original (2026-11-05), MIT, sellable. One of four elemental dance moods (fire · water ·
+   air · earth). AIR listens to the HATS and to SPACE: the high band lifts and speeds the wind, the
+   quiet between sounds (how empty the spectrum is) opens the sky wider and slower, so sparse music feels
+   spacious and busy hats feel like a gust. Thin wind threads stream through a curl-noise sky, feathers
+   tumble on the currents, and the whole picture stays light and pale. Pads release a gust from their
+   direction (8 compass points × 2 strengths). */
+const meta = { try: 'Air listens to the hats and to space: busy hats are a gust of wind threads, sparse music opens the sky wide and slow, feathers tumble on the currents. Pads release a gust from their compass direction (A–K soft, Q–Y strong).', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const gusts = []
+const kit = VizKit.create({ slug: 'air-element', title: 'Air Element', info: meta, onHit(i, v) { const an = (i % 8) / 8 * Math.PI * 2; gusts.push({ an, s: (i < 8 ? 0.6 : 1.3) * (0.5 + v), life: 1 }) } })
+const threadsP = kit.param({ id: 'threads', label: 'Threads', min: 80, max: 700, step: 10, value: 360, onChange: () => { P.length = 0 } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const P = [], feathers = []
+for (let k = 0; k < 9; k++) feathers.push({ x: Math.random(), y: Math.random(), r: Math.random() * 6, vr: (Math.random() - 0.5) * 2, s: 0.6 + Math.random() * 0.8 })
+function curl(x, y, t) {
+  const e = 0.01, n = (x, y) => Math.sin(x * 2.1 + t * 0.3) * Math.cos(y * 1.7 - t * 0.2) + Math.sin((x + y) * 1.3 + t * 0.15) * 0.5
+  return [(n(x, y + e) - n(x, y - e)) / (2 * e), -(n(x + e, y) - n(x - e, y)) / (2 * e)]
+}
+let space = 0.5, hatGust = 0, T = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700, asp = W / H
+  if (!P.length) for (let k = 0; k < threadsP.value; k++) P.push({ x: Math.random() * asp, y: Math.random(), px: 0, py: 0, age: Math.random() * 3 })
+  // space = how empty the spectrum is
+  let on = 0; for (let i = 4; i < 700; i += 4) if (a.freq[i] > 60) on++
+  space += ((1 - on / 174) - space) * Math.min(1, a.dt / 2)
+  hatGust += (a.high - hatGust) * Math.min(1, a.dt * 4)
+  const scale = 1.2 + space * 1.6                                // sparse → wide, slow swirls
+  const speed = (0.05 + hatGust * 0.35) * (1 - space * 0.5)
+  T += a.dt * (0.4 + hatGust)
+  let gx = 0.04, gy = -0.01
+  for (const gu of gusts) { gu.life -= a.dt * 0.6; gx += Math.cos(gu.an) * gu.s * gu.life * 0.4; gy += Math.sin(gu.an) * gu.s * gu.life * 0.4 }
+  while (gusts.length && gusts[0].life <= 0) gusts.shift()
+  // pale sky
+  g.globalCompositeOperation = 'source-over'
+  // [polish 2026-11-05] deeper dusk-blue sky so the white threads read; it lifts on each beat
+  const lift = (1 - a.phase) * (0.4 + a.bass * 0.6)
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, 'hsla(' + (212 - space * 15) + ',70%,' + (22 + space * 10 + lift * 8).toFixed(1) + '%,' + (0.2 + speed * 0.3) + ')'); sky.addColorStop(1, 'hsla(' + (255 + hatGust * 40) + ',55%,' + (40 + space * 10 + lift * 8).toFixed(1) + '%,' + (0.2 + speed * 0.3) + ')')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  const sun = g.createRadialGradient(W * 0.78, H * 0.22, 0, W * 0.78, H * 0.22, Math.min(W, H) * (0.35 + a.bass * 0.15))
+  sun.addColorStop(0, 'rgba(255,240,220,' + (0.06 + lift * 0.08).toFixed(3) + ')'); sun.addColorStop(1, 'rgba(255,240,220,0)'); g.fillStyle = sun; g.fillRect(0, 0, W, H)
+  g.lineCap = 'round'
+  g.strokeStyle = 'rgba(255,255,255,' + (0.6 + hatGust * 0.4) + ')'; g.lineWidth = (1.3 + hatGust * 1.8) * u
+  g.beginPath()
+  for (const p of P) {
+    const [cx, cy] = curl(p.x * scale, p.y * scale, T)
+    p.px = p.x; p.py = p.y
+    p.x += (cx * speed + gx * (0.5 + speed * 2)) * a.dt * 2; p.y += (cy * speed + gy * (0.5 + speed * 2)) * a.dt * 2
+    p.age -= a.dt
+    if (p.x < -0.05 || p.x > asp + 0.05 || p.y < -0.05 || p.y > 1.05 || p.age < 0) { p.x = Math.random() * asp; p.y = Math.random(); p.age = 2 + Math.random() * 3; continue }
+    g.moveTo(p.px / asp * W, p.py * H); g.lineTo(p.x / asp * W, p.y * H)
+  }
+  g.stroke()
+  // a few blue-grey thread shadows for depth
+  g.strokeStyle = 'rgba(150,190,255,' + (0.12 + a.mid * 0.15) + ')'; g.lineWidth = 3 * u; g.beginPath()
+  for (let k = 0; k < P.length; k += 7) { const p = P[k]; g.moveTo(p.px / asp * W, p.py * H + 6 * u); g.lineTo(p.x / asp * W, p.y * H + 6 * u) }
+  g.stroke()
+  // feathers tumble
+  for (const f of feathers) {
+    const [cx, cy] = curl(f.x * asp * scale, f.y * scale, T)
+    f.x += (cx * speed * 0.6 + gx * 0.6) * a.dt / asp; f.y += (cy * speed * 0.6 + gy * 0.6 + 0.01) * a.dt
+    f.r += (f.vr + hatGust * 3 * Math.sign(f.vr)) * a.dt
+    if (f.x < -0.1) f.x += 1.2; if (f.x > 1.1) f.x -= 1.2; if (f.y < -0.1) f.y += 1.2; if (f.y > 1.1) f.y -= 1.2
+    const x = f.x * W, y = f.y * H, L = 40 * u * f.s
+    g.save(); g.translate(x, y); g.rotate(f.r); g.scale(1, 0.4 + 0.6 * Math.abs(Math.cos(f.r * 1.7)))
+    g.fillStyle = 'rgba(255,255,255,0.95)'; g.beginPath(); g.ellipse(0, 0, L, L * 0.22, 0, 0, 6.283); g.fill()
+    g.strokeStyle = 'rgba(150,170,200,0.7)'; g.lineWidth = 1 * u; g.beginPath(); g.moveTo(-L * 1.15, 0); g.lineTo(L, 0); g.stroke()
+    g.restore()
+  }
+})
+</script></body></html>

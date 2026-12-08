@@ -1,0 +1,6 @@
+{
+ "name": "Ferro I driven by the reference's own bass (ferro.trigger = audio, no scripted pulses)",
+ "seconds": 10, "fps": 30, "preRoll": 2, "ferroPreset": "I",
+ "state": { "ferro.trigger": "audio" },
+ "events": []
+}

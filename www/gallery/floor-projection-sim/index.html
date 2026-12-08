@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Floor Projection Sim · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Floor Projection Sim — Eco original (2026-11-05), MIT, sellable.
+   A preview of an interactive floor projection, seen from above. MediaPipe Pose (vendored in the lab,
+   Apache-2.0, on demand via 🕺) places you on the floor: left/right from where you are in the frame,
+   near/far from how big you appear (and how low your feet are). Each time a foot plants after moving it
+   leaves a glowing footprint (left and right shapes) that rings out ripples in time with the music:
+   each beat sends a new ring from every recent print, the bass swells them, the highs sparkle on the
+   grid. Prints cool over 8 bars, so the floor keeps a map of where you danced. No camera → the synthetic
+   dancer wanders the floor. Pads 1 clear, 2–4 floor styles (grid, tiles, water), 5 trail lines, 6+ colours. */
+(() => {
+  const meta = { try: 'Press 🕺 Body, step back and dance around the room: seen from above, every step leaves a glowing footprint that rings out ripples on the beat, and the floor remembers where you danced for 8 bars. Pads 1 clear, 2–4 floor styles, 5 trail lines.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const prints = [], rings = []
+  let floor = 0, lines = true, hue0 = 170, wander = { x: 0.5, z: 0.5 }
+  const kit = VizKit.create({ slug: 'floor-projection-sim', title: 'Floor Projection Sim', info: meta,
+    onHit(i, v) { if (i === 0) prints.length = 0; else if (i < 4) floor = i - 1; else if (i === 4) lines = !lines; else hue0 = (i - 5) * 33 },
+    onBeat() { for (const p of prints.slice(-10)) rings.push({ x: p.x, z: p.z, t0: curT, h: p.h, s: 0.6 }) } })
+  const stepSens = kit.param({ id: 'sens', label: 'Step sensitivity', min: 0.3, max: 3, value: 1 })
+  const roomW = kit.param({ id: 'room', label: 'Room scale', min: 0.5, max: 2, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'dance around the room' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  let curT = 0
+  const feet = [{ j: 27, moving: 0, last: null, side: 'L' }, { j: 28, moving: 0, last: null, side: 'R' }]
+  kit.loop(a => {
+    curT = a.t
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, u = Math.min(W, H) / 700, S = Math.min(W, H) * 0.9 * roomW.value, ox = W / 2, oz = H / 2
+    cam.update(a)
+    let P = cam.pose
+    if (P && !cam.tracking) {                          // the synthetic dancer wanders: drift x and depth
+      wander.x = 0.5 + Math.sin(a.t * 0.23) * 0.3; wander.z = 0.5 + Math.sin(a.t * 0.17 + 1) * 0.3
+      const sc = 0.75 + wander.z * 0.5, cx = (P[23].x + P[24].x) / 2
+      P = P.map(p => ({ x: wander.x + (p.x - cx) * sc, y: 0.3 + (p.y - 0.3) * sc }))
+    }
+    let me = null
+    if (P) {
+      const torso = Math.abs((P[23].y + P[24].y) / 2 - (P[11].y + P[12].y) / 2) + 0.02
+      const zN = Math.max(0, Math.min(1, (torso - 0.12) / 0.2 * 0.7 + (Math.max(P[27].y, P[28].y) - 0.7) * 1.2))   // 1 = near the camera
+      const toFloor = p => ({ x: (p.x - 0.5) * (1.4 - zN * 0.6), z: 0.45 - zN * 0.8 })
+      me = toFloor({ x: (P[23].x + P[24].x) / 2 })
+      for (const f of feet) {
+        const p = P[f.j], fp = toFloor(p), fx = fp.x + (f.side === 'L' ? -0.02 : 0.02)
+        if (f.last) {
+          const v = Math.hypot(p.x - f.last.x, p.y - f.last.y) / Math.max(1e-3, a.dt) / torso
+          if (v > 0.8 / stepSens.value) f.moving = Math.min(1, f.moving + a.dt * 6)
+          else if (f.moving > 0.3 && v < 0.35 / stepSens.value) {          // planted after moving → a print
+            const dir = Math.atan2(fp.z - (prints.length ? prints[prints.length - 1].z : fp.z), fx - (prints.length ? prints[prints.length - 1].x : fx))
+            const h = hue0 + (a.bass - a.high) * 60 + (f.side === 'L' ? 0 : 30)
+            prints.push({ x: fx, z: fp.z, t: a.t, side: f.side, dir: isFinite(dir) ? dir : 0, h, s: 0.7 + a.bass * 0.6 })
+            rings.push({ x: fx, z: fp.z, t0: a.t, h, s: 1 + a.bass })
+            while (prints.length > 120) prints.shift()
+            f.moving = 0
+          } else f.moving = Math.max(0, f.moving - a.dt * 0.5)
+        }
+        f.last = { x: p.x, y: p.y }
+      }
+    }
+    const span = 8 * 4 * 60 / a.bpm
+    while (prints.length && a.t - prints[0].t > span) prints.shift()
+    while (rings.length && a.t - rings[0].t0 > 2.5) rings.shift()
+    while (rings.length > 80) rings.shift()
+    const X = x => ox + x * S, Z = z => oz + z * S
+    // floor
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = floor === 2 ? 'rgba(2,10,18,0.35)' : 'rgba(4,4,10,0.4)'; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'lighter'
+    const ringAt = (x, z) => { let v = 0; for (const r of rings) { const d = Math.hypot(x - r.x, z - r.z), rr = (a.t - r.t0) * 0.35; v += Math.exp(-Math.pow((d - rr) / 0.025, 2)) * r.s * Math.max(0, 1 - (a.t - r.t0) / 2.5) } return v }
+    if (floor === 0 || floor === 1) {
+      const n = 22, step = 1.2 / n
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+        const x = -0.6 + i * step, z = -0.6 + j * step, v = ringAt(x, z), sp = (a.freqF[(i * 7 + j * 13) % 300 + 2] || 0) * a.high
+        if (floor === 0) { const s = (1.5 + v * 5 + sp * 3) * u; g.fillStyle = 'hsla(' + (hue0 + v * 60) + ',90%,' + (30 + v * 40) + '%,' + Math.min(1, 0.2 + v + sp * 0.5) + ')'; g.fillRect(X(x) - s / 2, Z(z) - s / 2, s, s) }
+        else if (v > 0.05 || sp > 0.4) { g.fillStyle = 'hsla(' + (hue0 + v * 60) + ',80%,' + (20 + v * 35) + '%,' + Math.min(0.8, v * 0.6 + sp * 0.2) + ')'; g.fillRect(X(x) + 1, Z(z) + 1, step * S - 2, step * S - 2) }
+      }
+    }
+    for (const r of rings) {                                // ring outlines (water style draws them softer, more of them)
+      const age = a.t - r.t0, al = Math.max(0, 1 - age / 2.5) * (floor === 2 ? 0.5 : 0.35)
+      g.strokeStyle = 'hsla(' + r.h + ',90%,65%,' + al + ')'; g.lineWidth = (floor === 2 ? 2 : 1.5) * u
+      g.beginPath(); g.arc(X(r.x), Z(r.z), age * 0.35 * S + 1, 0, 6.283); g.stroke()
+      if (floor === 2) { g.beginPath(); g.arc(X(r.x), Z(r.z), Math.max(1, age * 0.35 * S - 10 * u), 0, 6.283); g.stroke() }
+    }
+    // trail line through the prints
+    if (lines && prints.length > 1) { g.strokeStyle = 'hsla(' + hue0 + ',80%,60%,0.2)'; g.lineWidth = 1.5 * u; g.beginPath(); prints.forEach((p, i) => { if (i) g.lineTo(X(p.x), Z(p.z)); else g.moveTo(X(p.x), Z(p.z)) }); g.stroke() }
+    // footprints
+    for (const p of prints) {
+      const age = (a.t - p.t) / span, al = Math.max(0, 1 - age), beatGlow = 1 + (1 - a.phase) * 0.3 * al
+      g.save(); g.translate(X(p.x), Z(p.z)); g.rotate(p.dir + Math.PI / 2)
+      g.fillStyle = 'hsla(' + p.h + ',100%,' + (50 + al * 25) + '%,' + al * 0.85 + ')'
+      const s = 12 * u * p.s * beatGlow, m = p.side === 'L' ? -1 : 1
+      g.beginPath(); g.ellipse(m * s * 0.15, -s * 0.5, s * 0.42, s * 0.75, m * 0.1, 0, 6.283); g.fill()        // sole
+      g.beginPath(); g.ellipse(m * s * 0.05, s * 0.75, s * 0.32, s * 0.38, 0, 0, 6.283); g.fill()             // heel
+      for (let t = 0; t < 4; t++) { g.beginPath(); g.arc(m * (s * 0.38 - t * s * 0.2), -s * 1.38 + Math.abs(t - 0.5) * s * 0.08, s * (0.13 - t * 0.015), 0, 6.283); g.fill() }
+      g.restore()
+    }
+    // you, from above
+    if (me) {
+      const x = X(me.x), z = Z(me.z), r = (16 + a.bass * 6) * u
+      g.fillStyle = 'hsla(' + (hue0 + 180) + ',80%,70%,0.25)'; g.beginPath(); g.ellipse(x, z, r * 2.2, r * 1.2, 0, 0, 6.283); g.fill()
+      g.fillStyle = 'hsla(' + (hue0 + 180) + ',90%,80%,0.9)'; g.beginPath(); g.arc(x, z, r * 0.8, 0, 6.283); g.fill()
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

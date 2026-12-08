@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rain on Neon · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Rain on Neon (2026-11-05) — a rainy alley at night, low to the wet ground: neon signs (rings, bars, a zig-zag, an
+   arrow, a triangle) hum in their own bands and are mirrored in the black puddles; rain falls through their light;
+   every onset drops a big ripple (and splash) into the puddles, while the general patter of small rings follows
+   the level. Beat = one sign flares. Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Neon signs mirrored in black puddles: each sign hums with its band, every onset drops a big ripple, the patter of small rings follows the level, the beat flares one sign. Pads A–K drop ripples, L ; Q neon palettes, W rain heavy/light, E–Y lightning.', origin: 'Rain on a neon street (cyberpunk / noir) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0xff2d75, 0x00e5ff, 0xffb000, 0x9d4dff, 0x39ff88, 0xff5a1f], [0xff4fd8, 0x4f7bff, 0x4fffe1, 0xffffff, 0xff4f4f, 0xb0ff4f], [0xffd23f, 0xff3864, 0x2de2e6, 0xf6019d, 0x7b2cff, 0x00ff9f]]
+let palI = 0, heavy = 1, lightning = 0, ripI = 0, tNow = 0, flareSign = -1, flareK = 0
+const kit = VizKit.create({ slug: 'rain-on-neon', title: 'Rain on Neon', info: meta,
+  onHit(i, v) {
+    if (i < 8) ripple((i / 7 - 0.5) * 10, -2 - Math.random() * 8, v)
+    else if (i < 11) palI = i - 8
+    else if (i === 11) { heavy = heavy > 0.7 ? 0.35 : 1; kit.notice(heavy > 0.7 ? 'Heavy rain' : 'Light rain') }
+    else lightning = Math.max(lightning, v)
+  },
+  onBeat(n) { flareSign = n % signs.length; flareK = n % 4 === 0 ? 1 : 0.6 } })
+function ripple(x, z, v) { ripI = (ripI + 1) % 8; GU.uRip.value[ripI].set(x, z, tNow, v) }
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.05, 200)
+// walls of the alley
+const wallMat = new THREE.MeshLambertMaterial({ color: 0x14121a })
+for (const s of [-1, 1]) { const wl = new THREE.Mesh(new THREE.BoxGeometry(0.5, 14, 60), wallMat); wl.position.set(s * 7, 7, -20); scene.add(wl) }
+const back = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 0.5), wallMat); back.position.set(0, 7, -45); scene.add(back)
+scene.add(new THREE.AmbientLight(0x202030, 1))
+// neon signs: real + mirrored copies under the ground plane
+const signDefs = [
+  () => new THREE.TorusGeometry(1.2, 0.07, 8, 64),
+  () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([-1.6, -0.8, 0, 0.8, 1.6].map((x, k) => new THREE.Vector3(x, k % 2 ? 0.5 : -0.5, 0))), 64, 0.07, 8),
+  () => new THREE.BoxGeometry(3.2, 0.14, 0.14),
+  () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, 1.1], [1.1, -0.8], [-1.1, -0.8], [0, 1.1]].map(p => new THREE.Vector3(p[0], p[1], 0)), false, 'catmullrom', 0), 64, 0.07, 8),
+  () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-1.4, 0], [1, 0], [0.3, 0.7], [1, 0], [0.3, -0.7]].map(p => new THREE.Vector3(p[0], p[1], 0)), false, 'catmullrom', 0), 64, 0.07, 8),
+  () => new THREE.TorusGeometry(0.7, 0.06, 8, 48),
+]
+const SPOTS = [[-6.6, 4.2, -6, Math.PI / 2], [6.6, 3.2, -9, -Math.PI / 2], [-6.6, 2.4, -15, Math.PI / 2], [6.6, 5.5, -18, -Math.PI / 2], [0, 6, -44.6, 0], [-6.6, 6.8, -26, Math.PI / 2], [6.6, 2.2, -30, -Math.PI / 2], [0, 3, -44.6, 0]]
+const signs = []
+SPOTS.forEach((s, i) => {
+  const g = signDefs[i % signDefs.length](), mat = new THREE.MeshBasicMaterial({ color: 0xffffff })
+  const m = new THREE.Mesh(g, mat); m.position.set(s[0], s[1], s[2]); m.rotation.y = s[3]; scene.add(m)
+  const mm = new THREE.Mesh(g, mat); mm.position.set(s[0], -s[1], s[2]); mm.rotation.y = s[3]; mm.scale.y = -1; scene.add(mm)
+  const L = new THREE.PointLight(0xffffff, 8, 14, 1.6); L.position.set(s[0] * 0.85, s[1], s[2]); scene.add(L)
+  signs.push({ m, mat, L, band: i / (SPOTS.length - 1), flick: Math.random() })
+})
+// wet ground: semi-transparent black mirror over the reflected signs, with ripples
+const GU = { uT: { value: 0 }, uLvl: { value: 0 }, uRip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) }, uFlash: { value: 0 } }
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 60), new THREE.ShaderMaterial({ uniforms: GU, transparent: true,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform float uT, uLvl, uFlash; uniform vec4 uRip[8]; varying vec3 vW;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main(){ vec2 p = vW.xz;
+    // puddles vs. rough tarmac
+    float pud = smoothstep(.35, .55, sin(p.x * .9 + sin(p.y * .4)) * .5 + sin(p.y * .55 + p.x * .3) * .5 + .3);
+    float rings = 0.;
+    vec2 cell = floor(p * 1.6), f = fract(p * 1.6) - .5;           // background patter: one drop per cell per cycle
+    float rnd = h(cell), period = 1.4 - uLvl * .8, ph = fract(uT / period + rnd);
+    float rr = ph * .6; rings += smoothstep(.04, 0., abs(length(f + (vec2(h(cell + 3.), h(cell + 7.)) - .5) * .4) - rr)) * (1. - ph) * step(rnd, .35 + uLvl * .6);
+    for (int j = 0; j < 8; j++) { float tt = uT - uRip[j].z; float d = length(p - uRip[j].xy), fr = tt * 2.2;
+      rings += uRip[j].w * (smoothstep(.12, 0., abs(d - fr)) + smoothstep(.1, 0., abs(d - fr * .65)) * .6) * exp(-tt * .9) * step(0., tt); }
+    float alpha = mix(.96, .45, pud) - rings * .25;
+    vec3 c = vec3(.02, .02, .028) * (1. + h(floor(p * 40.)) * .5 * (1. - pud)) + rings * vec3(.5, .55, .7) * .35 + uFlash * .3;
+    gl_FragColor = vec4(c, clamp(alpha, 0., 1.)); }` }))
+ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0, -15); ground.renderOrder = 2; scene.add(ground)
+// rain streaks
+const NR = 2400, rpos = new Float32Array(NR * 6), rg = new THREE.BufferGeometry(), drops = []
+for (let i = 0; i < NR; i++) drops.push({ x: (Math.random() - 0.5) * 13, y: Math.random() * 14, z: -Math.random() * 44 + 2, v: 14 + Math.random() * 6 })
+rg.setAttribute('position', new THREE.BufferAttribute(rpos, 3).setUsage(THREE.DynamicDrawUsage))
+const rainMat = new THREE.LineBasicMaterial({ color: 0x9fb0d8, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })
+const rain = new THREE.LineSegments(rg, rainMat); rain.frustumCulled = false; rain.renderOrder = 3; scene.add(rain)
+const col = new THREE.Color()
+let w = 0, h = 0
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 80 : 60; camera.updateProjectionMatrix() }
+  if (a.onset) ripple((Math.random() - 0.5) * 9, -1.5 - Math.random() * 12, 0.5 + Math.min(1, a.onsetStrength) * 0.5)
+  flareK *= Math.exp(-a.dt * 4); lightning *= Math.exp(-a.dt * 3)
+  const strike = lightning > 0.05 && Math.random() < 0.4 ? lightning : 0
+  const P = PALS[palI], nb = a.freq.length
+  signs.forEach((s, i) => {
+    const f0 = Math.floor(Math.pow(s.band * 0.9, 2) * nb * 0.6) + 1; let v = 0; for (let k = f0; k < f0 + 5; k++) v += a.freq[k]; v /= 5 * 255
+    const hum = 0.25 + v * v * 1.4 + (i === flareSign ? flareK : 0) - (Math.sin(a.t * 37 + s.flick * 99) > 0.97 ? 0.3 : 0)
+    col.set(P[i % P.length]); s.mat.color.copy(col).multiplyScalar(Math.max(0.1, hum)); s.L.color.copy(col); s.L.intensity = 4 + hum * 14
+  })
+  GU.uT.value = a.t; GU.uLvl.value = a.level; GU.uFlash.value = strike
+  const fallK = heavy
+  for (let i = 0; i < NR; i++) {
+    const d = drops[i]; d.y -= d.v * a.dt; if (d.y < 0) { d.y += 14; d.x = (Math.random() - 0.5) * 13 }
+    const o = i * 6, len = 0.35, on = i < NR * fallK ? 1 : 0
+    rpos[o] = d.x; rpos[o + 1] = d.y * on - (1 - on) * 50; rpos[o + 2] = d.z; rpos[o + 3] = d.x + 0.02; rpos[o + 4] = (d.y + len) * on - (1 - on) * 50; rpos[o + 5] = d.z
+  }
+  rg.attributes.position.needsUpdate = true; rainMat.opacity = 0.25 + a.high * 0.25 + strike
+  camera.position.set(Math.sin(a.t * 0.1) * 1.2, 0.9 + Math.sin(a.t * 0.07) * 0.2, 4)
+  camera.lookAt(Math.sin(a.t * 0.06) * 1.5, 1.6, -20)
+  renderer.setClearColor(new THREE.Color(0.01 + strike * 0.5, 0.01 + strike * 0.5, 0.02 + strike * 0.6)); renderer.render(scene, camera)
+})
+</script></body></html>

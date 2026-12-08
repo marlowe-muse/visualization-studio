@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Surprise Engine · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Surprise Engine — Eco original (2026-11-05), MIT, sellable. A visual that only moves when the music
+   SURPRISES it. It keeps a little predictive model of the music: a memory of the spectrum (48 log bands) at
+   each of 64 positions in the bar, learned as the song plays, blended with the last frame. Every frame it
+   predicts the next spectrum and measures how wrong it was (prediction error, against its own running
+   error). Predictable music → the crystal stays still and grey, slowly settling. Surprise → it cracks open:
+   shards fly out at the angle of the frequencies that surprised it, colour floods in, the crystal re-grows
+   in a new shape. The demo beat is surprising for its first bars, then becomes known; your pads are always
+   a surprise (it cannot predict you). The strip at the bottom: prediction (ghost) vs what came (bright). */
+const meta = { try: 'It only moves when the music surprises it: at first everything is new; as a loop repeats it learns it and goes still and grey; a drop, a fill, a new part — or any pad — cracks it open in colour. The strip at the bottom shows its prediction (ghost) against what actually came.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NB = 48, SL = 64
+const mem = []; for (let s = 0; s < SL; s++) mem.push(new Float32Array(NB))
+const seen = new Uint8Array(SL), last = new Float32Array(NB), cur = new Float32Array(NB), pred = new Float32Array(NB), errB = new Float32Array(NB)
+let lastSlot = -1, errAvg = 0.05, surprise = 0, padS = 0, sides = 6, rot = 0, colourT = 0
+const shards = [], hist = new Float32Array(300)
+const kit = VizKit.create({ slug: 'surprise-engine', title: 'Surprise Engine', info: meta, onHit(i, v) { padS = Math.max(padS, 0.6 + v); for (let b = 0; b < NB; b++) errB[b] = b >> 2 === (i % 12) ? 1 : errB[b] } })
+const learn = kit.param({ id: 'learn', label: 'Learning rate', min: 0.05, max: 0.8, value: 0.3 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2, cy = H * 0.44
+  const n = a.freq.length
+  for (let b = 0; b < NB; b++) { const i0 = Math.floor(Math.pow(b / NB, 2) * n * 0.7) + 1, i1 = Math.floor(Math.pow((b + 1) / NB, 2) * n * 0.7) + 2; let s = 0; for (let i = i0; i < i1; i++) s += a.freq[i]; cur[b] = s / (i1 - i0) / 255 }
+  const slot = Math.min(SL - 1, Math.floor(a.barPhase * SL)), m = mem[slot], known = seen[slot] > 1
+  let err = 0
+  for (let b = 0; b < NB; b++) { pred[b] = known ? m[b] * 0.7 + last[b] * 0.3 : last[b]; const e = Math.abs(cur[b] - pred[b]); errB[b] = Math.max(errB[b] * 0.9, e); err += e }
+  err /= NB
+  const lr = learn.value
+  for (let b = 0; b < NB; b++) { m[b] += (cur[b] - m[b]) * (seen[slot] ? lr : 1); last[b] = cur[b] }
+  if (slot !== lastSlot) { if (seen[lastSlot] < 255 && lastSlot >= 0) seen[lastSlot]++; lastSlot = slot }   // count bars, not frames
+  errAvg += (err - errAvg) * Math.min(1, a.dt / 20)
+  const raw = Math.max(0, err / (errAvg + 0.015) - 1.15)
+  surprise = Math.max(surprise * Math.exp(-a.dt * 2.5), Math.min(2, raw), padS); padS = 0
+  hist.copyWithin(0, 1); hist[hist.length - 1] = surprise
+  colourT += surprise * a.dt * 2
+  if (surprise > 0.5) {
+    // shards fly out where the surprise was in the spectrum (angle = band)
+    for (let b = 0; b < NB; b += 2) if (errB[b] > 0.15 && Math.random() < surprise * 0.3 && shards.length < 500) { const A = b / NB * Math.PI * 2 - Math.PI / 2 + rot; shards.push({ x: cx, y: cy, vx: Math.cos(A) * (150 + Math.random() * 350) * u * surprise, vy: Math.sin(A) * (150 + Math.random() * 350) * u * surprise, life: 1, hue: (b / NB * 300 + colourT * 40) % 360, s: 2 + Math.random() * 5 }) }
+    if (surprise > 1.2 && Math.random() < 0.1) sides = 3 + ((Math.random() * 7) | 0)
+  }
+  rot += a.dt * surprise * 1.5
+  const sat = Math.min(90, surprise * 70), calm = Math.max(0, 1 - surprise)
+  g.fillStyle = 'hsla(' + (colourT * 40 % 360) + ',' + sat * 0.4 + '%,' + (4 + surprise * 6) + '%,' + (0.25 + calm * 0.2) + ')'; g.fillRect(0, 0, W, H)
+  // the crystal: nested polygons, crack width = surprise
+  g.globalCompositeOperation = 'lighter'
+  for (let r = 1; r <= 7; r++) {
+    const R = M * 0.045 * r * (1 + surprise * 0.12 * Math.sin(r + a.t * 4)), crack = surprise * 0.15
+    g.strokeStyle = 'hsla(' + ((colourT * 40 + r * 25) % 360) + ',' + sat + '%,' + (35 + surprise * 30) + '%,' + (0.25 + surprise * 0.4) + ')'; g.lineWidth = (1 + surprise * 2) * u
+    g.beginPath()
+    for (let k = 0; k <= sides; k++) { const A = rot * (r % 2 ? 1 : -0.6) + k / sides * Math.PI * 2 + (k % 2 ? crack : -crack); const x = cx + Math.cos(A) * R, y = cy + Math.sin(A) * R; k ? g.lineTo(x, y) : g.moveTo(x, y) }
+    g.stroke()
+  }
+  for (let i = shards.length - 1; i >= 0; i--) { const s = shards[i]; s.life -= a.dt * 0.7; if (s.life <= 0) { shards.splice(i, 1); continue } s.vx *= 0.97; s.vy *= 0.97; s.x += s.vx * a.dt; s.y += s.vy * a.dt; g.fillStyle = 'hsla(' + s.hue + ',90%,65%,' + s.life + ')'; g.beginPath(); g.moveTo(s.x, s.y - s.s * u); g.lineTo(s.x + s.s * u * 0.6, s.y + s.s * u); g.lineTo(s.x - s.s * u * 0.6, s.y + s.s * u); g.fill() }
+  g.globalCompositeOperation = 'source-over'
+  // prediction vs actual strip
+  const sx = W * 0.08, sw = W * 0.84, sy = H * 0.8, sh = H * 0.08
+  for (let b = 0; b < NB; b++) {
+    const x = sx + b / NB * sw, bw = sw / NB - 1
+    g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(x, sy + sh - pred[b] * sh, bw, pred[b] * sh)
+    g.fillStyle = 'hsla(' + (b / NB * 300) + ',80%,' + (40 + Math.min(1, errB[b] * 3) * 35) + '%,0.85)'; g.fillRect(x + bw * 0.25, sy + sh - cur[b] * sh, bw * 0.5, cur[b] * sh)
+  }
+  g.strokeStyle = 'rgba(255,200,120,0.8)'; g.lineWidth = 1.5 * u; g.beginPath()
+  for (let i = 0; i < hist.length; i++) { const x = sx + i / hist.length * sw, y = sy + sh + 24 * u - Math.min(2, hist[i]) * 10 * u; i ? g.lineTo(x, y) : g.moveTo(x, y) }
+  g.stroke()
+  let k2 = 0; for (let s = 0; s < SL; s++) if (seen[s] > 1) k2++
+  g.fillStyle = 'rgba(255,255,255,0.5)'; g.font = Math.round(M * 0.022) + 'px system-ui'; g.textAlign = 'left'
+  g.fillText((surprise > 0.5 ? 'SURPRISED ' : 'expecting… ') + '· knows ' + Math.round(k2 / SL * 100) + '% of the bar', sx, sy - 8 * u)
+})
+</script></body></html>

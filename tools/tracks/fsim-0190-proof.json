@@ -1,0 +1,20 @@
+{
+ "name": "Ferro Sim 0.19.0 proof (task-1313): 0 s slow pull to one finger · 5 s two fingers pull it apart · 10.5 s Ferro pull pad hits (13, 16, 4, 1, 6) · 16 s Push · 19.5 s Spikes · 23 s Split ↔ · 27.5 s Orbit ↻ · 32 s Let go",
+ "seconds": 38, "fps": 30, "preRoll": 8,
+ "state": { "fsim.on": true, "ferro.trigger": "hits", "bank": 9 },
+ "events": [
+  { "t": 0, "pull": [0, 0.7], "id": "one", "hold": 4.5, "intensity": 1 },
+  { "t": 5, "pull": [-0.78, 0], "id": "left", "hold": 5, "intensity": 1 },
+  { "t": 5, "pull": [0.78, 0], "id": "right", "hold": 5, "intensity": 1 },
+  { "t": 10.5, "pull": 13, "id": "p13", "hold": 0.8, "intensity": 1 },
+  { "t": 11.5, "pull": 16, "id": "p16", "hold": 0.8, "intensity": 1 },
+  { "t": 12.5, "pull": 4, "id": "p4", "hold": 0.8, "intensity": 1 },
+  { "t": 13.5, "pull": 1, "id": "p1", "hold": 0.8, "intensity": 1 },
+  { "t": 14.5, "pull": 6, "id": "p6", "hold": 1.2, "intensity": 1 },
+  { "t": 16, "ferro": "push", "intensity": 1, "hold": 1.5 },
+  { "t": 19.5, "ferro": "spikes", "intensity": 1 },
+  { "t": 23, "ferro": "split-lr", "intensity": 1, "hold": 2 },
+  { "t": 27.5, "ferro": "orbit-cw", "intensity": 1 },
+  { "t": 32, "ferro": "let-go" }
+ ]
+}

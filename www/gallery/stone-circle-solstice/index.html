@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stone Circle Solstice · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Stone Circle Solstice (2026-11-06) — a ring of twelve standing stones on a hilltop at night. Each stone carries a
+   carved spiral that glows with its own band; every beat a ring of light runs over the grass from the centre; the
+   sky turns slowly and the stars leave trails that build up the longer the music plays (a long-exposure night);
+   every 16 bars a pillar of light rises from the altar stone into the sky. Slow-building, for ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Twelve standing stones glow with their bands, a ring of light crosses the grass every beat, star trails build up over the set, a pillar of light rises every 16 bars. Pads A–K raise the pillar now, L ; Q glyph colours, W clear the star trails, E–Y camera.', origin: 'Stone circle at the solstice (Stonehenge / Callanish spirit) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0.45, 0.55, 0.65], [0.05, 0.12, 0.2], [0.8, 0.9, 0.3]]
+let pillar = 0, ringT = -9, tNow = 0, trailStart = 0, camI = 0, lastBar = -1
+const kit = VizKit.create({ slug: 'stone-circle-solstice', title: 'Stone Circle Solstice', info: meta,
+  onHit(i, v) {
+    if (i < 8) pillar = Math.max(pillar, v)
+    else if (i < 11) U.uPal.value.set(...PALS[i - 8])
+    else if (i === 11) trailStart = tNow
+    else camI = (camI + 1) % 3
+  },
+  onBeat() { ringT = tNow } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 800)
+const specData = new Uint8Array(64), specTex = new THREE.DataTexture(specData, 64, 1, THREE.RedFormat)
+specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.needsUpdate = true
+const U = { uSpec: { value: specTex }, uPal: { value: new THREE.Vector3(...PALS[0]) }, uT: { value: 0 }, uTrail: { value: 0 }, uRot: { value: 0 }, uRing: { value: 9 }, uPillar: { value: 0 } }
+// sky: stars around a celestial pole, with trails = arc length grows with exposure time
+const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 48, 24), new THREE.ShaderMaterial({ uniforms: U, side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform float uRot, uTrail, uPillar; varying vec3 vD;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main(){ vec3 d = normalize(vD);
+    vec3 pole = normalize(vec3(0., .62, -.78)); vec3 ax = normalize(cross(pole, vec3(1., 0., 0.))), ay = cross(pole, ax);
+    float lat = acos(clamp(dot(d, pole), -1., 1.)), lon = atan(dot(d, ay), dot(d, ax));
+    vec3 c = mix(vec3(.025, .03, .07), vec3(.004, .005, .018), smoothstep(-.05, .6, d.y));
+    float ringIdx = floor(lat * 260.), rl = fract(lat * 260.);
+    for (int k = 0; k < 2; k++) {
+      float seed = ringIdx + float(k) * 1000.; if (h(vec2(seed, 1.)) < .55) continue;
+      float start = h(vec2(seed, 2.)) * 6.2831 + uRot, len = uTrail + .004;
+      float dl = mod(lon - start + 6.2831 * 4., 6.2831);
+      float on = step(dl, len * (.6 + h(vec2(seed, 3.)) * .8)) * smoothstep(.5, .2, abs(rl - .5));
+      float head = exp(-dl * 400.);
+      c += vec3(.75, .8, 1.) * (h(vec2(seed, 4.)) * .5 + .3) * (on * .35 + head * 1.4) * (.4 + .6 * h(vec2(seed, 5.)));
+    }
+    c += vec3(1., .9, .7) * uPillar * .06 * exp(-abs(d.x) * 8.) * step(0., d.y);
+    gl_FragColor = vec4(c * step(-.03, d.y), 1.); }` }))
+scene.add(sky)
+// hill + grass ring
+const hill = new THREE.Mesh(new THREE.CircleGeometry(300, 96), new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: 'varying vec2 vP; varying vec3 vW; void main(){ vP = position.xy; vec3 p = position; p.z = -length(p.xy) * length(p.xy) * .0012; vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform float uRing, uPillar; uniform vec3 uPal; varying vec2 vP; varying vec3 vW;
+  void main(){ float r = length(vP); vec3 col = .5 + .5 * cos(6.2831 * (uPal + .1));
+    vec3 c = vec3(.025, .035, .03) * (1. + .3 * sin(vP.x * 3.) * sin(vP.y * 2.7));
+    c += col * exp(-abs(r - uRing * 14.) * 2.) * exp(-uRing * 1.2) * .8 + vec3(1., .9, .7) * uPillar * exp(-r * .25) * .5;
+    c += col * .06 * smoothstep(.15, 0., abs(r - 12.)) ;
+    float d = length(vW - cameraPosition); c = mix(c, vec3(.01, .012, .03), smoothstep(30., 200., d));
+    gl_FragColor = vec4(c, 1.); }` }))
+hill.rotation.x = -Math.PI / 2; scene.add(hill)
+// stones with glowing spirals
+const NS = 12, R = 12
+const stoneGeo = new THREE.BoxGeometry(1.6, 5, 0.9, 2, 6, 2); { const p = stoneGeo.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), k = 1 - (y + 2.5) / 5 * 0.25; p.setX(i, p.getX(i) * k + Math.sin(i * 3.1) * 0.05); p.setZ(i, p.getZ(i) * k + Math.cos(i * 2.3) * 0.05) } stoneGeo.translate(0, 2.4, 0); stoneGeo.computeVertexNormals() }
+const aB = new Float32Array(NS); for (let i = 0; i < NS; i++) aB[i] = Math.abs(i / NS * 2 - 1)
+stoneGeo.setAttribute('aB', new THREE.InstancedBufferAttribute(aB, 1))
+const stones = new THREE.InstancedMesh(stoneGeo, new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: `attribute float aB; uniform sampler2D uSpec; varying vec3 vL; varying vec3 vN; varying float vS; varying float vB; varying vec3 vW;
+  void main(){ vL = position; vB = aB; vS = texture2D(uSpec, vec2(aB * .9 + .05, .5)).r; vec4 lp = vec4(position, 1.); vec3 nn = normal;
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp; nn = mat3(instanceMatrix) * nn;
+    #endif
+    vN = normalize(nn); vec4 w = modelMatrix * lp; vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform vec3 uPal; uniform float uT, uPillar; varying vec3 vL; varying vec3 vN; varying float vS; varying float vB; varying vec3 vW;
+  void main(){ vec3 rock = vec3(.12, .12, .13) * (.7 + .3 * sin(vL.y * 9. + vL.x * 5.));
+    float lit = .25 + .75 * max(dot(vN, normalize(-vW + vec3(0., 3., 0.))), 0.);
+    vec2 p = vec2(abs(vL.z) > .3 ? vL.x : vL.z, vL.y - 2.6); float r = length(p), a = atan(p.y, p.x);
+    float spiral = smoothstep(.07, .0, abs(fract((r * 5. - a / 6.2831) ) - .5) - .38) * step(r, .7);
+    vec3 col = .5 + .5 * cos(6.2831 * (uPal + vB * .5));
+    vec3 c = rock * lit * (.3 + uPillar * .8) + col * spiral * (.1 + vS * vS * 2.2);
+    gl_FragColor = vec4(c, 1.); }` }), NS)
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3()
+for (let i = 0; i < NS; i++) { const an = i / NS * Math.PI * 2; q.setFromEuler(e3.set((Math.random() - 0.5) * 0.08, -an + Math.PI / 2, (Math.random() - 0.5) * 0.08)); const s = 0.85 + Math.random() * 0.35; m4.compose(p3.set(Math.cos(an) * R, 0, Math.sin(an) * R), q, s3.set(s, s, s)); stones.setMatrixAt(i, m4) }
+scene.add(stones)
+const altar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, 1.4), new THREE.MeshBasicMaterial({ color: 0x151517 })); altar.position.y = 0.35; scene.add(altar)
+// pillar of light
+const pillarMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 300, 24, 1, true).translate(0, 150, 0), new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vY = position.y; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform float uPillar, uT; varying vec3 vN; varying vec3 vV; varying float vY; void main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), 2.); float rise = smoothstep(uPillar * 320. + 10., uPillar * 320. - 30., vY); float st = .7 + .3 * sin(vY * .2 - uT * 6.); gl_FragColor = vec4(vec3(1., .9, .72) * e * rise * st * uPillar * .6, 1.); }' }))
+pillarMesh.frustumCulled = false; scene.add(pillarMesh)
+const CAMS = [[0, 2.2, 24, 0, 5, 0], [0, 1.6, 4, 0, 9, -20], [26, 14, 26, 0, 1, 0]]
+const camP = new THREE.Vector3(...CAMS[0].slice(0, 3)), camL = new THREE.Vector3(0, 5, 0)
+let w = 0, h = 0
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 80 : 60; camera.updateProjectionMatrix() }
+  const nb = a.freq.length
+  for (let i = 0; i < 64; i++) specData[i] = a.freq[Math.min(nb - 1, Math.floor(Math.pow(i / 64, 1.9) * nb * 0.6) + 1)]
+  specTex.needsUpdate = true
+  if (a.bar !== lastBar) { lastBar = a.bar; if (a.bar % 16 === 15) pillar = 1 }
+  if (a.source === 'demo' && a.t > 2 && a.t < 2.5 && pillar < 0.5) pillar = 1
+  pillar *= Math.exp(-a.dt * 0.35)
+  U.uT.value = a.t; U.uRot.value = a.t * 0.02; U.uTrail.value = Math.min(2.5, (a.t - trailStart) * 0.02 + (a.t < 10 ? 0.25 : 0)); U.uRing.value = Math.min(9, a.t - ringT); U.uPillar.value = pillar
+  const C = CAMS[camI]; camP.lerp(new THREE.Vector3(C[0], C[1], C[2]), Math.min(1, a.dt)); camL.lerp(new THREE.Vector3(C[3], C[4], C[5]), Math.min(1, a.dt))
+  const o = a.t * 0.025, co = Math.cos(o), so = Math.sin(o)
+  camera.position.set(camP.x * co - camP.z * so, camP.y, camP.x * so + camP.z * co); camera.lookAt(camL)
+  sky.position.copy(camera.position)
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

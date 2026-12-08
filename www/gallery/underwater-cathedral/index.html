@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Underwater Cathedral · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Underwater Cathedral (2026-11-05) — gliding down the nave of a sunken cathedral: rows of columns and arches fade
+   into blue water, and sunlight caustics dance over the floor and stone, brightening with the bass and pulsing on
+   the beat; shafts of light slant down from the surface, bubbles rise from the floor on onsets, a slow shoal of
+   fish turns overhead. Caustics are computed per pixel (own interference pattern). For ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Glide through a sunken cathedral: caustics dance on the stone with the bass and pulse on the beat, light shafts slant down, bubbles rise on onsets, fish circle overhead. Pads A–K bubble bursts, L ; Q water (tropical, deep, emerald), W glide/stop, E–Y light surge.', origin: 'Sunken cathedral with water caustics — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const WATERS = [[0.1, 0.55, 0.7], [0.03, 0.15, 0.4], [0.05, 0.45, 0.35]]
+let waterI = 0, gliding = true, surge = 0, beatK = 0
+const kit = VizKit.create({ slug: 'underwater-cathedral', title: 'Underwater Cathedral', info: meta,
+  onHit(i, v) {
+    if (i < 8) bubbles(30 + v * 50, (i / 7 - 0.5) * 8)
+    else if (i < 11) waterI = i - 8
+    else if (i === 11) gliding = !gliding
+    else surge = Math.max(surge, v)
+  },
+  onBeat(n) { beatK = n % 4 === 0 ? 1 : 0.5 } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+const dpr = Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(dpr)
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(65, 1, 0.1, 200)
+const LEN = 96, BAY = 6
+const U = { uT: { value: 0 }, uWater: { value: new THREE.Color() }, uCaus: { value: 1 }, uBeat: { value: 0 } }
+const STONE = `uniform float uT, uCaus, uBeat; uniform vec3 uWater; varying vec3 vW; varying vec3 vN;
+float caus(vec2 p, float t){
+  float c = 0.;
+  for (int i = 0; i < 3; i++) { float fi = float(i); vec2 q = p * (1. + fi * .7) + vec2(sin(p.y * .9 + t * (.6 + fi * .2)), cos(p.x * .8 - t * (.5 + fi * .25))) * .9;
+    float a = abs(sin(q.x + t * .3 + fi)), b = abs(sin(q.y * 1.1 - t * .25 + fi * 2.)), d = abs(sin((q.x + q.y) * .7 + t * .4));
+    c += pow(1. - min(min(a, b), d), 9.); }
+  return c; }
+vec3 shade(vec3 base){
+  vec3 n = normalize(vN); float top = clamp(n.y * .5 + .5, 0., 1.);
+  vec2 cp = vW.xz * .9 + vec2(0., vW.y * .35);
+  float cs = caus(cp, uT) * uCaus * (.25 + top * .9) * smoothstep(-2., 6., 10. - vW.y);
+  vec3 c = base * (.18 + top * .35) * mix(vec3(1.), uWater * 2., .5) + mix(uWater, vec3(1.), .55) * cs * (.55 + uBeat * .35);
+  float d = length(vW - cameraPosition); return mix(c, uWater * .35, 1. - exp(-d * .045)); }`
+const stoneMat = new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: `varying vec3 vW; varying vec3 vN; void main(){ vec4 lp = vec4(position, 1.); vec3 nn = normal;
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp; nn = mat3(instanceMatrix) * nn;
+    #endif
+    vec4 w = modelMatrix * lp; vW = w.xyz; vN = normalize(mat3(modelMatrix) * nn); gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: STONE + 'void main(){ gl_FragColor = vec4(shade(vec3(.75, .72, .65)), 1.); }' })
+// nave: floor, columns, arches, side walls
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, LEN + 40, 1, 1), stoneMat); floor.rotation.x = -Math.PI / 2; floor.position.z = -LEN / 2 + 10; scene.add(floor)
+const NC = Math.floor(LEN / BAY) * 2
+const cols = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.55, 0.65, 9, 16).translate(0, 4.5, 0), stoneMat, NC)
+const archGeo = new THREE.TorusGeometry(3, 0.35, 8, 24, Math.PI)
+const arches = new THREE.InstancedMesh(archGeo, stoneMat, NC)
+const cross = new THREE.InstancedMesh(new THREE.TorusGeometry(5, 0.4, 8, 32, Math.PI), stoneMat, NC / 2)
+scene.add(cols, arches, cross)
+const walls = []; for (const s of [-1, 1]) { const wl = new THREE.Mesh(new THREE.BoxGeometry(0.6, 16, LEN + 40), stoneMat); wl.position.set(s * 12, 6, -LEN / 2 + 10); scene.add(wl); walls.push(wl) }
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), p3 = new THREE.Vector3()
+// light shafts from the surface
+const shaftGeo = new THREE.CylinderGeometry(0.8, 2.2, 30, 16, 1, true); shaftGeo.translate(0, -15, 0)
+const SH = { uI: { value: 0.5 }, uWater: U.uWater, uT: U.uT }
+const shaftMat = new THREE.ShaderMaterial({ uniforms: SH, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vA; void main(){ vA = -position.y / 30.; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform float uI, uT; uniform vec3 uWater; varying vec3 vN; varying vec3 vV; varying float vA; void main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), 2.); gl_FragColor = vec4(mix(uWater, vec3(1.), .6) * e * (1. - vA) * uI * .25, 1.); }' })
+const shafts = []
+for (let i = 0; i < 10; i++) { const m = new THREE.Mesh(shaftGeo, shaftMat); m.rotation.set(0.35, 0, (Math.random() - 0.5) * 0.3); m.userData.z = -i * (LEN / 10); m.userData.x = (Math.random() - 0.5) * 14; m.frustumCulled = false; scene.add(m); shafts.push(m) }
+// bubbles
+const NB = 800, bpos = new Float32Array(NB * 3), blife = new Float32Array(NB), bg = new THREE.BufferGeometry()
+bg.setAttribute('position', new THREE.BufferAttribute(bpos, 3).setUsage(THREE.DynamicDrawUsage)); bg.setAttribute('aL', new THREE.BufferAttribute(blife, 1).setUsage(THREE.DynamicDrawUsage))
+const bub = new THREE.Points(bg, new THREE.ShaderMaterial({ uniforms: { uPx: { value: dpr } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'attribute float aL; uniform float uPx; varying float vL; void main(){ vL = aL; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = uPx * (2. + aL * 3.) * (10. / -mv.z) * step(.001, aL); }',
+  fragmentShader: 'varying float vL; void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard; float ring = smoothstep(.5, .4, d) * smoothstep(.25, .4, d); gl_FragColor = vec4(vec3(.7, .9, 1.) * (ring + .1) * vL, 1.); }' }))
+bub.frustumCulled = false; scene.add(bub)
+let bNext = 0, travel = 0
+function bubbles(n, x) { for (let k = 0; k < n; k++) { const i = bNext; bNext = (bNext + 1) % NB; bpos.set([(x !== undefined ? x : (Math.random() - 0.5) * 18) + (Math.random() - 0.5) * 1.5, 0.2, -travel - 6 - Math.random() * 20], i * 3); blife[i] = 1 } }
+// fish shoal
+const NF = 90, fish = new THREE.InstancedMesh(new THREE.ConeGeometry(0.12, 0.6, 5).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0a2030 }), NF); fish.frustumCulled = false; scene.add(fish)
+const fd = Array.from({ length: NF }, () => ({ r: 3 + Math.random() * 3, y: 10 + Math.random() * 3, ph: Math.random() * 6.28, sp: 0.25 + Math.random() * 0.1 }))
+const waterC = new THREE.Color()
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 85 : 65; camera.updateProjectionMatrix() }
+  waterC.lerp(new THREE.Color(...WATERS[waterI]), Math.min(1, a.dt * 1.5)); U.uWater.value.copy(waterC)
+  beatK *= Math.exp(-a.dt * 3); surge *= Math.exp(-a.dt * 0.8)
+  U.uT.value = a.t * (0.8 + a.level * 0.5); U.uCaus.value = 0.6 + a.bass * 1.1 + surge * 1.2; U.uBeat.value = beatK
+  if (gliding) travel += a.dt * 1.6
+  // recycle bays around the camera
+  const base = Math.floor(travel / BAY) * BAY
+  for (let k = 0; k < NC / 2; k++) {
+    const z = -(base + k * BAY) + 6
+    for (const s of [-1, 1]) {
+      const i = k * 2 + (s > 0 ? 1 : 0)
+      m4.makeTranslation(s * 5, 0, z); cols.setMatrixAt(i, m4)
+      q.setFromEuler(e3.set(0, Math.PI / 2, 0)); m4.compose(p3.set(s * 5, 9, z - BAY / 2), q, one); arches.setMatrixAt(i, m4)
+    }
+    m4.compose(p3.set(0, 9, z), q.identity(), one); cross.setMatrixAt(k, m4)
+  }
+  cols.instanceMatrix.needsUpdate = true; arches.instanceMatrix.needsUpdate = true; cross.instanceMatrix.needsUpdate = true
+  floor.position.z = -travel - LEN / 2 + 10; walls.forEach(wl => { wl.position.z = -travel - LEN / 2 + 10 })
+  shafts.forEach(m => { const z = (((m.userData.z + travel) % LEN) + LEN) % LEN - LEN + 8; m.position.set(m.userData.x, 22, z - travel) })
+  SH.uI.value = 0.5 + a.high * 0.6 + surge
+  if (a.onset && Math.random() < 0.6) bubbles(8 + Math.min(1, a.onsetStrength) * 20)
+  for (let i = 0; i < NB; i++) { if (blife[i] <= 0) continue; const o = i * 3; bpos[o + 1] += a.dt * (1.5 + (i % 5) * 0.3); bpos[o] += Math.sin(a.t * 4 + i) * a.dt * 0.3; blife[i] -= a.dt * 0.1; if (bpos[o + 1] > 16) blife[i] = 0 }
+  bg.attributes.position.needsUpdate = true; bg.attributes.aL.needsUpdate = true
+  fd.forEach((f, i) => { f.ph += a.dt * f.sp; const x = Math.cos(f.ph) * f.r, z = Math.sin(f.ph) * f.r - travel - 12; q.setFromEuler(e3.set(0, -f.ph, 0)); m4.compose(p3.set(x, f.y + Math.sin(f.ph * 3) * 0.3, z), q, one); fish.setMatrixAt(i, m4) })
+  fish.instanceMatrix.needsUpdate = true
+  camera.position.set(Math.sin(a.t * 0.1) * 1.2, 3 + Math.sin(a.t * 0.07) * 0.6, -travel)
+  camera.lookAt(Math.sin(a.t * 0.06) * 2, 5 + Math.sin(a.t * 0.05) * 1.5, -travel - 20)
+  renderer.setClearColor(waterC.clone().multiplyScalar(0.35)); renderer.render(scene, camera)
+})
+</script></body></html>

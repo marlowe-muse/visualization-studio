@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gravity Well Hands · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Gravity Well Hands — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺; wrists track from across the room,
+   better than a hand model at dancing distance) makes your two hands gravity wells for a particle galaxy.
+   Stars fall towards each hand with a little sideways spin, so they settle into swirling discs round your
+   hands; move your hands and the discs smear into spiral arms, bring them together and the two galaxies
+   merge. The bass deepens the wells, every beat a soft supernova pushes the stars outward, highs make them
+   twinkle. No camera → the synthetic dancer's hands carry the galaxies. Pads 1 supernova, 2 reverse (wells
+   repel), 3 collapse (black hole), 4 spin direction, 5–8 palettes, 9+ star count. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and move your hands slowly: each is a gravity well with a swirling galaxy; sweep them for spiral arms, bring them together to merge. Pads 1 supernova, 2 repel, 3 black hole, 4 spin direction, 5–8 palettes.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const PALS = [[200, 40], [280, 330], [30, 60], [160, 220]]
+  let pal = 0, repel = 0, collapse = 0, spinDir = 1, nova = 0, count = 3000
+  const kit = VizKit.create({ slug: 'gravity-well-hands', title: 'Gravity Well Hands', info: meta,
+    onHit(i, v) { if (i === 0) nova = v; else if (i === 1) repel = 1.5; else if (i === 2) collapse = 1.5; else if (i === 3) spinDir = -spinDir; else if (i < 8) pal = i - 4; else count = 1500 + (i - 8) * 600 },
+    onBeat() { nova = Math.max(nova, 0.12) } })
+  const G = kit.param({ id: 'g', label: 'Gravity', min: 0.2, max: 3, value: 1 })
+  const spinP = kit.param({ id: 'spin', label: 'Orbit spin', min: 0, max: 2, value: 1 })
+  const trail = kit.param({ id: 'trail', label: 'Trail', min: 0.05, max: 0.6, value: 0.18 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'move your hands slowly, the galaxies follow' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const stars = [], bins = [[], [], [], [], [], []]
+  function seed(n) { while (stars.length < n) { const an = Math.random() * 6.283, r = 0.1 + Math.random() * 0.5; stars.push({ x: 0.5 + Math.cos(an) * r, y: 0.5 + Math.sin(an) * r * 0.75, vx: 0, vy: 0, h: Math.random() }) } stars.length = n }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    seed(count)
+    cam.update(a)
+    const P = cam.pose
+    const wells = P ? [P[15], P[16]].map(p => ({ x: p.x, y: p.y })) : [{ x: 0.35, y: 0.5 }, { x: 0.65, y: 0.5 }]
+    repel *= Math.exp(-a.dt * 1.5); collapse *= Math.exp(-a.dt * 1.2); nova *= Math.exp(-a.dt * 6)
+    const gk = G.value * 0.02 * (0.7 + a.bass * 0.8) * (1 - repel * 1.5) * (1 + collapse * 4), sp = spinP.value * 0.6 * spinDir
+    const dt = Math.min(0.033, a.dt)
+    for (const s of stars) {
+      let ax = 0, ay = 0
+      for (const w of wells) {
+        const dx = w.x - s.x, dy = (w.y - s.y) * 0.75, d2 = dx * dx + dy * dy + 0.0016, d = Math.sqrt(d2), f = gk / d2
+        ax += dx / d * f; ay += dy / d * f
+        // tangential spin (keeps orbits instead of plunging)
+        ax += -dy / d * f * sp * 0.55; ay += dx / d * f * sp * 0.55
+        if (nova > 0.01) { ax -= dx / d * nova * 0.8 / (d + 0.1); ay -= dy / d * nova * 0.8 / (d + 0.1) }
+      }
+      s.vx = (s.vx + ax * dt) * 0.975; s.vy = (s.vy + ay * dt) * 0.975
+      const v = Math.hypot(s.vx, s.vy); if (v > 1.2) { s.vx *= 1.2 / v; s.vy *= 1.2 / v }
+      s.px = s.x; s.py = s.y; s.x += s.vx * dt; s.y += s.vy * dt / 0.75
+      if (s.x < -0.3 || s.x > 1.3 || s.y < -0.3 || s.y > 1.3) { const w = wells[(Math.random() * 2) | 0], an = Math.random() * 6.283, r = 0.05 + Math.random() * 0.3; s.x = s.px = w.x + Math.cos(an) * r; s.y = s.py = w.y + Math.sin(an) * r; s.vx = -Math.sin(an) * 0.3 * spinDir; s.vy = Math.cos(an) * 0.3 * spinDir }
+    }
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(1,1,6,' + trail.value + ')'; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'lighter'
+    for (const b of bins) b.length = 0
+    for (const s of stars) { const b = Math.min(5, (Math.hypot(s.vx, s.vy) * 7) | 0); bins[b].push(M.X({ x: s.px }), M.Y({ y: s.py }), M.X(s), M.Y(s)) }
+    const [h0, h1] = PALS[pal]
+    g.lineCap = 'round'
+    for (let b = 0; b < 6; b++) {
+      const arr = bins[b]; if (!arr.length) continue
+      const f = b / 5
+      g.strokeStyle = 'hsla(' + (h0 + (h1 - h0) * f) + ',' + (60 + f * 40) + '%,' + (55 + f * 25 + a.high * 10) + '%,' + (0.35 + f * 0.5) + ')'
+      g.lineWidth = (1.1 + f * 1.4 + a.high * 0.6 * Math.random()) * u
+      g.beginPath(); for (let i = 0; i < arr.length; i += 4) { g.moveTo(arr[i], arr[i + 1]); g.lineTo(arr[i + 2] + 0.4, arr[i + 3]) } g.stroke()
+    }
+    // the wells: dark cores with accretion glow
+    for (const w of wells) {
+      const x = M.X(w), y = M.Y(w), r = (26 + a.bass * 30 + collapse * 40) * u
+      const rg = g.createRadialGradient(x, y, r * 0.15, x, y, r * 2.5)
+      rg.addColorStop(0, 'hsla(' + h1 + ',100%,80%,' + (0.5 + nova) + ')'); rg.addColorStop(0.25, 'hsla(' + h0 + ',100%,60%,0.25)'); rg.addColorStop(1, 'hsla(' + h0 + ',100%,50%,0)')
+      g.fillStyle = rg; g.beginPath(); g.arc(x, y, r * 2.5, 0, 6.283); g.fill()
+    }
+    g.globalCompositeOperation = 'source-over'
+    for (const w of wells) { g.fillStyle = 'rgba(0,0,0,' + (0.6 + collapse * 0.3) + ')'; g.beginPath(); g.arc(M.X(w), M.Y(w), (6 + collapse * 14) * u, 0, 6.283); g.fill() }
+  })
+})()
+</script></body></html>

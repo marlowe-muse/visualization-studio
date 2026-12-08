@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mountain Sunrise Flight · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Mountain Sunrise Flight (2026-11-05) — for the opening of a set: a slow glide over a sea of clouds toward the
+   sunrise, snowy peaks breaking through. The sun really rises over the first minutes (faster when the music is
+   fuller), the sky goes from indigo to gold, the cloud tops catch the light; the bass breathes the sun's glow, the
+   highs glint on the cloud edges, every bar a gentle pulse of light rolls across the clouds.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'A slow flight over a sea of clouds toward a rising sun (it climbs over the first few minutes, faster when the music is full). Pads A–H jump the sun (pre-dawn → morning), J K L altitude, ; speed, Q–Y light pulse.', origin: 'Sea of clouds at sunrise — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+let rise = 0.18, alt = 4, altTo = 4, speedK = 1, pulse = 0, barT = -9, tNow = 0
+const kit = VizKit.create({ slug: 'mountain-sunrise-flight', title: 'Mountain Sunrise Flight', info: meta,
+  onHit(i, v) {
+    if (i < 6) rise = [0, 0.15, 0.3, 0.45, 0.65, 0.9][i]
+    else if (i < 9) altTo = [2, 4, 8][i - 6]
+    else if (i === 9) { speedK = speedK === 1 ? 2 : speedK === 2 ? 0.5 : 1; kit.notice('Speed ×' + speedK) }
+    else pulse = Math.max(pulse, v)
+  },
+  onBeat(n) { if (n % 4 === 0) barT = tNow } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000)
+const U = { uSun: { value: new THREE.Vector3() }, uRise: { value: 0 }, uT: { value: 0 }, uScroll: { value: 0 }, uGlow: { value: 0 }, uHigh: { value: 0 }, uBar: { value: 9 } }
+const SKY = `uniform vec3 uSun; uniform float uRise, uGlow;
+vec3 skyCol(vec3 d){ float y = d.y, r = clamp(uRise, 0., 1.);
+  vec3 zen = mix(vec3(.03, .04, .12), vec3(.25, .45, .8), r), hor = mix(vec3(.45, .25, .35), vec3(1., .75, .5), r);
+  vec3 c = mix(hor, zen, pow(clamp(y, 0., 1.), .5));
+  float sd = max(dot(d, normalize(uSun)), 0.);
+  c += vec3(1., .55, .25) * pow(sd, 6.) * (.5 + uGlow * .6) * (1. - r * .4) + vec3(1., .9, .7) * pow(sd, 60.) * (.8 + uGlow);
+  c += vec3(1., .95, .85) * smoothstep(.9994, .9997, sd) * 2.;
+  return c; }`
+const sky = new THREE.Mesh(new THREE.SphereGeometry(800, 32, 16), new THREE.ShaderMaterial({ uniforms: U, side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: SKY + 'varying vec3 vD; void main(){ gl_FragColor = vec4(skyCol(normalize(vD)), 1.); }' }))
+scene.add(sky)
+const NOISE = `float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y); }
+float fbm(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 5; i++) { s += vnoise(p) * a; p = p * 2.03 + 7.1; a *= .5; } return s; }`
+// mountains (ridged noise), most of them below the cloud tops
+const mtn = new THREE.Mesh(new THREE.PlaneGeometry(900, 900, 200, 200), new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: NOISE + `uniform float uScroll; varying vec3 vW; varying float vH;
+  float ridge(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 4; i++) { s += (1. - abs(vnoise(p) * 2. - 1.)) * a; p *= 2.1; a *= .5; } return s; }
+  void main(){ vec3 p = position; vec2 q = vec2(p.x, p.y + uScroll) * .012;
+    float hgt = pow(ridge(q), 3.) * 70. - 22.; p.z = hgt; vH = hgt;
+    vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: SKY + `varying vec3 vW; varying float vH;
+  void main(){ vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.) n = -n;
+    float lit = max(dot(n, normalize(uSun)), 0.); float snow = smoothstep(4., 10., vH + n.y * 4.);
+    vec3 rock = vec3(.12, .11, .13), c = mix(rock, vec3(.9, .9, 1.), snow);
+    vec3 sunC = mix(vec3(1., .5, .3), vec3(1., .95, .85), clamp(uRise, 0., 1.));
+    c = c * (skyCol(vec3(0., 1., 0.)) * .35 + sunC * lit * 1.1);
+    float d = length(vW - cameraPosition); c = mix(c, skyCol(normalize(vW - cameraPosition)), smoothstep(150., 420., d));
+    gl_FragColor = vec4(c, 1.); }` }))
+mtn.rotation.x = -Math.PI / 2; mtn.position.z = -300; scene.add(mtn)
+// cloud sea: fbm sheet at y = 0, lit from the low sun
+const clouds = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400, 1, 1), new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: SKY + NOISE + `uniform float uT, uScroll, uHigh, uBar; varying vec3 vW;
+  void main(){ vec2 p = vec2(vW.x, vW.z - uScroll) * .018 + vec2(uT * .01, 0.);
+    float d0 = fbm(p), d1 = fbm(p + normalize(uSun.xz) * .06);
+    float dens = smoothstep(.35, .75, d0);
+    float lit = clamp((d0 - d1) * 6. + .5, 0., 1.);                 // brighter where the cloud rises toward the sun
+    vec3 sunC = mix(vec3(1., .5, .35), vec3(1., .96, .9), clamp(uRise, 0., 1.));
+    vec3 shade = mix(vec3(.15, .15, .3), vec3(.55, .55, .7), uRise);
+    vec3 c = mix(shade, sunC * (.9 + uGlow * .2), lit * (.35 + uRise * .5));
+    c += sunC * smoothstep(.5, .55, d0) * smoothstep(.62, .55, d0) * uHigh * .5;   // glints on the edges
+    float wave = exp(-abs(length(vW.xz - cameraPosition.xz) - uBar * 60.) * .05) * exp(-uBar * .6); c += sunC * wave * .3;
+    float dist = length(vW - cameraPosition); vec3 V = normalize(vW - cameraPosition);
+    c = mix(c, skyCol(V), smoothstep(200., 650., dist));
+    gl_FragColor = vec4(c, mix(dens, 1., smoothstep(120., 400., dist))); }` }))
+clouds.rotation.x = -Math.PI / 2; clouds.position.y = 2; scene.add(clouds)
+let w = 0, h = 0, scroll = 0
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 78 : 60; camera.updateProjectionMatrix() }
+  rise = Math.min(1, rise + a.dt / 300 * (0.5 + a.level * 1.5))
+  pulse *= Math.exp(-a.dt * 1.5)
+  const el = -0.03 + rise * 0.32
+  U.uSun.value.set(0.15, Math.sin(el), -Math.cos(el)).normalize(); U.uRise.value = rise; U.uT.value = a.t
+  U.uGlow.value = a.bass + pulse; U.uHigh.value = a.high; U.uBar.value = Math.min(9, a.t - barT)
+  scroll += a.dt * 9 * speedK; U.uScroll.value = scroll
+  alt += (altTo - alt) * Math.min(1, a.dt * 0.6)
+  camera.position.set(Math.sin(a.t * 0.03) * 8, 2 + alt + Math.sin(a.t * 0.2) * 0.3, 0)
+  camera.lookAt(camera.position.x * 0.5, 2 + alt * 0.6 + rise * 3, -100); camera.rotation.z += Math.sin(a.t * 0.05) * 0.03
+  sky.position.copy(camera.position)
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sacred Forest Canopy · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Sacred Forest Canopy (2026-11-05) — lying on the forest floor looking straight up: giant trunks rise and meet in a
+   canopy of thousands of backlit leaves; shafts of sunlight pour down through the gaps and flicker with the
+   hi-hats, the leaves sway with the mids, the whole sky breathes brighter on the beat, pollen drifts through the
+   light. The view slowly turns. For ecstatic-dance sets. Own code by Eco (MIT) using three.js r187 (MIT). */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Look up through a forest canopy: light shafts flicker with the hats, leaves sway with the mids, the sky breathes on the beat. Pads A–K flare a shaft, L ; Q seasons (summer, autumn, dusk), W–Y gusts of wind.', origin: 'Komorebi (sunlight through leaves) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const SEASONS = [{ leaf: [0.25, 0.65, 0.2], sky: [0.85, 0.95, 1.0], sun: [1.0, 0.95, 0.75] }, { leaf: [0.95, 0.45, 0.1], sky: [1.0, 0.9, 0.7], sun: [1.0, 0.8, 0.5] }, { leaf: [0.2, 0.25, 0.5], sky: [0.95, 0.55, 0.6], sun: [1.0, 0.6, 0.5] }]
+let season = 0, gust = 0, beatK = 0
+const NSH = 9, shaftFlare = new Float32Array(NSH)
+const kit = VizKit.create({ slug: 'sacred-forest-canopy', title: 'Sacred Forest Canopy', info: meta,
+  onHit(i, v) {
+    if (i < 8) shaftFlare[i % NSH] = v
+    else if (i < 11) season = i - 8
+    else gust = Math.max(gust, v)
+  },
+  onBeat(n) { beatK = n % 4 === 0 ? 1 : 0.5 } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+const dpr = Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(dpr)
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.1, 300)
+camera.position.set(0, 0, 0); camera.up.set(0, 0, -1); camera.lookAt(0, 1, 0)
+const view = new THREE.Group(); scene.add(view)
+// sky disc high above
+const SU = { uSky: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uB: { value: 0 } }
+const sky = new THREE.Mesh(new THREE.CircleGeometry(200, 48), new THREE.ShaderMaterial({ uniforms: SU, side: THREE.DoubleSide,
+  vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: 'uniform vec3 uSky, uSun; uniform float uB; varying vec2 vP; void main(){ float r = length(vP - vec2(12., 8.)); vec3 c = uSky * (.8 + uB * .3) + uSun * exp(-r * .05) * (1. + uB); gl_FragColor = vec4(c, 1.); }' }))
+sky.rotation.x = Math.PI / 2; sky.position.y = 60; view.add(sky)
+// trunks: rising and leaning in toward the centre
+const trunkMat = new THREE.MeshLambertMaterial({ color: 0x1a120c })
+const trunks = []
+for (let i = 0; i < 11; i++) {
+  const an = i / 11 * Math.PI * 2 + Math.random() * 0.3, r = 7 + Math.random() * 6, top = new THREE.Vector3(Math.cos(an) * r * 0.45, 40, Math.sin(an) * r * 0.45), bot = new THREE.Vector3(Math.cos(an) * r, -2, Math.sin(an) * r)
+  const len = top.distanceTo(bot), t = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.3, len, 10), trunkMat)
+  t.position.copy(top).add(bot).multiplyScalar(0.5); t.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), top.clone().sub(bot).normalize()); view.add(t); trunks.push(t)
+}
+scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x203018, 0.9))
+// leaves: instanced quads clustered on branch lumps around the canopy, with gaps
+const NL = 5200, leafGeo = new THREE.PlaneGeometry(1, 1)
+const aL = new Float32Array(NL * 4)
+leafGeo.setAttribute('aL', new THREE.InstancedBufferAttribute(aL, 4))
+const LU = { uT: { value: 0 }, uSway: { value: 0 }, uLeaf: { value: new THREE.Color() }, uSun: SU.uSun, uB: SU.uB }
+const leaves = new THREE.InstancedMesh(leafGeo, new THREE.ShaderMaterial({ uniforms: LU, side: THREE.DoubleSide, transparent: true,
+  vertexShader: `attribute vec4 aL; uniform float uT, uSway; varying vec2 vUv; varying float vK; varying float vH;
+  void main(){ vUv = uv; vK = aL.w; vec4 lp = vec4(position, 1.);
+    #ifdef USE_INSTANCING
+    vec3 c = instanceMatrix[3].xyz; float sw = sin(uT * (1. + aL.z) + aL.x * 6.) * uSway; lp.x += sw * .6; lp.z += cos(uT * .8 + aL.y * 5.) * uSway * .5;
+    lp = instanceMatrix * lp; vH = c.y;
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * lp; }`,
+  fragmentShader: `uniform vec3 uLeaf, uSun; uniform float uB; varying vec2 vUv; varying float vK; varying float vH;
+  void main(){ vec2 p = vUv - .5; float leaf = length(vec2(p.x * 1.8, p.y)) ; if (leaf > .5) discard;
+    float vein = smoothstep(.04, 0., abs(p.x)) * .25;
+    vec3 c = uLeaf * (.25 + vK * .55) * (1. + vein) + uSun * .12 * vK * (1. + uB * .5);    // backlit: some leaves glow translucent
+    float depth = smoothstep(18., 45., vH); c *= .55 + depth * .5;
+    gl_FragColor = vec4(c, 1.); }` }), NL)
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3()
+const clumps = []; for (let i = 0; i < 70; i++) { const an = Math.random() * 6.283, r = Math.sqrt(Math.random()) * 26; clumps.push(new THREE.Vector3(Math.cos(an) * r, 22 + Math.random() * 20, Math.sin(an) * r)) }
+for (let i = 0; i < NL; i++) {
+  const c = clumps[i % clumps.length]; p3.copy(c).add(new THREE.Vector3().randomDirection().multiplyScalar(Math.pow(Math.random(), 0.6) * 5))
+  q.setFromEuler(e3.set(Math.PI / 2 + (Math.random() - 0.5) * 1.2, Math.random() * 6.28, (Math.random() - 0.5) * 1.2)); const s = 0.8 + Math.random() * 0.9; s3.set(s * 0.6, s, s)
+  m4.compose(p3, q, s3); leaves.setMatrixAt(i, m4); aL.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4)
+}
+leaves.frustumCulled = false; view.add(leaves)
+// light shafts: additive cones from canopy gaps down past the viewer
+const shaftGeo = new THREE.CylinderGeometry(1.2, 2.6, 70, 20, 1, true); shaftGeo.translate(0, -35, 0)
+const shafts = []
+for (let i = 0; i < NSH; i++) {
+  const U = { uI: { value: 0 }, uSun: SU.uSun }
+  const m = new THREE.Mesh(shaftGeo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vA; void main(){ vA = -position.y / 70.; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform float uI; uniform vec3 uSun; varying vec3 vN; varying vec3 vV; varying float vA; void main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), 2.); gl_FragColor = vec4(uSun * e * (1. - vA * .7) * uI * .22, 1.); }' }))
+  const an = Math.random() * 6.283, r = 3 + Math.random() * 14
+  m.position.set(Math.cos(an) * r, 48, Math.sin(an) * r); m.rotation.set((Math.random() - 0.5) * 0.35 + 0.15, 0, (Math.random() - 0.5) * 0.35); m.frustumCulled = false
+  view.add(m); shafts.push({ m, U, band: i / (NSH - 1), ph: Math.random() * 6.28 })
+}
+// pollen motes in the light
+const NP = 1600, pg = new THREE.BufferGeometry(), pp = new Float32Array(NP * 3)
+for (let i = 0; i < NP; i++) pp.set([(Math.random() - 0.5) * 40, Math.random() * 40, (Math.random() - 0.5) * 40], i * 3)
+pg.setAttribute('position', new THREE.BufferAttribute(pp, 3))
+const pollenMat = new THREE.PointsMaterial({ color: 0xfff2c0, size: 0.09, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })
+view.add(new THREE.Points(pg, pollenMat))
+const leafC = new THREE.Color(), skyC = new THREE.Color(), sunC = new THREE.Color()
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 95 : 75; camera.updateProjectionMatrix() }
+  const S = SEASONS[season], k = Math.min(1, a.dt * 1.5)
+  leafC.lerp(new THREE.Color(...S.leaf), k); skyC.lerp(new THREE.Color(...S.sky), k); sunC.lerp(new THREE.Color(...S.sun), k)
+  LU.uLeaf.value.copy(leafC); SU.uSky.value.copy(skyC); SU.uSun.value.copy(sunC)
+  beatK *= Math.exp(-a.dt * 3); gust *= Math.exp(-a.dt * 0.7)
+  SU.uB.value = beatK * 0.6 + a.level * 0.3; LU.uT.value = a.t; LU.uSway.value = 0.08 + a.mid * 0.25 + gust * 0.8
+  const nb = a.freq.length, hb = a.binOf(6000), hb2 = a.binOf(14000)
+  for (const s of shafts) {
+    const f0 = Math.floor(hb + (hb2 - hb) * s.band); let v = 0; for (let j = f0; j < f0 + 8 && j < nb; j++) v += a.freq[j]; v /= 8 * 255
+    shaftFlare[shafts.indexOf(s)] *= Math.exp(-a.dt * 2)
+    s.U.uI.value = 0.35 + v * v * 2.5 + a.high * 0.5 + shaftFlare[shafts.indexOf(s)] * 2 + Math.sin(a.t * 0.7 + s.ph) * 0.15
+  }
+  pollenMat.opacity = 0.4 + a.high * 0.5
+  for (let i = 0; i < NP; i++) { pp[i * 3 + 1] -= a.dt * 0.25; pp[i * 3] += Math.sin(a.t * 0.5 + i) * a.dt * 0.2 * (1 + gust * 4); if (pp[i * 3 + 1] < 0) pp[i * 3 + 1] += 40 }
+  pg.attributes.position.needsUpdate = true
+  view.rotation.y = a.t * 0.03
+  camera.lookAt(Math.sin(a.t * 0.05) * 6, 30, Math.cos(a.t * 0.04) * 6)
+  renderer.setClearColor(0x0a0d08); renderer.render(scene, camera)
+})
+</script></body></html>

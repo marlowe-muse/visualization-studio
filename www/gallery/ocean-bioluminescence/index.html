@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ocean Bioluminescence · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Ocean Bioluminescence (2026-11-05) — standing on a beach at night while waves of glowing plankton roll in. The
+   sets are locked to the tempo: a wave rises as it nears the shore and breaks exactly on the beat (every 2 beats
+   by default), and where it breaks the water flares electric blue, the foam sliding up the sand still glowing and
+   fading. Highs make the plankton sparkle, bass lifts the swell. Moon, stars, moon path on the water.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Waves of glowing plankton roll in and break exactly on the beat, flaring blue where they crash, the foam glowing up the sand. Pads A–K splash a glow patch, L ; Q colours (blue, green, violet), W break every 1/2/4 beats, E–Y big set.', origin: 'Bioluminescent surf (dinoflagellate blooms) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const COLS = [[0.15, 0.7, 1.0], [0.2, 1.0, 0.55], [0.6, 0.35, 1.0]]
+let every = 2, big = 0, splashI = 0, tNow = 0
+const kit = VizKit.create({ slug: 'ocean-bioluminescence', title: 'Ocean Bioluminescence', info: meta,
+  onHit(i, v) {
+    if (i < 8) { splashI = (splashI + 1) % 4; U.uSplash.value[splashI].set((i / 7 - 0.5) * 30, 2 + Math.random() * 8, tNow, v) }
+    else if (i < 11) U.uGlowC.value.set(...COLS[i - 8])
+    else if (i === 11) { every = every === 2 ? 4 : every === 4 ? 1 : 2; kit.notice('Break every ' + every + ' beat' + (every > 1 ? 's' : '')) }
+    else big = Math.max(big, v)
+  } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400)
+// shore runs along x at z = 0; sea is z < 0; camera on the sand at z > 0
+const U = { uT: { value: 0 }, uW: { value: 0 }, uAmp: { value: 1 }, uHigh: { value: 0 }, uGlowC: { value: new THREE.Vector3(...COLS[0]) }, uSplash: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, -99, 0)) } }
+const WAVE = `
+uniform float uT, uW, uAmp; uniform vec4 uSplash[4];
+const float SP = 12.;                       // distance between crests
+float crest(float z, out float br){          // uW = waves elapsed (beat clock / every); crest k reaches z = 0 at uW = integer
+  float d = -z / SP + fract(uW);              // 0 at the shore at the break moment
+  float k = fract(d); float dist = k * SP;   // distance of this point behind the nearest incoming crest
+  float shoal = smoothstep(60., 2., -z);
+  float h = exp(-dist * dist * .18) + exp(-(SP - dist) * (SP - dist) * .6) * .5;
+  br = exp(-z * z * .08) * exp(-fract(uW) * 3.) ;          // the break flare right after each crest lands
+  return h * (.25 + shoal * 1.1) * uAmp;
+}
+float swell(vec2 p){ return sin(p.x * .21 + uT * .7) * .12 + sin(p.x * .07 - p.y * .13 + uT * .45) * .2 + sin(p.x * .5 + p.y * .4 + uT * 1.3) * .05; }
+`
+const sea = new THREE.Mesh(new THREE.PlaneGeometry(200, 120, 220, 160), new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: WAVE + `varying vec3 vW; varying float vCrest; varying float vBr;
+  void main(){ vec3 p = position; float z = -(p.y + 60.); float br; float c = crest(z, br);
+    float y = c + swell(vec2(p.x, z)) * (1. + uAmp * .3);
+    vCrest = c; vBr = br; vec4 w = modelMatrix * vec4(p.x, y, z, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uT, uHigh, uW; uniform vec3 uGlowC; uniform vec4 uSplash[4]; varying vec3 vW; varying float vCrest; varying float vBr;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main(){ vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.) n = -n;
+    vec3 V = normalize(cameraPosition - vW); float fres = pow(1. - max(dot(n, V), 0.), 4.);
+    vec3 c = vec3(.004, .01, .025) + vec3(.05, .07, .12) * fres;
+    vec3 R = reflect(-V, n); vec3 moonD = normalize(vec3(-.25, .22, -1.)); c += vec3(.9, .9, .8) * pow(max(dot(R, moonD), 0.), 300.) * 1.5;
+    float steep = 1. - n.y, nearShore = smoothstep(-26., -2., vW.z);
+    float sp = step(.985 - uHigh * .03, h(floor(vW.xz * 4.) + floor(uT * 10.)));
+    float glow = smoothstep(.15, .8, vCrest) * steep * 3. * nearShore + vBr * 1.4 + sp * vCrest * (.4 + uHigh);
+    for (int j = 0; j < 4; j++) { float tt = uT - uSplash[j].z; glow += uSplash[j].w * exp(-length(vW.xz - vec2(uSplash[j].x, -uSplash[j].y)) * .6) * exp(-tt * 1.2) * step(0., tt) * 2.; }
+    c += uGlowC * glow * (.6 + .4 * h(floor(vW.xz * 9.)));
+    float d = length(vW - cameraPosition); c = mix(c, vec3(.005, .01, .02), smoothstep(40., 110., d));
+    gl_FragColor = vec4(c, 1.); }` }))
+sea.rotation.x = 0; sea.position.set(0, 0, 0); sea.frustumCulled = false
+// the plane is built in the shader's own coordinates (x, y) -> (x, height, z); give it identity transform
+scene.add(sea)
+// sand with sliding glowing foam
+const sand = new THREE.Mesh(new THREE.PlaneGeometry(200, 30), new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform float uT, uW; uniform vec3 uGlowC; varying vec3 vW;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main(){ float f = fract(uW), reach = (1. - exp(-f * 4.)) * 7. + sin(vW.x * .3 + floor(uW)) * .8;
+    float wet = smoothstep(reach + .5, reach - .5, vW.z);
+    float foam = smoothstep(.6, 0., abs(vW.z - reach)) * (1. - f) * (.5 + .5 * h(floor(vW.xz * 6.)));
+    vec3 c = mix(vec3(.03, .028, .03), vec3(.012, .014, .02), wet) + uGlowC * (foam * 1.4 + wet * (1. - f) * .12);
+    float d = length(vW - cameraPosition); c *= smoothstep(60., 10., d);
+    gl_FragColor = vec4(c, 1.); }` }))
+sand.rotation.x = -Math.PI / 2; sand.position.set(0, 0.25, 14.8); scene.add(sand)
+// moon + stars
+const moon = new THREE.Mesh(new THREE.CircleGeometry(4, 40), new THREE.MeshBasicMaterial({ color: 0xf2f0e0 })); moon.position.set(-60, 52, -230); scene.add(moon)
+const sg = new THREE.BufferGeometry(), sp = new Float32Array(2500 * 3)
+for (let i = 0; i < 2500; i++) { const v = new THREE.Vector3().randomDirection(); v.y = Math.abs(v.y) + 0.02; v.normalize().multiplyScalar(300); if (v.z > 0) v.z = -v.z; sp.set([v.x, v.y, v.z], i * 3) }
+sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xbfc8ff, size: 0.9 })))
+let w = 0, h = 0
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 80 : 60; camera.updateProjectionMatrix() }
+  big *= Math.exp(-a.dt * 0.5)
+  U.uT.value = a.t; U.uW.value = (a.beatCount + a.phase) / every; U.uAmp.value = 0.8 + a.bass * 0.6 + big * 1.2; U.uHigh.value = a.high
+  camera.position.set(Math.sin(a.t * 0.05) * 3, 2.3, 9); camera.lookAt(Math.sin(a.t * 0.04) * 6, 0.4, -30)
+  renderer.setClearColor(0x01020a); renderer.render(scene, camera)
+})
+</script></body></html>

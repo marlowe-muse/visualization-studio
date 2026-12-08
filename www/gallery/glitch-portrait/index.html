@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Glitch Portrait · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Glitch Portrait — Eco original (2026-11-05), MIT, sellable. The lab's Bank 6 · GLITCH on a face instead of
+   a point cloud. A generated singer's portrait (drawn live: the head bobs on the beat, the mouth opens with
+   the loudness, the eyes blink, the hair sways with the mids) is glitched by sixteen pad effects, each
+   stepping on the 1/16 grid like the lab's: slice shift, RGB split, scanline tear, block scramble, freeze,
+   stutter, mirror, pixelate, wave warp, melt, echo, invert strobe, posterise, row stretch, datamosh smear,
+   and a full crash. Velocity = how hard it hits; effects layer. Strong onsets throw a small random glitch. */
+const meta = { try: 'A singing portrait glitched by the pads, stepping on the 1/16 grid: A slices, S RGB-splits, D tears, F scrambles blocks, G freezes, H stutters, J mirrors, K pixelates, L waves, ; melts, Q echoes, W strobes, E posterises, R stretches rows, T smears, Y crashes. Velocity = how hard.', origin: 'Eco original (after the lab\'s Bank 6 · Glitch)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NAMES = ['slice', 'rgb split', 'tear', 'blocks', 'freeze', 'stutter', 'mirror', 'pixelate', 'wave', 'melt', 'echo', 'strobe', 'posterise', 'stretch', 'smear', 'crash']
+const env = new Float32Array(16)
+const kit = VizKit.create({ slug: 'glitch-portrait', title: 'Glitch Portrait', info: meta,
+  onHit(i, v) { env[i] = Math.max(env[i], v); if (i === 4 || i === 5) grab = true } })
+const dec = kit.param({ id: 'dec', label: 'Glitch length', min: 0.1, max: 2, value: 0.5 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const face = document.createElement('canvas'), fg = face.getContext('2d')
+const held = document.createElement('canvas'), hg = held.getContext('2d')
+const prev = document.createElement('canvas'), pg = prev.getContext('2d')
+let grab = false, blink = 0, step = -1, rnd = Math.random
+function drawFace(a, W, H) {
+  const u = Math.min(W, H) / 700, cx = W / 2, bob = Math.pow(1 - a.phase, 2) * 14 * u * (0.4 + a.bass), cy = H * 0.5 + bob
+  const bg = fg.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.7)
+  bg.addColorStop(0, 'hsl(' + (290 + a.high * 40) + ',60%,22%)'); bg.addColorStop(1, 'hsl(' + (220 + a.mid * 30) + ',60%,6%)')
+  fg.fillStyle = bg; fg.fillRect(0, 0, W, H)
+  const S = Math.min(W, H) * 0.32
+  // hair behind
+  fg.strokeStyle = 'hsl(320,70%,45%)'; fg.lineWidth = 6 * u; fg.lineCap = 'round'
+  for (let k = 0; k < 28; k++) { const t = k / 27 - 0.5, x0 = cx + t * S * 1.6, sw = Math.sin(a.t * 2 + k * 0.6) * S * 0.15 * (0.3 + a.mid); fg.beginPath(); fg.moveTo(x0 * 0.98 + cx * 0.02, cy - S * 0.85); fg.quadraticCurveTo(x0 + t * S * 0.6, cy, x0 + t * S * 0.4 + sw, cy + S * 1.25); fg.stroke() }
+  // neck + shoulders
+  fg.fillStyle = 'hsl(25,45%,48%)'; fg.fillRect(cx - S * 0.18, cy + S * 0.6, S * 0.36, S * 0.5)
+  fg.fillStyle = 'hsl(190,70%,35%)'; fg.beginPath(); fg.ellipse(cx, cy + S * 1.45, S * 1.1, S * 0.5, 0, Math.PI, 0); fg.fill()
+  // head
+  fg.fillStyle = 'hsl(25,50%,58%)'; fg.beginPath(); fg.ellipse(cx, cy, S * 0.62, S * 0.8, 0, 0, 6.283); fg.fill()
+  fg.fillStyle = 'hsl(320,70%,40%)'; fg.beginPath(); fg.ellipse(cx, cy - S * 0.55, S * 0.66, S * 0.38, 0, Math.PI, 0); fg.fill()
+  // eyes (closed, singing; blink opens them)
+  const eo = blink
+  for (const s of [-1, 1]) {
+    const ex = cx + s * S * 0.24, ey = cy - S * 0.08
+    fg.fillStyle = 'hsl(0,0%,95%)'; fg.beginPath(); fg.ellipse(ex, ey, S * 0.11, S * 0.06 * eo + 0.5, 0, 0, 6.283); fg.fill()
+    fg.fillStyle = 'hsl(200,70%,30%)'; fg.beginPath(); fg.arc(ex, ey, S * 0.045 * Math.min(1, eo + 0.2), 0, 6.283); fg.fill()
+    fg.strokeStyle = 'hsl(15,40%,25%)'; fg.lineWidth = 3 * u; fg.beginPath(); fg.ellipse(ex, ey, S * 0.12, S * 0.06, 0, Math.PI * 1.05, Math.PI * 1.95); fg.stroke()
+  }
+  // mouth opens with the level
+  const mo = 0.08 + a.level * 0.5
+  fg.fillStyle = 'hsl(350,60%,25%)'; fg.beginPath(); fg.ellipse(cx, cy + S * 0.38, S * 0.14, S * 0.12 * mo + 1, 0, 0, 6.283); fg.fill()
+  fg.strokeStyle = 'hsl(350,60%,40%)'; fg.lineWidth = 4 * u; fg.stroke()
+}
+kit.loop(a => {
+  const changed = VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  for (const cv of [face, held, prev]) if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
+  blink = Math.max(0, blink - a.dt * 4); if (Math.random() < a.dt * 0.4) blink = 1
+  drawFace(a, W, H)
+  if (a.onset && a.onsetStrength > 0.8 && Math.random() < 0.35) env[(Math.random() * 16) | 0] = Math.max(0.4, 0)
+  for (let i = 0; i < 16; i++) env[i] *= Math.exp(-a.dt / dec.value * 3)
+  const s16 = Math.floor((a.beatCount + a.phase) * 4), newStep = s16 !== step; step = s16
+  if (grab) { hg.drawImage(face, 0, 0); grab = false }
+  if (newStep && env[5] > 0.05) hg.drawImage(face, 0, 0)     // stutter re-grabs on each 1/16
+  const E = env
+  // base picture: live face, or freeze/stutter from the held copy
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.filter = 'none'
+  const src = E[4] > 0.05 || E[5] > 0.05 ? held : face
+  g.drawImage(src, 0, 0)
+  // pixelate
+  if (E[7] > 0.05) { const b = Math.max(2, Math.round(4 + E[7] * 40)); g.imageSmoothingEnabled = false; g.drawImage(src, 0, 0, W, H, 0, 0, Math.ceil(W / b), Math.ceil(H / b)); g.drawImage(c, 0, 0, Math.ceil(W / b), Math.ceil(H / b), 0, 0, W, H); g.imageSmoothingEnabled = true }
+  // wave warp (row strips)
+  if (E[8] > 0.05) { const sh = 14; for (let y = 0; y < H; y += sh) g.drawImage(src, 0, y, W, sh, Math.sin(y * 0.02 + a.t * 8) * 40 * E[8], y, W, sh) }
+  // slice shift (random horizontal bands, re-rolled each 1/16)
+  if (E[0] > 0.05) { let r = s16 * 9301; const R = () => (r = (r * 16807) % 2147483647) / 2147483647; for (let k = 0; k < 6; k++) { const y = R() * H, h = (0.02 + R() * 0.08) * H; g.drawImage(src, 0, y, W, h, (R() - 0.5) * W * 0.3 * E[0], y, W, h) } }
+  // tear: one big offset at the scanline that steps
+  if (E[2] > 0.05) { const y = ((s16 * 0.37) % 1) * H; g.drawImage(src, 0, y, W, H - y, W * 0.12 * E[2], y, W, H - y) }
+  // blocks scramble
+  if (E[3] > 0.05) { let r = s16 * 7 + 1; const R = () => (r = (r * 48271) % 2147483647) / 2147483647; const bs = Math.round(Math.min(W, H) / 10); for (let k = 0; k < 14 * E[3]; k++) { const sx = Math.floor(R() * W / bs) * bs, sy = Math.floor(R() * H / bs) * bs, dx = Math.floor(R() * W / bs) * bs, dy = Math.floor(R() * H / bs) * bs; g.drawImage(src, sx, sy, bs, bs, dx, dy, bs, bs) } }
+  // mirror
+  if (E[6] > 0.05) { g.save(); g.globalAlpha = Math.min(1, E[6] * 1.5); g.beginPath(); g.rect(W / 2, 0, W / 2, H); g.clip(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(src, 0, 0); g.restore() }
+  // melt: columns drip down
+  if (E[9] > 0.05) { const cw = 8; for (let x = 0; x < W; x += cw) { const d = (Math.sin(x * 0.13) * 0.5 + 0.5) * H * 0.25 * E[9]; g.drawImage(src, x, 0, cw, H - d, x, d, cw, H - d) } }
+  // row stretch (pixel-sort look): one row smeared vertically
+  if (E[13] > 0.05) { const y = ((s16 * 0.61) % 1) * H; g.drawImage(src, 0, y, W, 2, 0, y, W, H * 0.4 * E[13]) }
+  // smear (datamosh-ish): previous frame displaced, blended over
+  if (E[14] > 0.05) { g.globalAlpha = Math.min(0.9, E[14]); g.drawImage(prev, Math.sin(a.t * 3) * 6, 4); g.globalAlpha = 1 }
+  // echo trail
+  if (E[10] > 0.05) { g.globalAlpha = 0.35 * E[10]; g.globalCompositeOperation = 'lighter'; g.drawImage(prev, -12 * E[10], 0); g.drawImage(prev, 12 * E[10], 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over' }
+  // rgb split
+  if (E[1] > 0.05) { const o = 14 * E[1] * (1 + a.bass); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.5; g.drawImage(src, o, 0); g.drawImage(src, -o, o * 0.3); g.globalAlpha = 1; g.globalCompositeOperation = 'multiply'; g.fillStyle = 'rgb(255,' + (255 - 80 * E[1] | 0) + ',' + (255 - 40 * E[1] | 0) + ')'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over' }
+  // posterise-ish: hard contrast via a colour-dodge wash
+  if (E[12] > 0.05) { g.globalCompositeOperation = 'color-dodge'; g.fillStyle = 'rgba(80,40,120,' + E[12] * 0.8 + ')'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over' }
+  // invert strobe on 1/16 steps
+  if (E[11] > 0.05 && s16 % 2 === 0) { g.globalCompositeOperation = 'difference'; g.fillStyle = 'rgba(255,255,255,' + Math.min(1, E[11]) + ')'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over' }
+  // crash: everything at once, briefly
+  if (E[15] > 0.05) { for (let k = 0; k < 10; k++) { const y = Math.random() * H, h = Math.random() * H * 0.05; g.drawImage(c, 0, y, W, h, (Math.random() - 0.5) * W * 0.5 * E[15], y + (Math.random() - 0.5) * 20, W, h) } g.fillStyle = 'rgba(0,255,180,' + 0.15 * E[15] + ')'; g.fillRect(0, (s16 % 8) / 8 * H, W, H / 16) }
+  // scanlines always, faint
+  g.fillStyle = 'rgba(0,0,0,0.12)'; for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1)
+  pg.drawImage(c, 0, 0)
+})
+</script></body></html>

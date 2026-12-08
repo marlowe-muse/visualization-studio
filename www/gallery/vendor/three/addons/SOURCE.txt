@@ -1,0 +1,1 @@
+MarchingCubes.js — three 0.187.0 examples/jsm/objects/MarchingCubes.js — https://registry.npmjs.org/three/-/three-0.187.0.tgz — MIT (three.js authors; LICENSE in ../LICENSE) — unmodified except a one-line license comment at the top; imports 'three', so pages using it need an import map {"three": "../vendor/three/three.module.js"}. Vendored 2026-11-05 for marching-cubes-blob.

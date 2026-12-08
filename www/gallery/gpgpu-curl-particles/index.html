@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GPGPU Curl Particles · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* GPGPU Curl Particles (2026-11-05) — 65,536 particles simulated entirely on the GPU: positions live in a float
+   texture (256×256) that ping-pongs between two render targets each frame (the GPUComputationRenderer pattern,
+   written from scratch). They ride a curl-noise wind (divergence-free, so they swirl instead of clumping);
+   bass = turbulence, every beat = a radial burst, pads move the emitter / change the field.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Bass stirs the curl-noise wind, every beat bursts the cloud outward. Pads A–K move the emitter, L ; Q W field scale, E R T palettes + burst, Y implodes.', origin: 'GPGPU particles + curl noise (Bridson 2007) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const EMIT = [[0, 0, 0], [-1.6, 0, 0], [1.6, 0, 0], [0, 1.3, 0], [0, -1.3, 0], [0, 0, 1.5], [-1.2, 1, -1], [1.2, -1, 1]]
+const PALS = [[[0.2, 0.6, 1.0], [1.0, 0.35, 0.7]], [[1.0, 0.55, 0.15], [1.0, 0.1, 0.25]], [[0.3, 1.0, 0.6], [0.2, 0.4, 1.0]], [[0.95, 0.95, 1.0], [0.6, 0.3, 1.0]]]
+let emit = new THREE.Vector3(), emitTo = new THREE.Vector3(), burst = 0, fieldScale = 0.9, pal = 0
+const kit = VizKit.create({ slug: 'gpgpu-curl-particles', title: 'GPGPU Curl Particles', info: meta,
+  onHit(i, v) {
+    if (i < 8) { emitTo.set(...EMIT[i]); burst = Math.max(burst, v * 0.7) }
+    else if (i < 12) { fieldScale = [0.5, 0.9, 1.5, 2.4][i - 8]; kit.notice('Field ×' + fieldScale) }
+    else if (i < 15) { pal = (i - 12) % PALS.length; burst = Math.max(burst, v) }
+    else burst = -1.2 * v
+  },
+  onBeat(n) { burst = Math.max(burst, (n % 4 === 0 ? 1 : 0.45) * burstP.value) } })
+const burstP = kit.param({ id: 'burst', label: 'Beat burst', min: 0, max: 2, value: 1 })
+const turbP = kit.param({ id: 'turb', label: 'Turbulence', min: 0.2, max: 3, value: 1 })
+const sizeP = kit.param({ id: 'size', label: 'Point size', min: 0.5, max: 3, value: 1.2 })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+const dpr = Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(dpr)
+const S = 256, N = S * S
+const ftype = renderer.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType
+const rtOpt = { type: ftype, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, stencilBuffer: false }
+let rtA = new THREE.WebGLRenderTarget(S, S, rtOpt), rtB = new THREE.WebGLRenderTarget(S, S, rtOpt)
+// seed: a filled sphere, random life in w
+const init = new Float32Array(N * 4)
+for (let i = 0; i < N; i++) {
+  const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = 1.6 * Math.cbrt(Math.random()), s = Math.sqrt(1 - u * u)
+  init[i * 4] = Math.cos(a) * s * r; init[i * 4 + 1] = u * r; init[i * 4 + 2] = Math.sin(a) * s * r; init[i * 4 + 3] = Math.random()
+}
+const initTex = new THREE.DataTexture(init, S, S, THREE.RGBAFormat, THREE.FloatType); initTex.needsUpdate = true
+const simCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), simScene = new THREE.Scene()
+const simU = { uPos: { value: initTex }, uT: { value: 0 }, uDt: { value: 0.016 }, uTurb: { value: 1 }, uScale: { value: 0.9 }, uBurst: { value: 0 }, uEmit: { value: new THREE.Vector3() }, uHigh: { value: 0 } }
+const simMat = new THREE.ShaderMaterial({ uniforms: simU, depthTest: false, depthWrite: false,
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }',
+  fragmentShader: `
+  precision highp float;
+  uniform sampler2D uPos; uniform float uT, uDt, uTurb, uScale, uBurst, uHigh; uniform vec3 uEmit; varying vec2 vUv;
+  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  vec3 pot(vec3 p){
+    float t = uT * .25;
+    return vec3(sin(p.y * 1.3 + t) + sin(p.z * 2.1 - t * .7) * .6 + sin((p.x + p.y) * 3.1 + t * 1.7) * .25,
+                sin(p.z * 1.7 + t * .8) + sin(p.x * 2.3 + t * .5) * .6 + sin((p.y - p.z) * 2.9 - t * 1.3) * .25,
+                sin(p.x * 1.5 - t * .6) + sin(p.y * 1.9 + t * .9) * .6 + sin((p.z + p.x) * 3.3 + t * 1.1) * .25);
+  }
+  vec3 curl(vec3 p){
+    const float e = .05; vec3 dx = vec3(e, 0., 0.), dy = vec3(0., e, 0.), dz = vec3(0., 0., e);
+    vec3 a = pot(p + dx) - pot(p - dx), b = pot(p + dy) - pot(p - dy), c = pot(p + dz) - pot(p - dz);
+    return vec3(b.z - c.y, c.x - a.z, a.y - b.x) / (2. * e);
+  }
+  void main(){
+    vec4 P = texture2D(uPos, vUv); vec3 p = P.xyz; float life = P.w;
+    vec3 v = curl(p * uScale) * (.35 + uTurb * .9);
+    vec3 rel = p - uEmit; float d = length(rel);
+    v += normalize(rel + 1e-4) * uBurst * 3.5 / (.6 + d);
+    v -= rel * .12;                                  // soft tether so the cloud stays on screen
+    p += v * uDt;
+    life -= uDt * (.12 + uHigh * .25 + h(vUv) * .1);
+    if (life < 0.) {
+      float a = h(vUv + uT) * 6.2831, u = h(vUv * 1.7 + uT) * 2. - 1., r = .35 * pow(h(vUv * 3.1 - uT), .33);
+      p = uEmit + vec3(cos(a) * sqrt(1. - u * u), u, sin(a) * sqrt(1. - u * u)) * r; life = 1.;
+    }
+    gl_FragColor = vec4(p, life);
+  }` })
+const simQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), simMat); simQuad.frustumCulled = false; simScene.add(simQuad)
+// one copy pass: initTex → rtA
+renderer.setRenderTarget(rtA); renderer.render(simScene, simCam); renderer.setRenderTarget(null)
+simU.uPos.value = rtA.texture
+// draw: points that look up their position in the texture
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.1, 100)
+const geo = new THREE.BufferGeometry(), ref = new Float32Array(N * 2), pos0 = new Float32Array(N * 3)
+for (let i = 0; i < N; i++) { ref[i * 2] = (i % S + 0.5) / S; ref[i * 2 + 1] = (Math.floor(i / S) + 0.5) / S }
+geo.setAttribute('position', new THREE.BufferAttribute(pos0, 3)); geo.setAttribute('aRef', new THREE.BufferAttribute(ref, 2))
+geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 50)
+const U = { uPos: { value: rtA.texture }, uPx: { value: dpr }, uSize: { value: 1 }, uC1: { value: new THREE.Color() }, uC2: { value: new THREE.Color() }, uBass: { value: 0 }, uFlash: { value: 0 } }
+const mat = new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `
+  attribute vec2 aRef; uniform sampler2D uPos; uniform float uPx, uSize, uBass; varying float vL; varying float vD;
+  void main(){
+    vec4 P = texture2D(uPos, aRef); vL = P.w; vD = length(P.xyz);
+    vec4 mv = modelViewMatrix * vec4(P.xyz, 1.);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = uSize * uPx * (1. + uBass * .8) * (5. / -mv.z) * smoothstep(0., .15, P.w) * smoothstep(1., .9, P.w);
+  }`,
+  fragmentShader: `
+  uniform vec3 uC1, uC2; uniform float uFlash; varying float vL; varying float vD;
+  void main(){
+    vec2 q = gl_PointCoord - .5; float d = dot(q, q); if (d > .25) discard;
+    vec3 c = mix(uC2, uC1, smoothstep(.0, 1., vL)) * (.35 + .25 * smoothstep(2.5, 0., vD)) + uFlash * .25;
+    gl_FragColor = vec4(c * (1. - d * 4.), 1.);
+  }` })
+const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; scene.add(pts)
+let w = 0, h = 0, orbit = 0, flash = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
+  const dt = Math.min(a.dt, 0.04)
+  emit.lerp(emitTo, Math.min(1, dt * 3))
+  simU.uT.value = a.t; simU.uDt.value = dt; simU.uTurb.value = turbP.value * (0.4 + a.bass * 1.6); simU.uScale.value = fieldScale
+  simU.uBurst.value = burst; simU.uEmit.value.copy(emit); simU.uHigh.value = a.high
+  if (burst > 0.05) flash = Math.max(flash, burst * 0.5)
+  burst *= Math.exp(-dt * 7); flash *= Math.exp(-dt * 6)
+  simU.uPos.value = rtA.texture; renderer.setRenderTarget(rtB); renderer.render(simScene, simCam); renderer.setRenderTarget(null)
+  const tmp = rtA; rtA = rtB; rtB = tmp
+  U.uPos.value = rtA.texture; U.uSize.value = sizeP.value; U.uBass.value = a.bass; U.uFlash.value = flash
+  const P = PALS[pal]; U.uC1.value.setRGB(...P[0]); U.uC2.value.setRGB(...P[1])
+  orbit += dt * (0.12 + a.mid * 0.25)
+  camera.position.set(Math.sin(orbit) * 6, 1.2 + Math.sin(a.t * 0.13) * 1.5, Math.cos(orbit) * 6); camera.lookAt(0, 0, 0)
+  renderer.render(scene, camera)
+})
+</script></body></html>

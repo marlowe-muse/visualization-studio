@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dance Trail Sculpture · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Dance Trail Sculpture — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) records your head, hands, elbows
+   and feet for the last 8 bars; time becomes depth. The paths are drawn as a slowly turning wire
+   sculpture of your dance — newest at the front, eight bars ago at the back — and every beat leaves a
+   bright bead on each path, so the rhythm shows as notches along the wire. Bass thickens the newest wire,
+   beats nudge the rotation. No camera → the synthetic dancer sculpts. Pads 1–4 length (1, 2, 4, 8 bars),
+   5 freeze the sculpture, 6 spin, 7 front view, 8–16 colours. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance for a few bars: your head, hands and feet trace a wire sculpture of the last 8 bars that slowly turns, beats marked as beads. Pads 1–4 trail length, 5 freeze, 6 spin, 7 front view.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const J = [0, 15, 16, 13, 14, 27, 28], JH = [50, 190, 300, 220, 330, 120, 20]
+  let bars = 8, frozen = false, spinV = 0, front = false, hueOff = 0, yaw = 0.6
+  const kit = VizKit.create({ slug: 'dance-trail-sculpture', title: 'Dance Trail Sculpture', info: meta,
+    onHit(i, v) { if (i < 4) bars = [1, 2, 4, 8][i]; else if (i === 4) frozen = !frozen; else if (i === 5) spinV += 3 * v; else if (i === 6) front = !front; else hueOff = (i - 7) * 40 },
+    onBeat() { spinV += 0.25; beatMark = true } })
+  const depth = kit.param({ id: 'depth', label: 'Depth', min: 0.2, max: 1.5, value: 0.8 })
+  const turn = kit.param({ id: 'turn', label: 'Turn speed', min: 0, max: 1, value: 0.2 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'dance a few bars and watch the sculpture grow' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const RATE = 20, hist = []                       // [{t, beat, pts:[x,y]*J}]
+  let lastS = -1, beatMark = false
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose, span = bars * 4 * 60 / a.bpm
+    if (!frozen && P && a.t - lastS >= 1 / RATE) {
+      lastS = a.t; const pts = new Float32Array(J.length * 2)
+      J.forEach((j, k) => { pts[k * 2] = P[j].x; pts[k * 2 + 1] = P[j].y })
+      hist.push({ t: a.t, beat: beatMark, pts }); beatMark = false
+    }
+    while (hist.length && (frozen ? hist.length > RATE * 8 * 4 * 60 / 60 : a.t - hist[0].t > span)) hist.shift()
+    yaw += (front ? (0 - yaw) * 2 : turn.value * 0.5 + spinV) * a.dt; spinV *= Math.exp(-a.dt * 1.5)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,3,10,0.5)'; g.fillRect(0, 0, W, H)
+    if (hist.length < 2) return
+    const n = hist.length, newest = hist[n - 1].t, oldest = hist[0].t, dur = Math.max(0.5, newest - oldest, span * 0.25)
+    const cy0 = Math.cos(yaw), sy0 = Math.sin(yaw), tilt = 0.25, ct = Math.cos(tilt), st = Math.sin(tilt)
+    const S = Math.min(W, H) * 0.8, D = depth.value
+    const proj = (x, y, age) => {                      // world: x,y around centre, z = time depth
+      const X = (x - 0.5) * 1.33, Y = y - 0.55, Z = (age * 2 - 1) * D * 0.5
+      const rx = X * cy0 - Z * sy0, rz = X * sy0 + Z * cy0
+      const ry = Y * ct - rz * st, rz2 = Y * st + rz * ct, p = 1.6 / (1.6 + rz2)
+      return [W / 2 + rx * S * p, H / 2 + ry * S * p, p]
+    }
+    // floor grid of the time axis (beat lines)
+    g.strokeStyle = 'rgba(120,140,200,0.12)'; g.lineWidth = 1 * u; g.beginPath()
+    for (let k = 0; k <= 8; k++) { const age = k / 8, a1 = proj(0.15, 0.95, age), a2 = proj(0.85, 0.95, age); g.moveTo(a1[0], a1[1]); g.lineTo(a2[0], a2[1]) }
+    g.stroke()
+    g.globalCompositeOperation = 'lighter'; g.lineJoin = 'round'; g.lineCap = 'round'
+    const CH = 16
+    for (let k = 0; k < J.length; k++) {
+      const hue = JH[k] + hueOff + a.t * 4
+      for (let ch = 0; ch < CH; ch++) {                // chunks old → new, brighter toward now
+        const i0 = Math.floor(ch / CH * (n - 1)), i1 = Math.min(n - 1, Math.floor((ch + 1) / CH * (n - 1)) + 1)
+        const f = (ch + 1) / CH
+        g.strokeStyle = 'hsla(' + hue + ',95%,' + (40 + f * 30) + '%,' + (0.1 + f * 0.75) + ')'
+        g.lineWidth = (1 + f * f * (3 + a.bass * 6)) * u
+        g.beginPath()
+        for (let i = i0; i <= i1; i++) { const h = hist[i], age = (newest - h.t) / dur, q = proj(h.pts[k * 2], h.pts[k * 2 + 1], age); if (i === i0) g.moveTo(q[0], q[1]); else g.lineTo(q[0], q[1]) }
+        g.stroke()
+      }
+      g.fillStyle = 'hsla(' + hue + ',100%,80%,0.9)'
+      for (let i = 0; i < n; i++) { const h = hist[i]; if (!h.beat) continue; const age = (newest - h.t) / dur, q = proj(h.pts[k * 2], h.pts[k * 2 + 1], age); g.beginPath(); g.arc(q[0], q[1], (2 + 3 * (1 - age)) * u * q[2], 0, 6.283); g.fill() }
+    }
+    // the live skeleton at the front
+    if (P) {
+      g.strokeStyle = 'rgba(230,235,255,' + (0.35 + a.bass * 0.3) + ')'; g.lineWidth = 2.5 * u; g.beginPath()
+      for (const [p, q] of EcoCam.BONES) { const A = proj(P[p].x, P[p].y, 0), B = proj(P[q].x, P[q].y, 0); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]) }
+      g.stroke()
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

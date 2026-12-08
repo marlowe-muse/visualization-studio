@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Visualizer Lab</string>
+    <string name="title_activity_main">Visualizer Lab</string>
+    <string name="package_name">com.sharky.visualizerlab</string>
+    <string name="custom_url_scheme">com.sharky.visualizerlab</string>
+</resources>

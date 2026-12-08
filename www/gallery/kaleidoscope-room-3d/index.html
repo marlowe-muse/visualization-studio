@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kaleidoscope Room 3D · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Kaleidoscope Room 3D (2026-11-05) — standing inside a room whose walls, floor and ceiling are all mirrors, with a
+   glowing sculpture turning in the middle (a torus knot, a wire icosahedron and orbiting light-pearls). The
+   reflections are built the way mirrors really fold space: the room is repeated in a lattice of cells, every other
+   cell flipped, each reflection a little dimmer — so the sculpture repeats to infinity in every direction, mirror
+   seams glowing. The sculpture breathes with the bass, the pearls orbit with the mids, the beat flashes the seams.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'An infinity-mirror room: the turning sculpture repeats forever in every direction, breathing with the bass, pearls orbiting with the mids, the beat flashing the mirror seams. Pads A S D F sculpture moods, G–L palettes, ; Q camera drift, W–Y twist.', origin: 'Infinity mirror room (Yayoi Kusama spirit) via a mirrored lattice of cells — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0.0, 0.33, 0.67], [0.85, 0.95, 0.05], [0.55, 0.6, 0.7], [0.3, 0.2, 0.2], [0.75, 0.0, 0.5]]
+const MOODS = ['Knot', 'Knot + cage', 'Pearls only', 'Cage only']
+let mood = 1, twist = 0, beatK = 0, drift = 0
+const kit = VizKit.create({ slug: 'kaleidoscope-room-3d', title: 'Kaleidoscope Room 3D', info: meta,
+  onHit(i, v) {
+    if (i < 4) { mood = i; kit.notice(MOODS[i]) }
+    else if (i < 9) U.uPal.value.set(...PALS[i - 4])
+    else if (i < 11) drift = (drift + 1) % 3
+    else twist += (i % 2 ? 1 : -1) * v * 1.5
+  },
+  onBeat(n) { beatK = n % 4 === 0 ? 1 : 0.5 } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 200)
+const L = 6, NX = 2, NY = 1, NZ = 2                         // cells from -N..N per axis
+const cells = []
+for (let i = -NX; i <= NX; i++) for (let j = -NY; j <= NY; j++) for (let k = -NZ; k <= NZ; k++) cells.push([i, j, k])
+const NC = cells.length
+const aDim = new Float32Array(NC); cells.forEach((c, n) => { aDim[n] = Math.pow(0.72, Math.abs(c[0]) + Math.abs(c[1]) + Math.abs(c[2])) })
+const U = { uPal: { value: new THREE.Vector3(...PALS[0]) }, uT: { value: 0 }, uBass: { value: 0 }, uBeat: { value: 0 } }
+const glowMat = (kind) => new THREE.ShaderMaterial({ uniforms: { ...U, uKind: { value: kind } }, side: THREE.DoubleSide,
+  vertexShader: `attribute float aDim; varying float vDim; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+  void main(){ vDim = aDim; vP = position; vec4 lp = vec4(position, 1.); vec3 nn = normal;
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp; nn = mat3(instanceMatrix) * nn;
+    #endif
+    vec4 mv = modelViewMatrix * lp; vN = normalize(mat3(modelViewMatrix) * nn); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform vec3 uPal; uniform float uT, uBass, uBeat, uKind; varying float vDim; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+  void main(){ float f = pow(1. - abs(dot(normalize(vN), normalize(vV))), 1.6);
+    vec3 c = .5 + .5 * cos(6.2831 * (uPal + uKind * .2 + length(vP) * .15 + uT * .03));
+    vec3 col = c * (.25 + f * 1.1) * (1. + uBass * .6) + vec3(1.) * f * uBeat * .3;
+    gl_FragColor = vec4(col * vDim, 1.); }` })
+function inst(geo, mat, count) { geo.setAttribute('aDim', new THREE.InstancedBufferAttribute(count === NC ? aDim : new Float32Array(count).map((_, i) => aDim[Math.floor(i / (count / NC))]), 1)); const m = new THREE.InstancedMesh(geo, mat, count); m.frustumCulled = false; scene.add(m); return m }
+const knot = inst(new THREE.TorusKnotGeometry(1.1, 0.28, 160, 16, 2, 3), glowMat(0), NC)
+const cage = inst(new THREE.IcosahedronGeometry(2.1, 1), glowMat(1), NC); cage.material.wireframe = true
+const NPRL = 8, pearls = inst(new THREE.SphereGeometry(0.16, 12, 8), glowMat(2), NC * NPRL)
+// mirror seams: the cell edges as glowing lines
+const seamPos = []
+for (let i = -NX; i <= NX + 1; i++) for (let j = -NY; j <= NY + 1; j++) { const x = (i - 0.5) * L, y = (j - 0.5) * L; seamPos.push(x, y, (-NZ - 0.5) * L, x, y, (NZ + 0.5) * L) }
+for (let i = -NX; i <= NX + 1; i++) for (let k = -NZ; k <= NZ + 1; k++) { const x = (i - 0.5) * L, z = (k - 0.5) * L; seamPos.push(x, (-NY - 0.5) * L, z, x, (NY + 0.5) * L, z) }
+for (let j = -NY; j <= NY + 1; j++) for (let k = -NZ; k <= NZ + 1; k++) { const y = (j - 0.5) * L, z = (k - 0.5) * L; seamPos.push((-NX - 0.5) * L, y, z, (NX + 0.5) * L, y, z) }
+const seamG = new THREE.BufferGeometry(); seamG.setAttribute('position', new THREE.Float32BufferAttribute(seamPos, 3))
+const seamMat = new THREE.LineBasicMaterial({ color: 0x8090ff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false })
+const seams = new THREE.LineSegments(seamG, seamMat); scene.add(seams)
+const m4 = new THREE.Matrix4(), cellM = new THREE.Matrix4(), flipM = new THREE.Matrix4(), rotM = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), tmp = new THREE.Matrix4(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1)
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 95 : 75; camera.updateProjectionMatrix() }
+  beatK *= Math.exp(-a.dt * 4); twist *= Math.exp(-a.dt * 0.5)
+  U.uT.value = a.t; U.uBass.value = a.bass; U.uBeat.value = beatK
+  const s = 1 + a.bass * 0.18 + beatK * 0.05
+  q.setFromEuler(e3.set(a.t * 0.21 + twist, a.t * 0.17, a.t * 0.11)); rotM.compose(v3.set(0, 0, 0), q, one.set(s, s, s))
+  const showK = mood === 0 || mood === 1, showC = mood === 1 || mood === 3, showP = mood !== 3 || true
+  knot.visible = showK; cage.visible = showC; pearls.visible = showP
+  cells.forEach((c, n) => {
+    flipM.makeScale(c[0] % 2 ? -1 : 1, c[1] % 2 ? -1 : 1, c[2] % 2 ? -1 : 1); cellM.makeTranslation(c[0] * L, c[1] * L, c[2] * L)
+    m4.multiplyMatrices(cellM, flipM).multiply(rotM); knot.setMatrixAt(n, m4)
+    q.setFromEuler(e3.set(-a.t * 0.13, a.t * 0.3 + twist * 0.5, 0)); tmp.compose(v3.set(0, 0, 0), q, one.set(1, 1, 1)); m4.multiplyMatrices(cellM, flipM).multiply(tmp); cage.setMatrixAt(n, m4)
+    for (let p = 0; p < NPRL; p++) {
+      const an = a.t * (0.6 + a.mid * 0.8) + p / NPRL * Math.PI * 2, rr = 2.5 + Math.sin(a.t * 0.7 + p) * 0.3
+      tmp.makeTranslation(Math.cos(an) * rr, Math.sin(an * 2 + p) * 0.8, Math.sin(an) * rr); m4.multiplyMatrices(cellM, flipM).multiply(tmp); pearls.setMatrixAt(n * NPRL + p, m4)
+    }
+  })
+  knot.instanceMatrix.needsUpdate = true; cage.instanceMatrix.needsUpdate = true; pearls.instanceMatrix.needsUpdate = true
+  seamMat.opacity = 0.18 + beatK * 0.5 + a.high * 0.2; seamMat.color.setRGB(0.5 + 0.5 * Math.cos(6.2831 * (U.uPal.value.x + a.t * 0.03)), 0.5 + 0.5 * Math.cos(6.2831 * (U.uPal.value.y + a.t * 0.03)), 0.5 + 0.5 * Math.cos(6.2831 * (U.uPal.value.z + a.t * 0.03)))
+  const dr = [[2.2, 1.0, 2.4], [0.4, -2.0, 2.6], [2.6, 2.2, -0.5]][drift]
+  camera.position.set(Math.sin(a.t * 0.09) * dr[0], Math.sin(a.t * 0.07) * dr[1], Math.cos(a.t * 0.09) * dr[2])
+  camera.lookAt(Math.sin(a.t * 0.05) * 0.5, 0, 0)
+  renderer.setClearColor(0x010103); renderer.render(scene, camera)
+})
+</script></body></html>

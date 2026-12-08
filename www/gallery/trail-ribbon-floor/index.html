@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Trail Ribbon Floor · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Trail Ribbon Floor — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) puts your feet on a glowing
+   perspective floor (left/right from your place in the frame, near/far from how big you appear). Each
+   foot draws a ribbon behind it across the floor, warm for the left foot and cool for the right; the
+   ribbons ripple up off the floor with the music, a pulse of light runs along them on every beat, the bass
+   widens them, and they fade after a few bars, so the floor shows the shape of your footwork. A small
+   figure of you stands at the head of the ribbons. No camera → the synthetic dancer wanders and draws.
+   Pads 1 clear, 2–4 ribbon length (1, 4, 8 bars), 5 ripple on/off, 6 grid on/off, 7–16 colour pairs. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance around: your feet draw glowing ribbons across a perspective floor that ripple with the music and pulse on every beat; the floor shows your footwork. Pads 1 clear, 2–4 ribbon length, 5 ripple, 6 grid.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const PAIRS = [[20, 190], [330, 160], [50, 270], [0, 210], [100, 300], [40, 40], [180, 180], [280, 60], [140, 350], [210, 30]]
+  let bars = 4, ripple = true, grid = true, pair = 0
+  const trails = [[], []], pulses = []
+  const kit = VizKit.create({ slug: 'trail-ribbon-floor', title: 'Trail Ribbon Floor', info: meta,
+    onHit(i) { if (i === 0) { trails[0].length = 0; trails[1].length = 0 } else if (i < 4) bars = [1, 4, 8][i - 1]; else if (i === 4) ripple = !ripple; else if (i === 5) grid = !grid; else pair = i - 6 },
+    onBeat() { pulses.push(curT) } })
+  const width = kit.param({ id: 'w', label: 'Ribbon width', min: 0.3, max: 3, value: 1.2 })
+  const room = kit.param({ id: 'room', label: 'Room scale', min: 0.5, max: 2, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'dance around the room' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  let curT = 0
+  kit.loop(a => {
+    curT = a.t
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, u = Math.min(W, H) / 700
+    cam.update(a)
+    let P = cam.pose
+    if (P && !cam.tracking) {                                        // synthetic wander across the room
+      const wx = 0.5 + Math.sin(a.t * 0.27) * 0.3 + Math.sin(a.t * 0.71) * 0.06, wz = 0.5 + Math.sin(a.t * 0.19 + 1) * 0.35, sc = 0.7 + wz * 0.55, cx = (P[23].x + P[24].x) / 2
+      P = P.map(p => ({ x: wx + (p.x - cx) * sc, y: 0.25 + (p.y - 0.25) * sc }))
+    }
+    // floor coordinates: x −1..1 across, z 0 (far) .. 1 (near)
+    const horizon = H * 0.3, proj = (x, z, y) => { const s = 0.25 + z * 0.75, px = W / 2 + x * W * 0.55 * s * room.value, py = horizon + (H - horizon) * Math.pow(z, 1.25) - (y || 0) * s * H * 0.15; return [px, py, s] }
+    let me = null
+    if (P) {
+      const torso = Math.abs((P[23].y + P[24].y) / 2 - (P[11].y + P[12].y) / 2) + 0.02
+      const z = Math.max(0.05, Math.min(1, (torso - 0.1) / 0.22)), toF = p => ({ x: (p.x - 0.5) * 2 * (1.25 - z * 0.4), z })
+      me = toF({ x: (P[23].x + P[24].x) / 2 })
+      ;[27, 28].forEach((j, k) => { const f = toF(P[j]), tr = trails[k], last = tr[tr.length - 1]; if (!last || Math.hypot(f.x - last.x, f.z - last.z) > 0.01) tr.push({ x: f.x + (k ? 0.02 : -0.02), z: f.z, t: a.t, b: a.bass }) })
+    }
+    const span = bars * 4 * 60 / a.bpm
+    for (const tr of trails) while (tr.length && (a.t - tr[0].t > span || tr.length > 400)) tr.shift()
+    while (pulses.length && a.t - pulses[0] > 3) pulses.shift()
+    // floor
+    g.globalCompositeOperation = 'source-over'
+    const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#04030a'); sky.addColorStop(0.3, 'hsl(' + PAIRS[pair][1] + ',40%,' + (6 + a.bass * 5) + '%)'); sky.addColorStop(1, '#020206')
+    g.fillStyle = sky; g.fillRect(0, 0, W, H)
+    if (grid) {
+      g.strokeStyle = 'hsla(' + PAIRS[pair][1] + ',70%,55%,' + (0.12 + a.level * 0.1) + ')'; g.lineWidth = 1 * u; g.beginPath()
+      for (let i = -10; i <= 10; i++) { const p0 = proj(i / 10 * 1.3, 0), p1 = proj(i / 10 * 1.3, 1); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]) }
+      for (let k = 0; k <= 12; k++) { const z = ((k / 12) + (a.t * 0.02) % (1 / 12)), p0 = proj(-1.3, z), p1 = proj(1.3, z); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]) }
+      g.stroke()
+    }
+    // ribbons
+    g.globalCompositeOperation = 'lighter'
+    trails.forEach((tr, k) => {
+      if (tr.length < 2) return
+      const hue = PAIRS[pair][k]
+      const pts = tr.map((p, i) => {
+        const age = (a.t - p.t) / span, wave = ripple ? Math.sin(i * 0.25 - a.t * 4) * (a.freqF[(i * 3) % 200 + 3] || 0) * 0.6 : 0
+        let pl = 0; for (const t0 of pulses) { const pos = (a.t - t0) / 1.5; pl += Math.exp(-Math.pow((1 - age) - (1 - pos), 2) * 200) * Math.max(0, 1 - pos) }
+        const q = proj(p.x, p.z, Math.max(0, wave)); return { x: q[0], y: q[1], s: q[2], al: Math.max(0, 1 - age), pl, b: p.b }
+      })
+      for (const [wm, am, l] of [[4, 0.18, 58], [0.8, 0.9, 80]]) {
+        for (let i = 1; i < pts.length; i++) {
+          const p = pts[i - 1], q = pts[i]
+          g.strokeStyle = 'hsla(' + hue + ',100%,' + (l + q.pl * 15) + '%,' + Math.min(1, q.al * am * (1 + q.pl * 2)) + ')'
+          g.lineWidth = (6 + q.b * 10) * width.value * u * q.s * wm * 0.5 * (1 + q.pl)
+          g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke()
+        }
+      }
+    })
+    // you, small, at the head of the ribbons
+    if (me && P) {
+      const base = proj(me.x, me.z), s = base[2] * H * 0.32, fy = Math.max(P[27].y, P[28].y), hx = (P[23].x + P[24].x) / 2, bh = Math.max(0.2, fy - P[0].y)
+      g.strokeStyle = 'rgba(235,240,255,0.85)'; g.lineWidth = 3 * u * base[2] + 1; g.lineCap = 'round'; g.beginPath()
+      for (const [p, q] of EcoCam.BONES) { g.moveTo(base[0] + (P[p].x - hx) / bh * s * 1.33, base[1] + (P[p].y - fy) / bh * s); g.lineTo(base[0] + (P[q].x - hx) / bh * s * 1.33, base[1] + (P[q].y - fy) / bh * s) }
+      g.stroke(); g.beginPath(); g.arc(base[0] + (P[0].x - hx) / bh * s * 1.33, base[1] + (P[0].y - fy) / bh * s, s * 0.06, 0, 6.283); g.stroke()
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

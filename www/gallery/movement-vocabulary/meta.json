@@ -1,0 +1,19 @@
+{
+ "name": "Movement Vocabulary",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and do moves: arms up, spin, squat, step left/right, shake, clap. Each is detected and fires its own visual signature (bigger on the beat) and is added to a live move log along the bottom (● = on the beat). No camera: the synthetic dancer performs a routine of all six. Pads 1–6 fire a signature.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "gesture",
+  "moves",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

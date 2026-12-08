@@ -1,0 +1,3 @@
+@mediapipe/tasks-vision 1.1.1 (vision_bundle.mjs renamed .js so every static server, Capacitor's included, serves it as JavaScript + SIMD wasm only; Android WebView and desktop Chrome have WebAssembly SIMD).
+hand_landmarker.glb = hand_landmarker.task (float16), renamed for static-server MIME compatibility.
+pose_landmarker_lite.glb = pose_landmarker_lite.task (float16, 5,777,746 B) from storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/, renamed .glb for the same MIME reason; added 2026-11-01 for v0.7 body tracking.

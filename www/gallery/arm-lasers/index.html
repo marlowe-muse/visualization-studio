@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arm Lasers · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Arm Lasers — Eco original (2026-11-05), MIT, sellable.
+   You are the laser operator. MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) reads
+   the line from each shoulder through the wrist, and each arm fires a fan of club lasers along it through
+   drifting haze, so pointing aims the show. Bass spreads the fan, every beat flashes it brighter and adds
+   a beam, the spectrum colours each beam, onsets strobe a burst from your head. Raise both arms and the
+   two fans cross into a canopy. You stand in front as a dark silhouette rimmed in the laser colour.
+   No camera → the synthetic dancer runs the show. Pads 1–4 colour rigs, 5 fan width, 6 strobe, 7 add
+   leg beams, 8 haze on/off, 9–16 beam counts. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and point your arms: each arm fires a fan of lasers through the haze where it points; bass spreads the fans, beats flash them, both arms up makes a canopy. Pads 1–4 colour rigs, 5 fan width, 6 strobe, 7 leg beams.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const RIGS = [[120, 120], [0, 300], [190, 280], [40, 200]]
+  let rig = 0, wide = 1, strobe = false, legBeams = false, haze = true, beams = 5, flash = 0, burst = 0
+  const kit = VizKit.create({ slug: 'arm-lasers', title: 'Arm Lasers', info: meta,
+    onHit(i, v) { if (i < 4) rig = i; else if (i === 4) wide = wide > 1.5 ? 1 : 2.2; else if (i === 5) strobe = !strobe; else if (i === 6) legBeams = !legBeams; else if (i === 7) haze = !haze; else beams = 3 + (i - 8) * 2; flash = Math.max(flash, v) },
+    onBeat() { flash = 1 } })
+  const spread = kit.param({ id: 'spread', label: 'Fan spread', min: 0.05, max: 1, value: 0.35 })
+  const silh = kit.param({ id: 'silh', label: 'Silhouette', min: 0, max: 1, value: 0.8 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'point your arms to aim the lasers' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  // haze: a few big soft blobs drifting (cheap, pre-rendered once)
+  const hz = document.createElement('canvas'); hz.width = 256; hz.height = 256
+  ;(() => { const x = hz.getContext('2d'); for (let i = 0; i < 40; i++) { const px = Math.random() * 256, py = Math.random() * 256, r = 30 + Math.random() * 70, rg = x.createRadialGradient(px, py, 0, px, py, r); rg.addColorStop(0, 'rgba(255,255,255,0.10)'); rg.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = rg; x.fillRect(0, 0, 256, 256) } })()
+  function fan(x, y, ang, n, sp, hueA, hueB, a, W, H, u) {
+    const L = Math.hypot(W, H)
+    for (let k = 0; k < n; k++) {
+      const f = n > 1 ? k / (n - 1) - 0.5 : 0, an = ang + f * sp
+      const band = a.freqF[Math.floor((k / n) * 200) + 4] || 0
+      const hue = hueA + (hueB - hueA) * (k / Math.max(1, n - 1))
+      const al = (0.12 + band * 0.4 + flash * 0.35) * (strobe && a.phase > 0.5 ? 0.1 : 1)
+      const ex = x + Math.cos(an) * L, ey = y + Math.sin(an) * L
+      for (const [w, m] of [[10, 0.18], [3, 0.6], [1.2, 1]]) { g.strokeStyle = 'hsla(' + hue + ',100%,' + (m === 1 ? 80 : 55) + '%,' + al * m + ')'; g.lineWidth = w * u; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke() }
+    }
+  }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose
+    flash *= Math.exp(-a.dt * 5); if (a.onset && a.onsetStrength > 1) burst = 1; burst *= Math.exp(-a.dt * 7)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(1,1,4,0.55)'; g.fillRect(0, 0, W, H)
+    const [hA, hB] = RIGS[rig]
+    g.globalCompositeOperation = 'lighter'
+    if (haze) {                                       // drifting haze lit faintly by the lasers
+      g.globalAlpha = 0.25 + a.bass * 0.25 + flash * 0.2
+      const o1 = (a.t * 12) % 256, o2 = (a.t * 7) % 256, s = Math.max(W, H) / 256 * 1.2
+      for (const [ox, sc] of [[o1, s], [-o2, s * 1.4]]) for (let i = -1; i <= 1; i++) g.drawImage(hz, (ox + i * 256) * sc, 0, 256 * sc, 256 * sc)
+      g.globalAlpha = 1
+    }
+    if (P) {
+      const n = beams + (flash > 0.5 ? 1 : 0), sp = (spread.value + a.bass * 0.4) * wide
+      for (const [s, w] of [[11, 15], [12, 16]]) {
+        const sx = M.X(P[s]), sy = M.Y(P[s]), wx = M.X(P[w]), wy = M.Y(P[w])
+        fan(wx, wy, Math.atan2(wy - sy, wx - sx), n, sp, hA, hB, a, W, H, u)
+      }
+      if (legBeams) for (const [h, k] of [[23, 27], [24, 28]]) { const sx = M.X(P[h]), sy = M.Y(P[h]), wx = M.X(P[k]), wy = M.Y(P[k]); fan(wx, wy, Math.atan2(wy - sy, wx - sx), 3, sp * 0.6, hB, hA, a, W, H, u) }
+      if (burst > 0.05) { const hx = M.X(P[0]), hy = M.Y(P[0]); g.globalAlpha = burst; fan(hx, hy, -Math.PI / 2, 12, Math.PI * 1.6, hA, hB, a, W, H, u); g.globalAlpha = 1 }
+      // the operator: dark silhouette, laser-rim
+      g.globalCompositeOperation = 'source-over'
+      if (silh.value > 0.01) {
+        g.lineCap = 'round'; g.lineJoin = 'round'
+        g.strokeStyle = 'hsla(' + hA + ',100%,60%,' + silh.value * (0.5 + flash * 0.5) + ')'; g.lineWidth = 26 * u
+        g.beginPath(); for (const [p, q] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[q]), M.Y(P[q])) } g.stroke()
+        g.strokeStyle = 'rgba(0,0,0,' + silh.value + ')'; g.lineWidth = 20 * u; g.stroke()
+        g.fillStyle = 'rgba(0,0,0,' + silh.value + ')'; g.beginPath(); g.moveTo(M.X(P[11]), M.Y(P[11])); g.lineTo(M.X(P[12]), M.Y(P[12])); g.lineTo(M.X(P[24]), M.Y(P[24])); g.lineTo(M.X(P[23]), M.Y(P[23])); g.fill()
+        g.beginPath(); g.arc(M.X(P[0]), M.Y(P[0]), 24 * u, 0, 6.283); g.fill()
+        g.globalCompositeOperation = 'lighter'
+        for (const w of [15, 16]) { const x = M.X(P[w]), y = M.Y(P[w]), rg = g.createRadialGradient(x, y, 0, x, y, 30 * u); rg.addColorStop(0, 'hsla(' + hB + ',100%,85%,0.9)'); rg.addColorStop(1, 'hsla(' + hB + ',100%,50%,0)'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, 30 * u, 0, 6.283); g.fill() }
+      }
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

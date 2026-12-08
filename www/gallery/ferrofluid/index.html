@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ferrofluid · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Ferrofluid (original, Eco 2026-11-05, MIT). A pool of glossy black magnetic fluid seen from above: the
+   Rosensweig spikes grow with the bass (each spike also listens to its own slice of the spectrum), a second
+   inner ring answers the mids, every beat makes the whole crown jump, highs tighten the gloss. Pads 1–16 place
+   a magnet at a 4×4 grid spot — the pool leans toward it and the spikes on that side stretch. Shader, no
+   textures. */
+const meta = { try: 'The spikes rise with the bass and jump on every beat; each spike also follows its own frequency band. Pads place a magnet on a 4x4 grid and the fluid leans toward it.', origin: 'Eco original (Rosensweig instability in ferrofluid)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let mag = [0, 0, 0], magT = [0, 0, 0]
+const kit = VizKit.create({ slug: 'ferrofluid', title: 'Ferrofluid', info: meta, onHit(i, v) { magT = [((i % 4) - 1.5) * 0.28, (Math.floor(i / 4) - 1.5) * 0.22, 0.6 + v * 0.6] } })
+const spikesP = kit.param({ id: 'spikes', label: 'Spike height', min: 0.2, max: 2, value: 1 })
+const tint = kit.param({ id: 'tint', label: 'Reflection', options: ['Studio white', 'Neon club', 'Sunset', 'Oil slick'], value: 1 })
+const NS = 24, spk = new Float32Array(NS), spk2 = new Float32Array(NS)
+const sh = VizKit.util.shader(document.getElementById('c'), `
+uniform float uA[24]; uniform float uB[24]; uniform vec3 uMag; uniform float uRot, uJump, uTint, uR;
+float field(vec2 p){
+  vec2 c=uMag.xy*uMag.z*.35; vec2 q=p-c;
+  float r=length(q), th=atan(q.y,q.x)-uRot;
+  float seg=6.2831853/24.;
+  float k=floor(th/seg+.5), d=abs(th-k*seg)/(seg*.5);
+  int ki=int(mod(k+24.,24.));
+  float a=0.,b=0.;
+  for(int i=0;i<24;i++){ if(i==ki){a=uA[i];b=uB[i];} }
+  vec2 md=uMag.xy-c; float lean=1.+uMag.z*max(0.,dot(normalize(q+1e-5),normalize(md+1e-5)))*.8;
+  float spike=a*lean*pow(max(0.,1.-d),2.2)*(1.+uJump*.5);
+  float th2=th+seg*.5; float k2=floor(th2/seg+.5), d2=abs(th2-k2*seg)/(seg*.5);
+  float inner=b*.5*pow(max(0.,1.-d2),3.)*smoothstep(uR*.4,uR*.75,r);
+  float base=uR*(1.+.04*sin(th*3.+iTime)+uJump*.05);
+  return (base+spike+inner)-r;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 p=(fc-.5*iResolution.xy)/iResolution.y;
+  float f=field(p);
+  float e=1.5/iResolution.y;
+  vec2 gr=vec2(field(p+vec2(e,0))-field(p-vec2(e,0)), field(p+vec2(0,e))-field(p-vec2(0,e)))/(2.*e);
+  float h=clamp(f*6.,0.,1.);
+  vec3 n=normalize(vec3(gr*.35*(1.-h*.6), 1.));
+  vec3 v=vec3(0,0,1), rf=reflect(-v,n);
+  vec3 env;
+  float ang=atan(rf.y,rf.x), up=rf.z;
+  if(uTint<.5) env=vec3(smoothstep(.2,1.,sin(ang*2.)*.5+.5))*.9+.05;
+  else if(uTint<1.5) env=(.5+.5*cos(6.28*(ang/6.28+vec3(0,.33,.67)+iTime*.05)))*smoothstep(.0,.6,1.-up)*1.3;
+  else if(uTint<2.5) env=mix(vec3(1.,.4,.1),vec3(.3,.1,.5),.5+.5*sin(ang))*smoothstep(0.,.7,1.-up)*1.2;
+  else env=(.5+.5*cos(6.28*(f*8.+ang*.3+vec3(0,.33,.67))))*.8;
+  float fres=pow(1.-n.z,1.5);
+  float spec=pow(max(dot(n,normalize(vec3(.4,.6,.7))),0.),40.+iHigh*120.);
+  vec3 fluid=vec3(.008)+env*fres*1.2+spec*vec3(1.);
+  float inside=smoothstep(-e*1.5,e*1.5,f);
+  vec3 bg=vec3(.03,.03,.05)+vec3(.04,.03,.06)*(1.-length(p))*(1.+iBass);
+  float shadow=(1.-smoothstep(0.,.08,-f))*.6;
+  vec3 col=mix(bg*(1.-shadow),fluid,inside);
+  col+=vec3(.6,.4,1.)*iHit*.1*inside;
+  o=vec4(col,1.);
+}`, { uniforms: '' })
+let rot = 0, jump = 0
+kit.loop(a => {
+  if (a.beat) jump = a.beatCount % 4 === 0 ? 1 : 0.6
+  jump *= Math.exp(-a.dt * 7); rot = (rot + a.dt * (0.05 + a.mid * 0.15)) % 6.283185
+  for (let k = 0; k < 3; k++) mag[k] += (magT[k] - mag[k]) * Math.min(1, a.dt * 3)
+  magT[2] *= Math.exp(-a.dt * 0.25)
+  const nb = a.bins, R = 0.2
+  for (let i = 0; i < NS; i++) {
+    const j = i < NS / 2 ? i : NS - 1 - i   // symmetric: low bands at both ends
+    const lo = Math.floor(Math.pow(j / (NS / 2), 2) * nb * 0.4) + 1, hi = lo + 2 + j * 2
+    let e = 0; for (let k = lo; k < hi; k++) e += a.freqF[k]; e /= (hi - lo)
+    const tgt = R * spikesP.value * (0.12 + a.bass * 0.55 + e * 0.5)
+    spk[i] += (tgt - spk[i]) * Math.min(1, a.dt * (tgt > spk[i] ? 18 : 5))
+    const t2 = R * spikesP.value * (0.05 + a.mid * 0.45)
+    spk2[i] += (t2 * (0.6 + 0.4 * Math.sin(i * 1.7 + a.t)) - spk2[i]) * Math.min(1, a.dt * 8)
+  }
+  sh.draw(a, { uA: spk, uB: spk2, uMag: mag, uRot: rot, uJump: jump, uTint: tint.value, uR: R * (1 + a.level * 0.15) })
+})
+</script></body></html>

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Whale Song · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Whale Song (2026-11-06) — deep blue water, shafts of light from far above, and three great whales gliding slowly
+   past. Their bodies are traced with bioluminescent lines that light up with the music (the mids are the song: the
+   lines brighten and run along the body while it sings), the tail flukes beat on the tempo, every beat a soft
+   pulse travels from head to tail, plankton drifts. Slow and enormous, for ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Three great whales glide through deep water; their glowing body lines sing with the mids, flukes beat with the tempo, a pulse runs head to tail every beat. Pads A–K a whale calls (bright wave), L ; Q glow colours, W closer/farther, E–Y light shafts.', origin: 'Humpback whales in the deep — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0.3, 0.85, 1.0], [0.6, 0.45, 1.0], [0.35, 1.0, 0.7]]
+let palI = 0, near = 0, shaftK = 0, beatT = -9, tNow = 0
+const call = [0, 0, 0]
+const kit = VizKit.create({ slug: 'whale-song', title: 'Whale Song', info: meta,
+  onHit(i, v) {
+    if (i < 8) call[i % 3] = Math.max(call[i % 3], v)
+    else if (i < 11) palI = i - 8
+    else if (i === 11) near = (near + 1) % 2
+    else shaftK = Math.max(shaftK, v)
+  },
+  onBeat() { beatT = tNow } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400)
+// whale body: a lathe along +x (head at +x), flattened, with a fluke; bent in the vertex shader for the swim
+const prof = []; for (let i = 0; i <= 40; i++) { const t = i / 40, r = Math.pow(Math.sin(Math.PI * Math.pow(t, 0.75)), 0.8) * 1.6 * (1 - t * 0.15) + 0.06; prof.push(new THREE.Vector2(Math.max(0.02, r), (t - 0.5) * 16)) }
+const body = new THREE.LatheGeometry(prof, 32); body.rotateZ(-Math.PI / 2)              // axis along x, t=1 (head) at +x
+const fluke = new THREE.BufferGeometry(); fluke.setAttribute('position', new THREE.Float32BufferAttribute([-8, 0, 0, -10.8, 0, 3.4, -9.6, 0, 0, -8, 0, 0, -9.6, 0, 0, -10.8, 0, -3.4], 3)); fluke.computeVertexNormals()
+const finG = new THREE.BufferGeometry(); finG.setAttribute('position', new THREE.Float32BufferAttribute([3, -0.6, 1.3, 1.6, -0.9, 1.3, -0.5, -2.5, 4.6, 3, -0.6, -1.3, -0.5, -2.5, -4.6, 1.6, -0.9, -1.3], 3)); finG.computeVertexNormals()
+const U0 = { uT: { value: 0 }, uC: { value: new THREE.Color() }, uBeat: { value: 9 } }
+const whaleMat = (k) => new THREE.ShaderMaterial({ uniforms: { ...U0, uPh: { value: k * 2.1 }, uSong: { value: 0 }, uCall: { value: 0 } }, side: THREE.DoubleSide,
+  vertexShader: `uniform float uT, uPh; varying vec3 vP; varying vec3 vN; varying vec3 vW;
+  void main(){ vec3 p = position; float t = clamp((p.x + 8.) / 16., 0., 1.); float sw = sin(uT * 1.6 + uPh - t * 2.4) * pow(1. - t, 2.) * 1.4; p.y += sw; if (p.x < -7.9) p.y += sin(uT * 1.6 + uPh - .2) * 1.2;
+    vP = position; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uT, uSong, uCall, uBeat; uniform vec3 uC; varying vec3 vP; varying vec3 vN; varying vec3 vW;
+  void main(){ float t = clamp((vP.x + 11.) / 19., 0., 1.); float belly = smoothstep(.2, -.6, vP.y);
+    vec3 skin = mix(vec3(.02, .035, .06), vec3(.08, .1, .13), belly) * (.6 + .4 * max(normalize(vN).y, 0.));
+    float grooves = smoothstep(.12, 0., abs(fract(vP.z * 3.) - .5) - .38) * belly * step(.45, t);
+    float lines = smoothstep(.05, 0., abs(fract(atan(vP.z, vP.y) * 1.27 + t * .5) - .5) - .45);
+    float run = .5 + .5 * sin(t * 18. - uT * 5.);
+    float pulse = exp(-abs(t - (1. - uBeat * .9)) * 12.) * exp(-uBeat * 1.5);
+    vec3 c = skin + uC * (lines * (.06 + uSong * .9 * run) + grooves * uSong * .5 + (lines + grooves) * (pulse * .8 + uCall));
+    float d = length(vW - cameraPosition); c = mix(c, vec3(.005, .03, .07), smoothstep(20., 120., d));
+    gl_FragColor = vec4(c, 1.); }` })
+const whales = []
+for (let k = 0; k < 3; k++) {
+  const g = new THREE.Group(), mat = whaleMat(k)
+  g.add(new THREE.Mesh(body, mat), new THREE.Mesh(fluke, mat), new THREE.Mesh(finG, mat))
+  const s = k === 0 ? 1 : 0.55 + k * 0.1; g.scale.setScalar(s); scene.add(g)
+  whales.push({ g, mat, k, r: 26 + k * 9, y: -2 + k * 5, sp: 0.035 - k * 0.006, ph: k * 2.2 })
+}
+// light shafts + plankton
+const shaftGeo = new THREE.CylinderGeometry(2, 5, 160, 20, 1, true); shaftGeo.translate(0, -80, 0)
+const SH = { uI: { value: 0.5 } }
+const shaftMat = new THREE.ShaderMaterial({ uniforms: SH, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vA; void main(){ vA = -position.y / 160.; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform float uI; varying vec3 vN; varying vec3 vV; varying float vA; void main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), 2.); gl_FragColor = vec4(vec3(.35, .65, .85) * e * (1. - vA) * uI * .22, 1.); }' })
+const shafts = new THREE.Group(); scene.add(shafts)
+for (let i = 0; i < 9; i++) { const m = new THREE.Mesh(shaftGeo, shaftMat); m.position.set((Math.random() - 0.5) * 120, 70, -Math.random() * 120 + 20); m.rotation.set(0.2 + Math.random() * 0.1, 0, (Math.random() - 0.5) * 0.3); m.frustumCulled = false; shafts.add(m) }
+const NP = 2500, pg = new THREE.BufferGeometry(), pp = new Float32Array(NP * 3)
+for (let i = 0; i < NP; i++) pp.set([(Math.random() - 0.5) * 120, (Math.random() - 0.5) * 60, (Math.random() - 0.5) * 120], i * 3)
+pg.setAttribute('position', new THREE.BufferAttribute(pp, 3)); const plankMat = new THREE.PointsMaterial({ color: 0x9fd8ff, size: 0.12, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }); const plank = new THREE.Points(pg, plankMat); scene.add(plank)
+const glowC = new THREE.Color(), bg = new THREE.Color()
+let w = 0, h = 0, dist = 34
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 75 : 55; camera.updateProjectionMatrix() }
+  glowC.lerp(new THREE.Color(...PALS[palI]), Math.min(1, a.dt * 1.5)); U0.uC.value.copy(glowC)
+  U0.uT.value = a.t * (a.bpm / 120) * 0.5; U0.uBeat.value = Math.min(9, (a.t - beatT) * 2)
+  shaftK *= Math.exp(-a.dt * 0.6); SH.uI.value = 0.45 + a.high * 0.4 + shaftK * 1.5
+  whales.forEach((W, i) => {
+    call[i] *= Math.exp(-a.dt * 0.8)
+    W.ph += a.dt * W.sp; const an = W.ph, x = Math.cos(an) * W.r, z = Math.sin(an) * W.r * 0.6 - 10, y = W.y + Math.sin(a.t * 0.2 + i) * 2
+    W.g.position.set(x, y, z); W.g.rotation.set(0, -Math.atan2(Math.cos(an) * W.r * 0.6, -Math.sin(an) * W.r), Math.sin(a.t * 0.25 + i) * 0.08)
+    W.mat.uniforms.uSong.value = a.mid * (i === 0 ? 1 : 0.7); W.mat.uniforms.uCall.value = call[i]
+  })
+  plank.rotation.y += a.dt * 0.005; plankMat.opacity = 0.35 + a.high * 0.3
+  dist += ((near ? 20 : 36) - dist) * Math.min(1, a.dt)
+  camera.position.set(Math.sin(a.t * 0.02) * 6, 2 + Math.sin(a.t * 0.05) * 2, dist - 10); camera.lookAt(0, 2, -10)
+  bg.setRGB(0.004, 0.025 + a.bass * 0.01, 0.06 + a.bass * 0.015); renderer.setClearColor(bg); renderer.render(scene, camera)
+})
+</script></body></html>

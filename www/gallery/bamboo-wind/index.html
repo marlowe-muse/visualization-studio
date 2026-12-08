@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bamboo Wind · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Bamboo Wind (2026-11-06) — walking slowly through a bamboo grove. The tall jointed stalks bend and sway with the
+   mids (gusts roll through the grove as a wave), their leaf crowns shiver, and the sunlight that falls through
+   flickers with the hi-hats — dappled light dancing on the stalks and the ground. Every beat sends a soft gust
+   through. Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Walk through a bamboo grove: stalks sway with the mids as gusts roll through, the dappled sunlight flickers with the hats, each beat sends a soft gust. Pads A–K gusts, L ; Q light (morning, golden, misty), W walk/stand, E–Y look up.', origin: 'Bamboo grove (Arashiyama spirit) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const LIGHTS = [{ sun: [1.0, 0.97, 0.85], fog: [0.62, 0.74, 0.6], leaf: [0.35, 0.6, 0.25] }, { sun: [1.0, 0.78, 0.45], fog: [0.75, 0.62, 0.42], leaf: [0.5, 0.55, 0.2] }, { sun: [0.85, 0.92, 1.0], fog: [0.75, 0.8, 0.82], leaf: [0.3, 0.5, 0.35] }]
+let lightI = 0, gust = 0, walking = true, look = 0, beatG = 0
+const kit = VizKit.create({ slug: 'bamboo-wind', title: 'Bamboo Wind', info: meta,
+  onHit(i, v) {
+    if (i < 8) gust = Math.max(gust, v)
+    else if (i < 11) lightI = i - 8
+    else if (i === 11) walking = !walking
+    else look = Math.max(look, v)
+  },
+  onBeat(n) { beatG = n % 4 === 0 ? 1 : 0.5 } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(65, 1, 0.1, 200)
+const DEPTH = 70, NS = 240, H = 18
+const U = { uT: { value: 0 }, uWind: { value: 0 }, uGust: { value: 0 }, uHigh: { value: 0 }, uSun: { value: new THREE.Color() }, uFog: { value: new THREE.Color() }, uLeaf: { value: new THREE.Color() }, uWalk: { value: 0 } }
+const SWAY = `uniform float uT, uWind, uGust, uWalk;
+vec3 sway(vec3 wp, float k, float ph){ float wave = sin(uT * .9 - (wp.z - uWalk) * .12 + ph) * .5 + .5;
+  float amt = (uWind * .9 + uGust * 2.2 * wave + .15) * k * k; return vec3(sin(uT * 1.3 + ph) * amt * .5 + amt, 0., cos(uT * 1.1 + ph * 1.7) * amt * .35); }`
+const DAPPLE = `uniform float uT, uHigh; uniform vec3 uSun;
+float dapple(vec3 p){ float a = sin(p.x * 1.7 + uT * .6 + sin(p.z * 1.3)) * sin(p.z * 1.9 - uT * .5 + sin(p.x * 1.1)); float b = sin(p.x * 4.1 - uT * 1.7) * sin(p.z * 3.7 + uT * 1.3);
+  float flick = .5 + .5 * sin(uT * 23. + p.x * 3. + p.z * 2.); return smoothstep(.25, .7, a * .7 + b * .3 * (.5 + uHigh)) * (.55 + uHigh * .9 * flick); }`
+// stalks (instanced, swayed in the shader)
+const sg = new THREE.CylinderGeometry(0.11, 0.14, H, 8, 24, false); sg.translate(0, H / 2, 0)
+const aS = new Float32Array(NS * 2); sg.setAttribute('aS', new THREE.InstancedBufferAttribute(aS, 2))
+const stalks = new THREE.InstancedMesh(sg, new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: SWAY + `attribute vec2 aS; varying vec3 vW; varying float vY; varying vec3 vN; varying float vPh;
+  void main(){ vec4 lp = vec4(position, 1.);
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp;
+    #endif
+    vec4 w = modelMatrix * lp; float k = position.y / ${H}.; w.xyz += sway(w.xyz, k, aS.x);
+    vW = w.xyz; vY = position.y; vN = normalize(mat3(modelMatrix) * normal); vPh = aS.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: DAPPLE + `uniform vec3 uFog; varying vec3 vW; varying float vY; varying vec3 vN; varying float vPh;
+  void main(){ float node = smoothstep(.06, 0., abs(fract(vY / (1.3 + vPh * .5)) - .5) - .44);
+    vec3 base = mix(vec3(.32, .5, .18), vec3(.55, .6, .25), vPh) * (1. - node * .45);
+    float lam = .35 + .65 * max(dot(normalize(vN), normalize(vec3(.4, .5, .6))), 0.);
+    vec3 c = base * lam * .55 + base * uSun * dapple(vW) * .9;
+    float d = length(vW - cameraPosition); c = mix(c, uFog, smoothstep(8., 55., d));
+    gl_FragColor = vec4(c, 1.); }` }), NS)
+stalks.frustumCulled = false; scene.add(stalks)
+// leaf crowns: instanced leaves near the tops
+const NL = 3600, lg = new THREE.PlaneGeometry(0.16, 0.9); lg.translate(0, 0.45, 0)
+const aLf = new Float32Array(NL * 2); lg.setAttribute('aS', new THREE.InstancedBufferAttribute(aLf, 2))
+const leaves = new THREE.InstancedMesh(lg, new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+  vertexShader: SWAY + `attribute vec2 aS; varying vec3 vW; varying float vR;
+  void main(){ vec4 lp = vec4(position, 1.); lp.x += sin(uT * 7. + aS.y * 40.) * .05 * position.y * (1. + uGust * 3.);
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp;
+    #endif
+    vec4 w = modelMatrix * lp; float k = clamp(w.y / ${H}., 0., 1.); w.xyz += sway(w.xyz, k, aS.x); vW = w.xyz; vR = aS.y; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: DAPPLE + `uniform vec3 uFog, uLeaf; varying vec3 vW; varying float vR;
+  void main(){ vec3 c = uLeaf * (.45 + vR * .4) + uSun * dapple(vW + 3.) * .35 * uLeaf; float d = length(vW - cameraPosition); c = mix(c, uFog, smoothstep(8., 55., d)); gl_FragColor = vec4(c, 1.); }` }), NL)
+leaves.frustumCulled = false; scene.add(leaves)
+// ground with dappled light
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 140), new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: 'uniform vec3 uFog; ' + DAPPLE + ` varying vec3 vW;
+  void main(){ float path = smoothstep(1.6, 1., abs(vW.x)); vec3 base = mix(vec3(.18, .16, .1), vec3(.35, .3, .22), path);
+    vec3 c = base * .5 + base * uSun * dapple(vW) * 1.1; float d = length(vW - cameraPosition); c = mix(c, uFog, smoothstep(8., 55., d)); gl_FragColor = vec4(c, 1.); }` }))
+ground.rotation.x = -Math.PI / 2; scene.add(ground)
+const st = []
+function placeStalk(s) { let x; do { x = (Math.random() - 0.5) * 30 } while (Math.abs(x) < 1.3); s.x = x; s.h = 0.7 + Math.random() * 0.45; s.th = 0.8 + Math.random() * 0.6 }
+for (let i = 0; i < NS; i++) { const s = { z: -Math.random() * DEPTH + 6 }; placeStalk(s); st.push(s); aS[i * 2] = Math.random() * 6.28; aS[i * 2 + 1] = Math.random() }
+const leafOwner = new Int32Array(NL), leafOff = []
+for (let i = 0; i < NL; i++) { leafOwner[i] = i % NS; leafOff.push([0.55 + Math.random() * 0.45, Math.random() * 6.28, (Math.random() - 0.3) * 1.4]); aLf[i * 2] = aS[leafOwner[i] * 2]; aLf[i * 2 + 1] = Math.random() }
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3()
+const sunC = new THREE.Color(), fogC = new THREE.Color(), leafC = new THREE.Color()
+let w = 0, h = 0, walk = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 80 : 65; camera.updateProjectionMatrix() }
+  const L = LIGHTS[lightI], k = Math.min(1, a.dt * 1.5)
+  sunC.lerp(new THREE.Color(...L.sun), k); fogC.lerp(new THREE.Color(...L.fog), k); leafC.lerp(new THREE.Color(...L.leaf), k)
+  U.uSun.value.copy(sunC); U.uFog.value.copy(fogC); U.uLeaf.value.copy(leafC)
+  gust *= Math.exp(-a.dt * 0.6); beatG *= Math.exp(-a.dt * 2.5); look *= Math.exp(-a.dt * 0.5)
+  U.uT.value = a.t; U.uWind.value = a.mid * 0.8; U.uGust.value = gust + beatG * 0.25; U.uHigh.value = a.high
+  const dz = walking ? a.dt * 0.9 : 0; walk += dz; U.uWalk.value = walk
+  for (let i = 0; i < NS; i++) {
+    const s = st[i]; s.z += dz; if (s.z > 6) { s.z -= DEPTH; placeStalk(s) }
+    m4.compose(p3.set(s.x, 0, s.z), q.identity(), s3.set(s.th, s.h, s.th)); stalks.setMatrixAt(i, m4)
+  }
+  for (let i = 0; i < NL; i++) {
+    const s = st[leafOwner[i]], o = leafOff[i], y = H * s.h * o[0]
+    q.setFromEuler(e3.set(o[2], o[1], 0.9)); m4.compose(p3.set(s.x, y, s.z), q, s3.set(1, 1, 1)); leaves.setMatrixAt(i, m4)
+  }
+  stalks.instanceMatrix.needsUpdate = true; leaves.instanceMatrix.needsUpdate = true
+  camera.position.set(Math.sin(a.t * 0.17) * 0.4, 1.7, 2)
+  camera.lookAt(Math.sin(a.t * 0.08) * 2, 3 + look * 10 + Math.sin(a.t * 0.06) * 1.5, -12)
+  renderer.setClearColor(fogC); renderer.render(scene, camera)
+})
+</script></body></html>

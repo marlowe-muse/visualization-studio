@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pose Constellations · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Pose Constellations — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺): your joints are bright stars joined
+   by fine constellation lines, big in the middle of a night sky. At the end of every 2 bars your pose is
+   set into the sky as a new constellation, smaller, at a free spot, with a made-up name read from the
+   shape ("The Reacher", "The Leaping Twin", "The Spinner"…), and the sky slowly fills with the dance.
+   Each sky constellation twinkles with its own band of the spectrum; the newest flashes on the beat.
+   No camera → the synthetic dancer is drawn into the sky. Pads 1 set a constellation now, 2 clear the
+   sky, 3 names on/off, 4 every bar / 2 bars / 4 bars, 5–16 sky tints. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: your joints are stars joined into a constellation; every 2 bars your pose is set into the sky with a name read from its shape, so the sky fills with your dance. Pad 1 sets one now, 2 clears, 3 names on/off.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const sky = [], bg = []
+  for (let i = 0; i < 260; i++) bg.push({ x: Math.random(), y: Math.random(), s: Math.random(), p: Math.random() * 6.283 })
+  let names = true, every = 2, tint = 230, flash = 0, setReq = false, lastSlot = -1
+  const kit = VizKit.create({ slug: 'pose-constellations', title: 'Pose Constellations', info: meta,
+    onHit(i) { if (i === 0) setReq = true; else if (i === 1) sky.length = 0; else if (i === 2) names = !names; else if (i === 3) every = every === 1 ? 2 : every === 2 ? 4 : 1; else tint = (i - 4) * 30 },
+    onBeat() { flash = 1 } })
+  const maxSky = kit.param({ id: 'max', label: 'Sky size', min: 4, max: 20, step: 1, value: 12 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'strike shapes: every 2 bars one goes into the sky' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const STARS = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]
+  const LINES = [[0, 11], [0, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]]
+  function nameOf(P) {
+    const up = (P[15].y < P[0].y) + (P[16].y < P[0].y), wide = Math.abs(P[15].x - P[16].x) > Math.abs(P[11].x - P[12].x) * 4.2
+    const legs = Math.abs(P[27].x - P[28].x) > Math.abs(P[23].x - P[24].x) * 2.5, low = (P[23].y + P[24].y) / 2 > 0.66, lean = (P[0].x - (P[23].x + P[24].x) / 2)
+    const noun = up === 2 ? 'Reacher' : up === 1 ? 'Herald' : wide ? 'Wingspan' : low ? 'Crouching One' : legs ? 'Strider' : Math.abs(lean) > 0.05 ? 'Leaning Willow' : ['Dancer', 'Wanderer', 'Twin', 'Drummer'][Math.floor((P[15].y + P[16].y) * 10) % 4]
+    const adj = legs && up ? 'Leaping ' : wide && !up ? 'Open ' : low ? '' : Math.abs(lean) > 0.05 && noun !== 'Leaning Willow' ? (lean > 0 ? 'Eastward ' : 'Westward ') : ''
+    return 'The ' + adj + noun
+  }
+  function freeSpot() {
+    let best = null, bd = -1
+    for (let k = 0; k < 24; k++) { const x = 0.1 + Math.random() * 0.8, y = 0.08 + Math.random() * 0.55; let d = Math.min(Math.hypot(x - 0.5, (y - 0.5) * 0.8) * 0.8, ...sky.map(s => Math.hypot(x - s.x, y - s.y))); if (sky.length === 0) d = Math.random(); if (d > bd) { bd = d; best = [x, y] } }
+    return best
+  }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.7), u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose
+    flash *= Math.exp(-a.dt * 5)
+    const slot = Math.floor(a.bar / every)
+    if (P && ((slot !== lastSlot && lastSlot >= 0) || setReq || (sky.length === 0 && a.t > 1.2))) {
+      const hx = (P[23].x + P[24].x) / 2, hy = (P[23].y + P[24].y) / 2, [x, y] = freeSpot()
+      sky.push({ x, y, Q: P.map(p => ({ x: p.x - hx, y: p.y - hy })), name: nameOf(P), t: a.t, band: (sky.length * 37) % 200 + 3 })
+      while (sky.length > maxSky.value) sky.shift()
+      setReq = false
+    }
+    lastSlot = slot
+    // night sky
+    g.globalCompositeOperation = 'source-over'
+    const sg = g.createLinearGradient(0, 0, 0, H); sg.addColorStop(0, 'hsl(' + tint + ',50%,4%)'); sg.addColorStop(1, 'hsl(' + (tint + 20) + ',45%,' + (10 + a.bass * 5) + '%)')
+    g.fillStyle = sg; g.fillRect(0, 0, W, H)
+    g.fillStyle = '#fff'
+    for (const s of bg) { const tw = 0.4 + 0.6 * Math.abs(Math.sin(a.t * (0.5 + s.s) + s.p)); g.globalAlpha = tw * (0.3 + s.s * 0.5); const z = (0.6 + s.s * 1.4) * u; g.fillRect(s.x * W, s.y * H, z, z) }
+    g.globalAlpha = 1
+    g.globalCompositeOperation = 'lighter'
+    const drawCon = (Q, X, Y, sz, al, hue, lw) => {
+      g.strokeStyle = 'hsla(' + hue + ',60%,80%,' + al * 0.5 + ')'; g.lineWidth = lw; g.beginPath()
+      for (const [p, q] of LINES) { g.moveTo(X(Q[p]), Y(Q[p])); g.lineTo(X(Q[q]), Y(Q[q])) } g.stroke()
+      for (const j of STARS) { const x = X(Q[j]), y = Y(Q[j]), r = sz * (j === 0 ? 1.5 : j === 15 || j === 16 ? 1.25 : 1); const rg = g.createRadialGradient(x, y, 0, x, y, r * 4); rg.addColorStop(0, 'hsla(' + hue + ',80%,95%,' + al + ')'); rg.addColorStop(0.25, 'hsla(' + hue + ',90%,70%,' + al * 0.4 + ')'); rg.addColorStop(1, 'hsla(' + hue + ',90%,60%,0)'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r * 4, 0, 6.283); g.fill() }
+    }
+    sky.forEach((s, i) => {
+      const lv = a.freqF[s.band] || 0, newest = i === sky.length - 1, age = a.t - s.t, sc = Math.min(W, H) * 0.32
+      const al = Math.min(1, age * 2) * (0.45 + lv * 0.55 + (newest ? flash * 0.4 : 0)), hue = tint + 30 + i * 23
+      drawCon(s.Q, q => s.x * W + q.x * sc * 1.33, q => s.y * H + q.y * sc, (2 + lv * 3) * u, al, hue, 1.2 * u)
+      if (names) { g.fillStyle = 'hsla(' + hue + ',50%,85%,' + al * 0.7 + ')'; g.font = 'italic ' + Math.round(11 * u + 6) + 'px Georgia, serif'; g.textAlign = 'center'; g.fillText(s.name, s.x * W, s.y * H + sc * 0.42) }
+    })
+    if (P) {
+      const hx = (P[23].x + P[24].x) / 2, hy = (P[23].y + P[24].y) / 2, Q = P.map(p => ({ x: p.x - hx, y: p.y - hy }))
+      drawCon(Q, q => W / 2 + q.x * M.fw * 0.8, q => H * 0.62 + q.y * M.fh * 0.8, (5 + a.bass * 6 + flash * 3) * u, 0.95, tint + 180, 2.5 * u)
+      if (names) { g.fillStyle = 'rgba(230,235,255,0.6)'; g.font = 'italic ' + Math.round(14 * u + 8) + 'px Georgia, serif'; g.textAlign = 'center'; g.fillText(nameOf(P), W / 2, H - 30 * u) }
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

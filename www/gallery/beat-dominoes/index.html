@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beat Dominoes · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Beat Dominoes — Eco original (2026-11-05), MIT, sellable. A satisfying chain-reaction toy. A long line of
+   dominoes winds across the floor in a spiral. On every beat the chain topples onward — one domino on a
+   quiet beat, a whole run on a loud one (energy = how far it falls) — each falling with a click of colour,
+   and the falling front rings out a little shock-wave on strong onsets. When the whole spiral has fallen,
+   a hand (pads!) sets them back up: every pad hit stands up a run of dominoes from the start, in its own
+   colour; if nobody plays, they magically stand back up after 2 bars and it begins again. */
+const meta = { try: 'A spiral of dominoes topples onward on every beat — one on a quiet beat, a whole run on a loud one — clicking into colour. When they have all fallen they stand back up after 2 bars; pads set up runs of dominoes yourself, each pad its own colour.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const N = 220, D = []
+for (let i = 0; i < N; i++) D.push({ up: true, fall: 0, hue: (i * 3) % 360, set: 1 })
+let front = 0, resetAt = -1, rings = [], pending = 0
+const kit = VizKit.create({ slug: 'beat-dominoes', title: 'Beat Dominoes', info: meta,
+  onHit(i, v) { const hue = i * 22.5; let k = 0; for (let j = 0; j < N && k < 10 + v * 30; j++) if (!D[j].up) { D[j].up = true; D[j].fall = 0; D[j].hue = hue; D[j].set = 0; k++ } const first = D.findIndex(d => d.up); front = first < 0 ? N : first; resetAt = -1 },
+  onBeat(n) { if (front >= N) { if (resetAt < 0) resetAt = n + 8; return } pending += 1 + Math.round(lvl * 10) } })
+let lvl = 0.3
+const c = document.getElementById('c'), g = c.getContext('2d')
+function pos(i, W, H) { const t = i / N, A = t * Math.PI * 2 * 3.2, r = Math.min(W, H) * (0.08 + t * 0.38); return [W / 2 + Math.cos(A) * r, H / 2 + Math.sin(A) * r * 0.62, A] }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H)
+  lvl += (a.level - lvl) * Math.min(1, a.dt * 4)
+  if (resetAt >= 0 && a.beatCount >= resetAt) { for (const d of D) { d.up = true; d.fall = 0; d.set = 0; d.hue = (d.hue + 40) % 360 } front = 0; resetAt = -1 }
+  // spend pending topples gradually within the beat so runs cascade visibly
+  const rate = Math.max(1, pending) * a.dt * 8
+  for (let k = 0; k < rate && pending > 0; k++) { while (front < N && !D[front].up) front++; if (front >= N) { pending = 0; break } D[front].up = false; front++; pending-- }
+  if (a.onset && a.onsetStrength > 0.8 && front > 0 && front < N) rings.push({ i: front - 1, r: 0 })
+  g.fillStyle = '#100c08'; g.fillRect(0, 0, W, H)
+  const fl = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, M * 0.7); fl.addColorStop(0, '#2a2018'); fl.addColorStop(1, '#100c08'); g.fillStyle = fl; g.fillRect(0, 0, W, H)
+  const len = M * 0.045, thick = M * 0.012
+  // draw from the back (top of screen) to the front
+  const P = D.map((d, i) => pos(i, W, H)), order = D.map((d, i) => i).sort((p, q) => P[p][1] - P[q][1])
+  for (const i of order) {
+    const d = D[i], [x, y, A] = P[i]
+    if (!d.up) d.fall = Math.min(1, d.fall + a.dt * 6); d.set = Math.min(1, d.set + a.dt * 4)
+    const tang = A + Math.PI / 2, f = d.fall, h = len * Math.cos(f * Math.PI / 2 * 0.95) * d.set, lay = len * Math.sin(f * Math.PI / 2 * 0.95)
+    // a domino seen from slightly above: a standing slab shrinks in height and stretches along the path as it falls
+    const dx = Math.cos(tang) * lay, dy = Math.sin(tang) * lay * 0.62
+    g.fillStyle = f > 0.5 ? 'hsl(' + d.hue + ',75%,' + (45 + (1 - f) * 20) + '%)' : '#ece4d6'
+    g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 1
+    g.beginPath(); g.moveTo(x - thick / 2, y); g.lineTo(x + thick / 2, y); g.lineTo(x + thick / 2 + dx, y - h + dy); g.lineTo(x - thick / 2 + dx, y - h + dy); g.closePath(); g.fill(); g.stroke()
+    if (f < 0.5) { g.fillStyle = '#222'; g.beginPath(); g.arc(x + dx * 0.5, y - h * 0.5 + dy * 0.5, thick * 0.25, 0, 6.283); g.fill() }
+  }
+  g.globalCompositeOperation = 'lighter'
+  for (const r of rings) { r.r += a.dt; const [x, y] = pos(r.i, W, H); g.strokeStyle = 'rgba(255,220,160,' + Math.max(0, 0.6 - r.r) + ')'; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, r.r * M * 0.25, r.r * M * 0.15, 0, 0, 6.283); g.stroke() }
+  rings = rings.filter(r => r.r < 0.6)
+  if (front > 0 && front < N) { const [x, y] = pos(front, W, H); const gr = g.createRadialGradient(x, y, 0, x, y, M * 0.05); gr.addColorStop(0, 'rgba(255,230,180,' + (0.3 + Math.pow(1 - a.phase, 2) * 0.5) + ')'); gr.addColorStop(1, 'rgba(255,200,120,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, M * 0.05, 0, 6.283); g.fill() }
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(255,240,220,0.5)'; g.font = Math.round(M * 0.024) + 'px system-ui'; g.textAlign = 'center'
+  g.fillText(front >= N ? 'all down — standing back up…' : D.filter(d => !d.up).length + ' / ' + N + ' fallen', W / 2, H * 0.965)
+})
+</script></body></html>

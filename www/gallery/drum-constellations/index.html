@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Drum Constellations · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Drum Constellations — Eco original (2026-11-05), MIT, sellable.
+   Every drum hit leaves a star: the pad picks its region of the sky (pad grid = sky grid), velocity its size.
+   Music onsets drop stars too, placed by pitch (spectral centroid → left/right). On every beat the newest
+   loose star is drawn into the bar's constellation with a line that inks itself in; when the bar ends the
+   constellation is closed, named with a colour, and drifts away fading over the next bars. Kicks make every
+   star throb; highs make the dust twinkle. */
+const meta = { try: 'Play a little beat on the pads: each hit is a star in that pad\'s patch of sky, and each beat inks a line into this bar\'s constellation. Bars close and drift away.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const stars = [], lines = [], groups = []
+let cur = null, kickGlow = 0
+const kit = VizKit.create({ slug: 'drum-constellations', title: 'Drum Constellations', info: meta,
+  onHit(i, v) { const col = i % 8, row = i < 8 ? 1 : 0; addStar((col + 0.15 + Math.random() * 0.7) / 8, (row + 0.15 + Math.random() * 0.7) / 2, 0.5 + v, i) },
+  onBeat(n) { link(); if (n % 4 === 3) closeGroup() } })
+const fade = kit.param({ id: 'fade', label: 'Fade (bars)', min: 2, max: 24, step: 1, value: 8 })
+const auto = kit.param({ id: 'auto', label: 'Stars from music', min: 0, max: 1, value: 0.7 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const dust = []; for (let i = 0; i < 220; i++) dust.push({ x: Math.random(), y: Math.random(), p: Math.random() * 6.28, s: Math.random() })
+function newGroup() { cur = { hue: (Math.random() * 360) | 0, age: 0, closed: false, dx: (Math.random() - 0.5) * 0.01, dy: -0.004 - Math.random() * 0.006, ox: 0, oy: 0, stars: [] }; groups.push(cur) }
+function addStar(x, y, size, pad) {
+  if (!cur) newGroup()
+  if (cur.stars.length > 14) return
+  const s = { x, y, size, born: 0, linked: false, g: cur, pad }
+  stars.push(s); cur.stars.push(s)
+}
+function link() {
+  if (!cur) return
+  const loose = cur.stars.filter(s => !s.linked)
+  if (!loose.length) return
+  const s = loose[loose.length - 1], linked = cur.stars.filter(q => q.linked)
+  if (linked.length) {
+    let best = linked[0], bd = 9; for (const q of linked) { const d = (q.x - s.x) ** 2 + (q.y - s.y) ** 2; if (d < bd) { bd = d; best = q } }
+    lines.push({ a: best, b: s, t: 0, g: cur })
+  }
+  s.linked = true
+  // a second loose one too when the bar is busy
+  if (loose.length > 2) { const s2 = loose[0]; let best = s, bd = 9; for (const q of cur.stars) if (q.linked && q !== s2) { const d = (q.x - s2.x) ** 2 + (q.y - s2.y) ** 2; if (d < bd) { bd = d; best = q } } lines.push({ a: best, b: s2, t: 0, g: cur }); s2.linked = true }
+}
+function closeGroup() {
+  if (!cur) return
+  link()
+  if (cur.stars.length > 0) { cur.closed = true; cur = null }
+}
+let lastCent = 0.5
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = W / 1000 + 0.5
+  if (a.hits.some(h => h.i === 0 || h.i === 8) || (a.onset && a.bass > 0.6)) kickGlow = 1
+  kickGlow *= Math.exp(-a.dt * 5)
+  if (a.onset && Math.random() < auto.value) {
+    let s = 0, m = 0; for (let i = 2; i < 400; i++) { s += a.freq[i] * i; m += a.freq[i] }
+    const cen = m ? Math.min(1, Math.log(s / m) / Math.log(400)) : 0.5
+    lastCent = cen
+    addStar(0.08 + cen * 0.84 + (Math.random() - 0.5) * 0.12, 0.12 + Math.random() * 0.76, 0.3 + a.onsetStrength * 0.6, -1)
+  }
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(2,3,12,0.6)'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  for (const d of dust) {
+    const tw = 0.15 + 0.5 * Math.max(0, Math.sin(a.t * (1 + d.s * 3) + d.p)) * (0.3 + a.high)
+    g.fillStyle = 'rgba(200,215,255,' + tw * 0.6 + ')'; const r = (0.6 + d.s) * u; g.fillRect(d.x * W, d.y * H, r, r)
+  }
+  const fadeBars = fade.value, barDur = 4 * 60 / a.bpm
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const G = groups[i]; G.age += a.dt
+    if (G.closed) { G.ox += G.dx * a.dt * 4; G.oy += G.dy * a.dt * 4 }
+    G.alpha = G.closed ? Math.max(0, 1 - G.age / (barDur * (fadeBars + 1))) : 1
+    if (G.closed && G.alpha <= 0) { groups.splice(i, 1); for (const s of G.stars) stars.splice(stars.indexOf(s), 1); for (let k = lines.length - 1; k >= 0; k--) if (lines[k].g === G) lines.splice(k, 1) }
+  }
+  g.lineCap = 'round'
+  for (const L of lines) {
+    L.t = Math.min(1, L.t + a.dt * a.bpm / 60 * 1.5)
+    const G = L.g, ax = (L.a.x + G.ox) * W, ay = (L.a.y + G.oy) * H, bx = (L.b.x + G.ox) * W, by = (L.b.y + G.oy) * H
+    const ex = ax + (bx - ax) * L.t, ey = ay + (by - ay) * L.t
+    g.strokeStyle = 'hsla(' + G.hue + ',80%,70%,' + (0.5 * G.alpha) + ')'; g.lineWidth = 1.6 * u
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(ex, ey); g.stroke()
+    if (L.t < 1) { g.fillStyle = 'hsla(' + G.hue + ',100%,90%,0.9)'; g.beginPath(); g.arc(ex, ey, 3 * u, 0, 6.283); g.fill() }
+  }
+  for (const s of stars) {
+    s.born += a.dt
+    const G = s.g, x = (s.x + G.ox) * W, y = (s.y + G.oy) * H
+    const birth = Math.exp(-s.born * 4), r = (2.5 + s.size * 4) * u * (1 + kickGlow * 0.6 + birth * 2)
+    const al = G.alpha
+    g.fillStyle = 'hsla(' + G.hue + ',90%,65%,' + 0.18 * al + ')'; g.beginPath(); g.arc(x, y, r * 3.2, 0, 6.283); g.fill()
+    g.fillStyle = 'hsla(' + G.hue + ',100%,92%,' + al + ')'; g.beginPath(); g.arc(x, y, r * 0.55, 0, 6.283); g.fill()
+    g.strokeStyle = 'rgba(255,255,255,' + (0.35 * al * (0.4 + birth)) + ')'; g.lineWidth = 1 * u
+    g.beginPath(); g.moveTo(x - r * 2.4, y); g.lineTo(x + r * 2.4, y); g.moveTo(x, y - r * 2.4); g.lineTo(x, y + r * 2.4); g.stroke()
+    if (birth > 0.05) { g.strokeStyle = 'hsla(' + G.hue + ',100%,80%,' + birth + ')'; g.beginPath(); g.arc(x, y, r * (1 + (1 - birth) * 8), 0, 6.283); g.stroke() }
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

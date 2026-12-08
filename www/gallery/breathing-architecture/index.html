@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Breathing Architecture · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Breathing Architecture — Eco original (2026-11-05), MIT, sellable. A building in cross-section whose rooms
+   breathe like lungs with the music's PHRASE structure. Dance music is built in 4-, 8- and 16-bar phrases:
+   the attic rooms take one breath every 4 bars, the middle floor every 8, the great hall every 16 — each
+   room swells open through the first half of its phrase and settles closed through the second, so all three
+   arrive together at the big phrase boundary (where the doors flash). The page keeps its own phrase count and
+   re-anchors it when the music changes sharply at a bar line (an energy novelty), so it finds "the one" of
+   a phrase by itself. Windows glow with loudness; the beat ticks the clock in the tower.
+   Pads A–F = "this is the one" (re-anchor the phrase now); the rest light a room. */
+const meta = { try: 'A house whose rooms breathe with the phrase structure: the attic every 4 bars, the middle floor every 8, the great hall every 16, all closing together at the big phrase boundary where the doors flash. It re-anchors on sharp changes; press A–F on "the one" to set it yourself, other pads light rooms.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let origin = 0, lastBar = -1, barE = 0, barN = 0, prevE = -1, doorFlash = 0, light = new Float32Array(7)
+const kit = VizKit.create({ slug: 'breathing-architecture', title: 'Breathing Architecture', info: meta,
+  onHit(i, v) { if (i < 6) { origin = curBar + (barPhase > 0.5 ? 1 : 0); doorFlash = 1; kit.notice('phrase starts here') } else light[i % 7] = Math.max(light[i % 7], v) } })
+let curBar = 0, barPhase = 0
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700
+  curBar = a.bar; barPhase = a.barPhase
+  barE += a.level; barN++
+  if (a.bar !== lastBar) {
+    const e = barN ? barE / barN : 0
+    if (prevE >= 0 && Math.abs(e - prevE) > 0.18 + prevE * 0.25 && ((a.bar - origin) % 4 + 4) % 4 !== 0) { origin = a.bar; doorFlash = 1 }   // novelty → re-anchor
+    prevE = e; barE = 0; barN = 0; lastBar = a.bar
+    if (((a.bar - origin) % 16 + 16) % 16 === 0) doorFlash = 1
+  }
+  doorFlash *= Math.exp(-a.dt * 2); for (let k = 0; k < 7; k++) light[k] *= Math.exp(-a.dt * 1.5)
+  const pos = (a.bar - origin) + a.barPhase
+  const breath = len => { const p = ((pos % len) + len) % len / len; return 0.5 - 0.5 * Math.cos(p * Math.PI * 2) }   // 0 closed → 1 open (mid-phrase) → 0
+  const b4 = breath(4), b8 = breath(8), b16 = breath(16)
+  // night sky + ground
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#0b0d1c'); sky.addColorStop(1, '#1f1830'); g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  const ground = H * 0.9; g.fillStyle = '#0b0a10'; g.fillRect(0, ground, W, H - ground)
+  const BW = Math.min(W * 0.86, H * 1.1), bx = (W - BW) / 2, wall = 6 * u
+  // floors (bottom → top): great hall (16), middle (8, two rooms), attic (4, three rooms)
+  const fH = [H * 0.3, H * 0.2, H * 0.15], baseY = [ground, ground - fH[0], ground - fH[0] - fH[1]]
+  const floors = [{ n: 1, b: b16, len: 16, hue: 30 }, { n: 2, b: b8, len: 8, hue: 200 }, { n: 3, b: b4, len: 4, hue: 300 }]
+  let li = 0
+  floors.forEach((F, fi) => {
+    const rw = BW / F.n, top = baseY[fi] - fH[fi]
+    for (let r = 0; r < F.n; r++) {
+      const L = light[li++ % 7]
+      const x0 = bx + r * rw, inset = (1 - F.b) * rw * 0.14, insetY = (1 - F.b) * fH[fi] * 0.14
+      // the room's inner volume swells with its breath
+      const ix = x0 + wall + inset, iy = top + wall + insetY, iw = rw - wall * 2 - inset * 2, ih = fH[fi] - wall * 2 - insetY
+      const glow = 0.25 + F.b * 0.45 + a.level * 0.2 + L * 0.5
+      const gr = g.createRadialGradient(ix + iw / 2, iy + ih * 0.6, 0, ix + iw / 2, iy + ih * 0.6, Math.max(iw, ih))
+      gr.addColorStop(0, 'hsla(' + F.hue + ',70%,' + (30 + glow * 35) + '%,1)'); gr.addColorStop(1, 'hsla(' + (F.hue + 20) + ',60%,' + (10 + glow * 12) + '%,1)')
+      g.fillStyle = '#2a2430'; g.fillRect(x0, top, rw, fH[fi])
+      g.fillStyle = gr; g.fillRect(ix, iy, Math.max(0, iw), Math.max(0, ih))
+      // ribs like a ribcage, spreading open on the inhale
+      g.strokeStyle = 'hsla(' + F.hue + ',50%,' + (20 + F.b * 25) + '%,0.6)'; g.lineWidth = 2 * u
+      for (let q = 1; q < 5; q++) { const yy = iy + ih * q / 5; g.beginPath(); g.moveTo(ix, yy); g.quadraticCurveTo(ix + iw / 2, yy - ih * 0.12 * F.b, ix + iw, yy); g.stroke() }
+      // windows
+      const wn = 2 + fi, ww = iw / (wn * 2 + 1)
+      for (let q = 0; q < wn; q++) { g.fillStyle = 'hsla(45,90%,' + (50 + a.level * 30) + '%,' + (0.3 + a.level * 0.6) + ')'; g.fillRect(ix + ww * (q * 2 + 1), iy + ih * 0.2, ww, ih * 0.25) }
+      // a door with a phrase-boundary flash
+      const dw = Math.min(iw * 0.18, 40 * u), dh = ih * 0.45
+      g.fillStyle = 'rgba(255,230,180,' + (0.15 + doorFlash * 0.85) + ')'; g.fillRect(ix + iw / 2 - dw / 2, iy + ih - dh, dw, dh)
+      // phrase progress bar under the ceiling
+      const pr = ((pos % F.len) + F.len) % F.len / F.len
+      g.fillStyle = 'hsla(' + F.hue + ',90%,70%,0.8)'; g.fillRect(ix, iy + 2 * u, iw * pr, 2 * u)
+    }
+    g.fillStyle = '#3b3442'; g.fillRect(bx - wall, baseY[fi] - wall / 2, BW + wall * 2, wall)
+  })
+  // roof + tower clock ticking the beat
+  const roofY = baseY[2] - fH[2]
+  g.fillStyle = '#2a2430'; g.beginPath(); g.moveTo(bx - wall * 3, roofY); g.lineTo(W / 2, roofY - H * 0.12); g.lineTo(bx + BW + wall * 3, roofY); g.fill()
+  const tx = W / 2, ty = roofY - H * 0.05, tr = Math.min(H * 0.035, 30 * u)
+  g.fillStyle = 'rgba(255,240,210,0.9)'; g.beginPath(); g.arc(tx, ty, tr, 0, 6.283); g.fill()
+  g.strokeStyle = '#2a2430'; g.lineWidth = 2.5 * u; const hand = -Math.PI / 2 + (a.beatCount % 4 + Math.min(1, a.phase * 4)) / 4 * Math.PI * 2
+  g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx + Math.cos(hand) * tr * 0.8, ty + Math.sin(hand) * tr * 0.8); g.stroke()
+  g.fillStyle = 'rgba(255,255,255,0.5)'; g.font = Math.round(M * 0.024) + 'px Georgia, serif'; g.textAlign = 'center'
+  const pb = ((Math.floor(pos) % 16) + 16) % 16 + 1
+  g.fillText('phrase bar ' + pb + ' / 16  ·  attic breathes every 4 · middle every 8 · hall every 16', W / 2, H * 0.965)
+})
+</script></body></html>

@@ -1,0 +1,20 @@
+{
+ "name": "Jump Shockwave",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body, step back and jump: landing sends a shockwave through a glowing grid and shakes the screen, higher jumps = bigger quakes; onsets ripple from your feet. No camera: the synthetic dancer jumps every two bars. Pads 1–4 drop quakes, 5–8 grid styles, 9 shake on/off.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "jump",
+  "shockwave",
+  "grid",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

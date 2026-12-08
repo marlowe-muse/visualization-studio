@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shadow Animals · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Shadow Animals — Eco original (2026-11-05), MIT, sellable. Shadow-play on a candle-lit wall, like hand
+   shadows at bedtime. One animal at a time dances in the warm light: a BIRD flaps on every beat and glides
+   in quiet passages, a RABBIT hops on the beat and twitches its ears with the hats, a WOLF sways and throws
+   its head back to howl at the loud peaks, a CAT swishes its tail with the mids and pounces on big hits.
+   The candle (bottom corner) flickers with the highs, so the whole wall breathes, and the shadow's edge goes
+   soft or sharp with the loudness. A new animal comes every 8 bars; pads A–F choose one (bird, rabbit,
+   wolf, cat) and the rest make it jump. */
+const meta = { try: 'Shadow-play on a candle-lit wall: a bird flaps on the beat, a rabbit hops and twitches its ears with the hats, a wolf howls at the loud peaks, a cat swishes its tail and pounces on big hits; the candle flickers with the highs. Pads A bird, S rabbit, D wolf, F cat; the rest make it jump.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const AN = ['bird', 'rabbit', 'wolf', 'cat']
+let an = 0, chosen = false, jump = 0, howl = 0, pounce = 0, lastBar = -1, xPos = 0.5
+const kit = VizKit.create({ slug: 'shadow-animals', title: 'Shadow Animals', info: meta,
+  onHit(i, v) { if (i < 4) { an = i; chosen = true; kit.notice(AN[i]) } else jump = Math.max(jump, v) } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let lvlS = 0.3
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H)
+  if (a.bar !== lastBar) { lastBar = a.bar; if (!chosen && a.bar % 8 === 0) an = (an + 1) % 4 }
+  lvlS += (a.level - lvlS) * Math.min(1, a.dt / 2)
+  jump *= Math.exp(-a.dt * 3)
+  howl += ((a.level > Math.max(0.65, lvlS * 1.25) ? 1 : 0) - howl) * Math.min(1, a.dt * 3)
+  if (a.onset && a.onsetStrength > 1) pounce = 1; pounce *= Math.exp(-a.dt * 2.5)
+  // candle-lit wall
+  const fl = 0.85 + 0.15 * Math.sin(a.t * 23) * Math.sin(a.t * 7.1) * (0.4 + a.high)
+  const cx = W * 0.88, cy = H * 0.9
+  const wall = g.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(W, H) * 0.95 * fl)
+  wall.addColorStop(0, 'hsl(38,75%,' + 62 * fl + '%)'); wall.addColorStop(0.5, 'hsl(28,60%,' + 34 * fl + '%)'); wall.addColorStop(1, 'hsl(20,50%,7%)')
+  g.fillStyle = wall; g.fillRect(0, 0, W, H)
+  // the shadow (cast away from the candle, so it leans a little left and up)
+  const S = M * 0.32, b = a.beatCount + a.phase, ph = a.phase
+  const hop = an === 1 ? Math.sin(Math.min(1, ph * 1.4) * Math.PI) * 0.35 : 0
+  const baseX = W * 0.45, baseY = H * 0.62 - (hop + jump * 0.5 + (an === 3 ? pounce * 0.3 : 0)) * S
+  g.save(); g.translate(baseX, baseY); g.transform(1, 0, -0.12, 1, 0, 0)
+  g.fillStyle = 'rgba(15,8,5,0.92)'; g.shadowColor = 'rgba(15,8,5,0.9)'; g.shadowBlur = M * (0.005 + (1 - a.level) * 0.03)
+  g.beginPath()
+  if (an === 0) {                    // bird
+    const flap = lvlS > 0.15 ? Math.sin(b * Math.PI * 2) : 0.15 * Math.sin(a.t)
+    g.ellipse(0, 0, S * 0.35, S * 0.12, 0, 0, 6.283)
+    g.moveTo(S * 0.3, -S * 0.05); g.arc(S * 0.36, -S * 0.07, S * 0.08, 0, 6.283)
+    g.moveTo(S * 0.42, -S * 0.08); g.lineTo(S * 0.58, -S * 0.05); g.lineTo(S * 0.42, -S * 0.02)
+    g.moveTo(-S * 0.3, 0); g.lineTo(-S * 0.55, -S * 0.1); g.lineTo(-S * 0.55, S * 0.1)
+    for (const sg of [-1, 1]) { const wy = -flap * S * 0.55 * sg * (sg < 0 ? 1 : 0.6); g.moveTo(-S * 0.1, 0); g.quadraticCurveTo(-S * 0.05, wy * 0.5 - S * 0.1, S * 0.05 - S * 0.3, wy - S * 0.05); g.lineTo(S * 0.15, 0) }
+  } else if (an === 1) {             // rabbit
+    const tw = Math.sin(a.t * 30) * a.high * 0.15
+    g.ellipse(0, 0, S * 0.32, S * 0.22, 0, 0, 6.283); g.moveTo(S * 0.42, -S * 0.2); g.arc(S * 0.3, -S * 0.2, S * 0.13, 0, 6.283)
+    for (const k of [0, 1]) { g.save(); g.translate(S * (0.26 + k * 0.08), -S * 0.3); g.rotate(-0.25 + k * 0.3 + tw * (k ? -1 : 1)); g.ellipse(0, -S * 0.2, S * 0.05, S * 0.2, 0, 0, 6.283); g.restore() }
+    g.moveTo(-S * 0.28, -S * 0.05); g.arc(-S * 0.33, -S * 0.05, S * 0.06, 0, 6.283)
+    g.rect(S * 0.05, S * 0.1, S * 0.1, S * 0.2 - hop * S * 0.3); g.rect(-S * 0.25, S * 0.1, S * 0.18, S * 0.12)
+  } else if (an === 2) {             // wolf
+    const sway = Math.sin(b * Math.PI / 2) * 0.08, up = howl * 0.9
+    g.ellipse(0, 0, S * 0.4, S * 0.16, sway, 0, 6.283)
+    g.save(); g.translate(S * 0.3, -S * 0.1); g.rotate(-0.3 - up); g.moveTo(0, 0); g.lineTo(S * 0.22, -S * 0.1); g.lineTo(S * 0.38, -S * 0.02); g.lineTo(S * 0.22, S * 0.06 + up * S * 0.04); g.lineTo(S * 0.36, S * 0.06); g.lineTo(S * 0.18, S * 0.12); g.lineTo(0, S * 0.1); g.moveTo(S * 0.08, -S * 0.05); g.lineTo(S * 0.12, -S * 0.2); g.lineTo(S * 0.17, -S * 0.07); g.restore()
+    g.moveTo(-S * 0.38, -S * 0.02); g.quadraticCurveTo(-S * 0.6, S * 0.05 + sway * S, -S * 0.55, S * 0.2)
+    for (const lx of [-0.28, -0.18, 0.18, 0.28]) g.rect(S * lx, S * 0.08, S * 0.05, S * 0.3)
+  } else {                           // cat
+    const sw = Math.sin(a.t * (1.5 + a.mid * 4)) * 0.6, st = pounce
+    g.ellipse(0, -st * S * 0.05, S * (0.3 + st * 0.1), S * 0.14, -st * 0.2, 0, 6.283)
+    g.moveTo(S * 0.42, -S * 0.15); g.arc(S * 0.33, -S * 0.17, S * 0.1, 0, 6.283)
+    g.moveTo(S * 0.27, -S * 0.25); g.lineTo(S * 0.28, -S * 0.36); g.lineTo(S * 0.33, -S * 0.26); g.lineTo(S * 0.38, -S * 0.36); g.lineTo(S * 0.4, -S * 0.24)
+    g.moveTo(-S * 0.28, -S * 0.05); g.quadraticCurveTo(-S * 0.5, -S * 0.1 + sw * S * 0.2, -S * 0.45 + sw * S * 0.1, -S * 0.42)
+    for (const lx of [-0.22, -0.12, 0.12, 0.22]) g.rect(S * lx, S * 0.06, S * 0.04, S * 0.26 - (lx > 0 ? st * S * 0.08 : 0))
+  }
+  g.fill()
+  if (an === 0 || an === 3) { g.lineWidth = S * 0.03; g.strokeStyle = g.fillStyle; g.stroke() }
+  g.restore()
+  if (an === 2 && howl > 0.4) { g.fillStyle = 'rgba(40,20,10,' + (howl - 0.4) + ')'; g.font = 'italic ' + Math.round(M * 0.06) + 'px Georgia, serif'; g.textAlign = 'left'; g.fillText('a-wooo', baseX + S * 0.5, baseY - S * 0.6) }
+  // candle
+  g.fillStyle = '#efe2c8'; g.fillRect(cx - M * 0.015, cy - M * 0.02, M * 0.03, M * 0.12)
+  const fg = g.createRadialGradient(cx, cy - M * 0.04, 0, cx, cy - M * 0.04, M * 0.05 * fl)
+  fg.addColorStop(0, 'rgba(255,250,220,1)'); fg.addColorStop(0.4, 'rgba(255,190,80,0.8)'); fg.addColorStop(1, 'rgba(255,140,40,0)')
+  g.fillStyle = fg; g.beginPath(); g.ellipse(cx, cy - M * 0.04, M * 0.02 * fl, M * 0.05 * fl, Math.sin(a.t * 5) * 0.1, 0, 6.283); g.fill()
+})
+</script></body></html>

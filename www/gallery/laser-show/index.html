@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Laser Show · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Laser Show — Eco original, 2026-11-05, MIT.
+   Club lasers cutting through haze: emitters on the stage throw beam fans that sweep with the music and snap to a
+   new pattern on every bar; each beat flicks the fan open, bass thickens the haze glow, highs shimmer the beams.
+   Pads 1–4 colour rigs, 5–8 patterns (fan / scan / cone / crossfire), 9–16 beam bursts (fan flick + haze puff). */
+const info = { try: 'Lasers through haze: the fan flicks open on every beat and changes shape every bar. A S D F colour rig, G H J K pattern (fan / scan / cone / crossfire), L ; Q W E R T Y beam bursts.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const RIGS = [[[0, 1, .2], [0, .9, .2]], [[1, .05, .1], [.1, .3, 1]], [[.2, .6, 1], [1, .2, .9]], [[1, 1, 1], [1, .7, .1]]]
+let rig = 0, ca = [0, 1, .2], cb = [0, .9, .2], mode = 0, modeF = 0, open = 0, sweep = 0, haze = 0, burst = 0, autoMode = true
+const kit = VizKit.create({ slug: 'laser-show', title: 'Laser Show', info, onHit(i, v) {
+  if (i < 4) rig = i; else if (i < 8) { mode = i - 4; autoMode = false }
+  else { burst = 1; open = Math.min(1.5, open + v); haze = Math.min(1.5, haze + .6); sweep += (i % 2 ? -.6 : .6) }
+}, onBeat(n) { open = Math.max(open, 1); if (n % 4 === 0 && autoMode) mode = (mode + 1) % 4; if (n % 16 === 0) autoMode = true } })
+const beams = kit.param({ id: 'beams', label: 'Beams', min: 4, max: 16, step: 1, value: 10 })
+const UNI = 'uniform vec3 uA,uB;uniform float uMode,uOpen,uSweep,uHaze,uBurst,uN;'
+const FRAG = `
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float beam(vec2 p, vec2 o, float ang, float w){
+  vec2 d=vec2(sin(ang),cos(ang)); vec2 r=p-o; float along=dot(r,d);
+  if(along<0.) return 0.;
+  float perp=abs(r.x*d.y-r.y*d.x);
+  return exp(-perp*perp/(w*w*(1.+along*.6)))*exp(-along*.25);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float t=iTime;
+  float hz=vn(uv*3.+vec2(t*.15,-t*.05))*.6+vn(uv*7.-vec2(t*.3,0.))*.4;
+  hz=.25+.75*hz; hz*=1.+uHaze*.6+iBass*.5;
+  vec3 col=vec3(0.);
+  float N=floor(uN+.5);
+  float w=.006+.004*iBass;
+  float m=floor(uMode+.5);
+  for(int k=0;k<16;k++){
+    float fk=float(k); if(fk>=N) break;
+    float s=(fk+.5)/N*2.-1.;
+    vec2 org; float ang;
+    if(m<.5){ org=vec2(0.,-.55); ang=s*(.5+.6*uOpen)+sin(t*.7+uSweep)*.4; }
+    else if(m<1.5){ org=vec2(s*.7,-.55); ang=sin(t*1.3+fk*.25+uSweep)*.6*(.6+uOpen*.5); }
+    else if(m<2.5){ org=vec2(0.,.6); ang=3.14159+s*(.25+.35*uOpen)*sin(t*.9+uSweep*2.); }
+    else { float side=mod(fk,2.)<.5?-1.:1.; org=vec2(side*.95,-.55); ang=-side*(.5+.35*sin(t*1.1+fk+uSweep))+s*.15*uOpen; }
+    float spec=texture2D(iSpectrum,vec2(.05+.8*(fk+.5)/N,.25)).r;
+    float b=beam(uv,org,ang,w*(1.+spec));
+    vec3 c=mix(uA,uB,mod(fk,2.));
+    float shimmer=.7+.3*sin(t*40.+fk*7.)*iHigh;
+    col+=c*b*(.35+spec*.9+uOpen*.3)*shimmer;
+  }
+  col*=hz*1.4;
+  col+=mix(uA,uB,.5)*uBurst*.12*hz;
+  // stage glow + emitters
+  col+=mix(uA,uB,.5)*exp(-abs(uv.y+.55)*30.)*(.2+iBass*.4);
+  col=1.-exp(-col*1.6);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 4), R = RIGS[rig]
+  for (let j = 0; j < 3; j++) { ca[j] += (R[0][j] - ca[j]) * k; cb[j] += (R[1][j] - cb[j]) * k }
+  open *= Math.exp(-a.dt * 2.5); haze *= Math.exp(-a.dt * .8); burst *= Math.exp(-a.dt * 7)
+  sweep += a.dt * (.2 + a.mid * .8)
+  sh.draw(a, { uA: ca, uB: cb, uMode: mode, uOpen: open, uSweep: sweep, uHaze: haze, uBurst: burst, uN: beams.value })
+})
+</script></body></html>

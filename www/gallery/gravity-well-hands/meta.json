@@ -1,0 +1,19 @@
+{
+ "name": "Gravity Well Hands",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and move your hands slowly: each wrist is a gravity well holding a swirling star galaxy; sweep for spiral arms, bring them together to merge; bass deepens the wells, beats puff a soft supernova. No camera: the synthetic dancer carries them. Pads 1 supernova, 2 repel, 3 black hole, 4 spin direction.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "particles",
+  "gravity",
+  "galaxy"
+ ],
+ "added": "2026-11-05"
+}

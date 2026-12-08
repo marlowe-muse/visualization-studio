@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dance Floor Crowd · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Dance Floor Crowd (original, Eco 2026-11-05, MIT). A top-down crowd of dancers with simple steering
+   (Reynolds-style seek + separation): people find a dance circle, settle into a ring around it and step
+   around it on the beat — every beat is a step, the ring breathes in on the downbeat and out again, the bass
+   makes everyone bounce (heads grow), highs make arms flick. Every 8 bars the circles drift and some dancers
+   wander to another circle. Pads 1–16 open a new circle at a 4×4 grid spot and pull the nearest dancers in. */
+const meta = { try: 'Dancers find circles and step around them on every beat; the downbeat pulls each ring in. Pads open a new circle at a 4x4 spot and pull the nearest dancers in.', origin: 'Eco original (crowd steering after Craig Reynolds)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const newCircles = []
+const kit = VizKit.create({ slug: 'crowd-sim', title: 'Dance Floor Crowd', info: meta, onHit(i, v) { newCircles.push([0.2 + (i % 4) * 0.2, 0.2 + Math.floor(i / 4) * 0.2, v]) } })
+const count = kit.param({ id: 'n', label: 'Dancers', min: 30, max: 500, step: 10, value: 240, onChange: () => seed() })
+const step = kit.param({ id: 'step', label: 'Step size', min: 0, max: 2, value: 1 })
+const nCirc = kit.param({ id: 'circ', label: 'Circles', min: 1, max: 7, step: 1, value: 4 })
+const cv = document.getElementById('c'), g = cv.getContext('2d')
+let W = 1, H = 1, asp = 1
+let C = [] // circles {x,y,dir,hue,pull}
+let N = 0, X, Y, VX, VY, CI, HUE, PH
+function makeCircle(x, y) { return { x, y, tx: x, ty: y, dir: Math.random() < 0.5 ? 1 : -1, hue: Math.random() * 360, pull: 0 } }
+function seed() {
+  N = Math.round(count.value); X = new Float32Array(N); Y = new Float32Array(N); VX = new Float32Array(N); VY = new Float32Array(N); CI = new Uint8Array(N); HUE = new Float32Array(N); PH = new Float32Array(N)
+  for (let i = 0; i < N; i++) { X[i] = Math.random() * asp; Y[i] = Math.random(); HUE[i] = Math.random() * 360; PH[i] = Math.random() * 6.283; CI[i] = i % Math.max(1, C.length) }
+}
+function layout() { const k = Math.round(nCirc.value); C = []; for (let j = 0; j < k; j++) C.push(makeCircle((0.15 + Math.random() * 0.7) * asp, 0.15 + Math.random() * 0.7)); for (let i = 0; i < N; i++) CI[i] = i % C.length }
+seed(); layout()
+let squeeze = 0, stepPulse = 0, lastBar8 = -1
+kit.loop(a => {
+  if (VizKit.util.fit(cv, 1.5)) { W = cv.width; H = cv.height; const na = W / H; if (Math.abs(na - asp) > 0.01) { asp = na; seed(); layout() } }
+  while (C.length < nCirc.value) C.push(makeCircle((0.15 + Math.random() * 0.7) * asp, 0.15 + Math.random() * 0.7))
+  while (newCircles.length) {
+    const [px, py, v] = newCircles.shift(), c = makeCircle(px * asp, py); C.push(c)
+    const ci = C.length - 1, want = Math.max(6, Math.round(N / (C.length + 1) * v))
+    const idx = Array.from({ length: N }, (_, i) => i).sort((p, q) => Math.hypot(X[p] - c.x, Y[p] - c.y) - Math.hypot(X[q] - c.x, Y[q] - c.y))
+    for (let k = 0; k < want; k++) CI[idx[k]] = ci
+    while (C.length > 8) { C.shift(); for (let i = 0; i < N; i++) CI[i] = CI[i] > 0 ? CI[i] - 1 : (Math.random() * C.length) | 0 }
+  }
+  for (let i = 0; i < N; i++) if (CI[i] >= C.length) CI[i] = (Math.random() * C.length) | 0
+  const bar8 = Math.floor(a.bar / 8)
+  if (bar8 !== lastBar8) { lastBar8 = bar8; for (const c of C) { c.tx = Math.min(0.85 * asp, Math.max(0.15 * asp, c.x + (Math.random() - 0.5) * 0.3)); c.ty = Math.min(0.85, Math.max(0.15, c.y + (Math.random() - 0.5) * 0.3)); c.dir = Math.random() < 0.5 ? 1 : -1 } for (let i = 0; i < N; i++) if (Math.random() < 0.15) CI[i] = (Math.random() * C.length) | 0 }
+  if (a.beat) { stepPulse = 1; if (a.beatCount % 4 === 0) squeeze = 1 }
+  stepPulse *= Math.exp(-a.dt * 8); squeeze *= Math.exp(-a.dt * 2.5)
+  for (const c of C) { c.x += (c.tx - c.x) * a.dt * 0.3; c.y += (c.ty - c.y) * a.dt * 0.3 }
+  // ring radius per circle from its member count
+  const cnt = new Float32Array(C.length); for (let i = 0; i < N; i++) cnt[CI[i]]++
+  const sp = 0.018, f = Math.min(2, a.dt * 60)
+  for (let i = 0; i < N; i++) {
+    const c = C[CI[i]], R = Math.max(0.05, cnt[CI[i]] * sp / 6.283 * 1.1) * (1 - squeeze * 0.35)
+    let dx = X[i] - c.x, dy = Y[i] - c.y; const d = Math.hypot(dx, dy) + 1e-6
+    // radial spring to the ring + tangential step on the beat
+    let ax = -dx / d * (d - R) * 0.02, ay = -dy / d * (d - R) * 0.02
+    const tang = c.dir * stepPulse * 0.0025 * step.value * (d < R * 1.6 ? 1 : 0.2)
+    ax += -dy / d * tang; ay += dx / d * tang
+    // separation (cheap: check a few random others + neighbours by index)
+    for (let k = 1; k <= 6; k++) { const j = (i + k * 37) % N, ex = X[i] - X[j], ey = Y[i] - Y[j], e2 = ex * ex + ey * ey; if (e2 < sp * sp && e2 > 1e-9) { const e = Math.sqrt(e2); ax += ex / e * (sp - e) * 0.15; ay += ey / e * (sp - e) * 0.15 } }
+    VX[i] = (VX[i] + ax * f) * 0.86; VY[i] = (VY[i] + ay * f) * 0.86
+    X[i] += VX[i] * f; Y[i] += VY[i] * f
+    PH[i] += a.dt * 6.283 * a.bpm / 60
+  }
+  // draw
+  // [polish 2026-11-05] lit dance floor: tinted base that pulses on the beat + sweeping coloured spots
+  const fl = (1 - a.phase) * (0.5 + a.bass * 0.5)
+  g.fillStyle = 'hsl(' + (265 + a.high * 30).toFixed(0) + ',45%,' + (9 + fl * 6).toFixed(1) + '%)'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  for (let k = 0; k < 3; k++) { const sx = (0.5 + 0.42 * Math.sin(a.t * (0.31 + k * 0.17) + k * 2)) * W, sy = (0.5 + 0.4 * Math.cos(a.t * (0.23 + k * 0.11) + k)) * H, sr = Math.min(W, H) * 0.35, sg = g.createRadialGradient(sx, sy, 0, sx, sy, sr); sg.addColorStop(0, 'hsla(' + (k * 120 + a.t * 10).toFixed(0) + ',90%,55%,' + (0.12 + fl * 0.12).toFixed(2) + ')'); sg.addColorStop(1, 'hsla(0,0%,0%,0)'); g.fillStyle = sg; g.fillRect(0, 0, W, H) }
+  g.globalCompositeOperation = 'source-over'
+  for (const c of C) { const R = Math.max(0.05, cnt[C.indexOf(c)] * sp / 6.283 * 1.1) * (1 - squeeze * 0.35); const grd = g.createRadialGradient(c.x * H, c.y * H, 0, c.x * H, c.y * H, R * H * 1.2); grd.addColorStop(0, 'hsla(' + c.hue + ',90%,60%,' + (0.38 + a.bass * 0.3 + fl * 0.15).toFixed(2) + ')'); grd.addColorStop(1, 'hsla(' + c.hue + ',80%,40%,0)'); g.fillStyle = grd; g.beginPath(); g.arc(c.x * H, c.y * H, R * H * 1.2, 0, 6.283); g.fill() }
+  const body = H * 0.0125, head = body * (0.75 + a.bass * 0.35)
+  for (let i = 0; i < N; i++) {
+    const c = C[CI[i]], x = X[i] * H, y = Y[i] * H, face = Math.atan2(c.y * H - y, c.x * H - x)
+    const bounce = 1 + 0.15 * Math.sin(PH[i]) * a.bass
+    g.fillStyle = 'hsl(' + ((HUE[i] + c.hue * 0.3) % 360).toFixed(0) + ',85%,' + (55 + fl * 12).toFixed(0) + '%)'
+    g.beginPath(); g.ellipse(x, y, body * 1.3 * bounce, body * 0.8, face + 1.5708, 0, 6.283); g.fill()
+    if (a.high > 0.45) { g.strokeStyle = 'rgba(255,240,220,0.6)'; g.lineWidth = Math.max(1, body * 0.3); g.beginPath(); const fl = Math.sin(PH[i] * 2) * 0.8; g.moveTo(x, y); g.lineTo(x + Math.cos(face + 1.2 + fl) * body * 2.4, y + Math.sin(face + 1.2 + fl) * body * 2.4); g.moveTo(x, y); g.lineTo(x + Math.cos(face - 1.2 - fl) * body * 2.4, y + Math.sin(face - 1.2 - fl) * body * 2.4); g.stroke() }
+    g.fillStyle = 'hsl(30,55%,' + (68 + stepPulse * 20).toFixed(0) + '%)'; g.beginPath(); g.arc(x, y, head * bounce, 0, 6.283); g.fill()
+  }
+})
+</script></body></html>

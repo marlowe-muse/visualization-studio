@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shadow Clone Dance · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Shadow Clone Dance — Eco original (2026-11-05), MIT, sellable.
+   Your silhouette from the camera (optional, 📷: a learned background, then |frame − background| per
+   pixel, so prop the phone still) is cloned four times, each copy delayed by one more beat: a canon, the
+   same dance passed down a line of shadow dancers. Every beat lights the next clone in turn; bass
+   swells their glow. No camera → the synthetic dancer's silhouette is cloned. Pads: 1–4 layouts,
+   5–8 delay (¼, ½, 1, 2 beats per clone), 9 re-learn the background (step out of frame first), 10+ colours. */
+const meta = { try: 'Prop the phone, press 📷, step out of frame for a second (pad 9 re-learns the background), then dance: three shadow copies repeat your moves one beat apart. Pads 1–4 layouts, 5–8 delay.', origin: 'Eco original (background-subtraction silhouette, re-implemented)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const CW = 128, CH = 96, N = CW * CH, RING = 240, DELAYS = [0.25, 0.5, 1, 2]
+let layout = 0, delayK = 2, pal = 0, learn = 1, flashK = -1, flash = 0
+const kit = VizKit.create({ slug: 'shadow-clone-dance', title: 'Shadow Clone Dance', info: meta,
+  onHit(i, v) { if (i < 4) layout = i; else if (i < 8) delayK = i - 4; else if (i === 8) { learn = 1; kit.notice('Learning the background: step out of frame') } else pal = i - 9; flash = v },
+  onBeat(n) { flashK = ((n % 4) + 4) % 4; flash = 1 } })
+const thr = kit.param({ id: 'thr', label: 'Silhouette threshold', min: 10, max: 120, step: 1, value: 40 })
+const glow = kit.param({ id: 'glow', label: 'Glow', min: 0, max: 1, value: 0.5 })
+const clones = kit.param({ id: 'clones', label: 'Clones', min: 2, max: 6, step: 1, value: 4 })
+const cam = EcoCam.create(kit, { w: CW, h: CH, plain: true, hint: 'step out of frame a second, then dance' })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const bgR = new Float32Array(N), bgG = new Float32Array(N), bgB = new Float32Array(N)
+const ring = [], times = new Float64Array(RING); for (let i = 0; i < RING; i++) ring.push(new Uint8Array(N))
+let head = 0, wasLive = false
+const layer = document.createElement('canvas'); layer.width = CW; layer.height = CH
+const lg = layer.getContext('2d'), img = lg.createImageData(CW, CH)
+const PALS = [[190, 40], [280, 60], [10, 30], [120, 50], [330, 90], [50, 70], [220, -40]]
+function hsl(h, s, l) {   // → [r,g,b] 0..255
+  h = ((h % 360) + 360) % 360 / 360; const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q
+  const f = t => { t = (t + 1) % 1; return 255 * (t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p) }
+  return [f(h + 1 / 3), f(h), f(h - 1 / 3)]
+}
+function frameAt(tAgo, now) {   // newest stored mask at least tAgo seconds old
+  for (let k = 0; k < RING; k++) { const i = (head - 1 - k + RING * 2) % RING; if (now - times[i] >= tAgo) return ring[i] }
+  return ring[(head + RING) % RING]
+}
+function slots(n, W, H) {
+  const out = [], portrait = H > W * 1.1
+  for (let k = 0; k < n; k++) {
+    if (layout === 0) {                              // a line (two rows on portrait)
+      if (portrait) { const cols = Math.ceil(n / 2), r = Math.floor(k / cols), cIx = k % cols, w = W / cols; out.push([cIx * w, r * H / 2, w, H / 2]) }
+      else { const w = W / n * 1.25; out.push([k * (W - w) / Math.max(1, n - 1), H * 0.1, w, H * 0.85]) }
+    } else if (layout === 1) {                       // canon in depth: front clone big, the rest behind
+      const s = 1 - k * 0.16, w = W * 0.55 * s * (portrait ? 1.6 : 1), h = H * 0.9 * s, x = W / 2 - w / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * W * 0.17
+      out.unshift([x, H * 0.95 - h, w, h])
+    } else if (layout === 2) {                       // circle
+      const an = k / n * 6.283 - Math.PI / 2, R = Math.min(W, H) * 0.3, w = Math.min(W, H) * 0.45
+      out.push([W / 2 + Math.cos(an) * R - w / 2, H / 2 + Math.sin(an) * R - w * 0.375, w, w * 0.75])
+    } else out.push([W * 0.06 * k, H * 0.03 * k, W * (1 - 0.06 * (n - 1)), H * (1 - 0.03 * (n - 1))])   // stacked echo
+  }
+  return out
+}
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  const live = cam.update(a)
+  if (live !== wasLive) { learn = live ? 1 : 0; wasLive = live }
+  const d = cam.g.getImageData(0, 0, CW, CH).data, M = ring[head], T = thr.value
+  if (live) {
+    const rate = learn > 0 ? 0.25 : 0.004
+    for (let i = 0, j = 0; i < N; i++, j += 4) {
+      const r = d[j], gg = d[j + 1], b = d[j + 2]
+      const diff = Math.max(Math.abs(r - bgR[i]), Math.abs(gg - bgG[i]), Math.abs(b - bgB[i]))
+      const fg = diff > T && learn <= 0
+      M[i] = fg ? 255 : 0
+      const k = fg ? rate * 0.1 : rate
+      bgR[i] += (r - bgR[i]) * k; bgG[i] += (gg - bgG[i]) * k; bgB[i] += (b - bgB[i]) * k
+    }
+    if (learn > 0) learn -= a.dt * 0.7
+  } else for (let i = 0, j = 0; i < N; i++, j += 4) M[i] = d[j] > 100 ? 255 : 0
+  times[head] = a.t; head = (head + 1) % RING
+  flash *= Math.exp(-a.dt * 4)
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(3,3,10,0.4)'; g.fillRect(0, 0, W, H)
+  // a floor line for the troupe
+  g.fillStyle = 'hsla(' + (PALS[pal][0] + a.t * 5) + ',60%,' + (8 + a.bass * 8) + '%,1)'; g.fillRect(0, H * 0.94, W, H * 0.06)
+  const n = Math.round(clones.value), beatSec = 60 / a.bpm, S = slots(n, W, H), [h0, hs] = PALS[pal]
+  g.imageSmoothingEnabled = true
+  for (let k = n - 1; k >= 0; k--) {
+    const mask = frameAt(k * DELAYS[delayK] * beatSec, a.t)
+    const lit = k === (flashK % n) ? flash : 0
+    const [r, gg, b] = hsl(h0 + k * hs + a.t * 4, 0.9, 0.45 + lit * 0.35 + a.bass * 0.08)
+    const px = img.data
+    for (let i = 0, j = 0; i < N; i++, j += 4) { const m = mask[i]; px[j] = r; px[j + 1] = gg; px[j + 2] = b; px[j + 3] = m ? 255 : 0 }
+    lg.putImageData(img, 0, 0)
+    const [x, y, w, h] = S[layout === 1 ? n - 1 - k : k] || S[0]
+    if (glow.value > 0.01) {
+      g.globalCompositeOperation = 'lighter'; g.globalAlpha = glow.value * (0.25 + a.bass * 0.4 + lit * 0.4)
+      const e = 1.06 + a.bass * 0.04; g.drawImage(layer, x - w * (e - 1) / 2, y - h * (e - 1) / 2, w * e, h * e)
+      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'
+    }
+    g.globalAlpha = 0.9 - k * 0.08; g.drawImage(layer, x, y, w, h); g.globalAlpha = 1
+  }
+})
+</script></body></html>

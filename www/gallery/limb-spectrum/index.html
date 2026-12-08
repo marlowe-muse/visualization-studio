@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Limb Spectrum · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Limb Spectrum — Eco original (2026-11-05), MIT, sellable.
+   The body as a graphic equalizer. MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺)
+   gives ten body segments and each one is a band: shins = sub-bass, thighs = bass, hips/torso = low-mid,
+   upper arms = mid, forearms = presence, head = air. Each segment swells and lights with its band, with
+   peak-hold ticks like a hi-fi meter; a huge faint EQ of the same ten bands stands behind you. Every beat
+   rings your outline. No camera → the synthetic dancer is the equalizer. Pads 1–3 styles (glow, LED
+   segments, outline), 4 flip low/high (head = bass), 5–16 palettes. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: every limb is one band of an equalizer, legs the bass, arms the mids, head the highs, so a kick lights your legs and a hi-hat your head. Pads 1–3 styles, 4 flips the mapping, 5–16 palettes.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  // [from, to, band 0..9]
+  const SEGS = [[25, 27, 0], [26, 28, 0], [23, 25, 1], [24, 26, 1], [23, 24, 2], [11, 23, 3], [12, 24, 3], [11, 13, 5], [12, 14, 5], [13, 15, 7], [14, 16, 7], [11, 12, 4]]
+  const EDGES = [40, 70, 120, 200, 350, 600, 1000, 2000, 4000, 8000, 14000]
+  let style = 0, flip = false, pal = 0, ring = 0
+  const kit = VizKit.create({ slug: 'limb-spectrum', title: 'Limb Spectrum', info: meta,
+    onHit(i, v) { if (i < 3) style = i; else if (i === 3) flip = !flip; else pal = i - 4; ring = Math.max(ring, v) },
+    onBeat() { ring = 1 } })
+  const gain = kit.param({ id: 'gain', label: 'Gain', min: 0.5, max: 3, value: 1.3 })
+  const behind = kit.param({ id: 'behind', label: 'Back EQ', min: 0, max: 1, value: 0.35 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back, whole body in frame' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const lv = new Float32Array(10), peak = new Float32Array(10), peakT = new Float32Array(10)
+  const PALS = [[0, 26], [200, -14], [280, 18], [120, -10], [30, 6], [180, 30], [330, -20], [60, 12], [240, 36], [0, 0], [150, 20], [300, 8]]
+  const hueOf = b => { const [h0, hs] = PALS[pal % PALS.length]; return hs === 0 ? h0 : h0 + b * hs }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    // ten log bands with attack/decay + peak hold
+    for (let b = 0; b < 10; b++) {
+      const i0 = a.binOf(EDGES[b]), i1 = Math.max(i0 + 1, a.binOf(EDGES[b + 1])); let s = 0
+      for (let i = i0; i < i1; i++) s += a.freqF[i]
+      const v = Math.min(1, s / (i1 - i0) * gain.value * (1 + b * 0.06))
+      lv[b] = v > lv[b] ? v : lv[b] * Math.exp(-a.dt * 5)
+      if (lv[b] >= peak[b]) { peak[b] = lv[b]; peakT[b] = a.t } else if (a.t - peakT[b] > 0.6) peak[b] = Math.max(0, peak[b] - a.dt * 0.6)
+    }
+    ring *= Math.exp(-a.dt * 4)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,3,9,0.45)'; g.fillRect(0, 0, W, H)
+    if (behind.value > 0.01) {                                   // the big EQ behind
+      const bw = W / 10
+      for (let b = 0; b < 10; b++) {
+        const h = lv[b] * H * 0.85
+        g.fillStyle = 'hsla(' + hueOf(b) + ',80%,50%,' + behind.value * 0.35 + ')'; g.fillRect(b * bw + bw * 0.1, H - h, bw * 0.8, h)
+        g.fillStyle = 'hsla(' + hueOf(b) + ',90%,70%,' + behind.value * 0.8 + ')'; g.fillRect(b * bw + bw * 0.1, H - peak[b] * H * 0.85 - 3 * u, bw * 0.8, 3 * u)
+      }
+    }
+    const P = cam.pose; if (!P) return
+    g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'
+    const bandOf = s => flip ? 9 - s[2] : s[2]
+    for (const s of SEGS) {
+      const A = P[s[0]], B = P[s[1]], b = bandOf(s), v = lv[b]
+      const x0 = M.X(A), y0 = M.Y(A), x1 = M.X(B), y1 = M.Y(B), hue = hueOf(b)
+      if (style === 0) {
+        for (const [w, al] of [[60, 0.06], [30, 0.16], [12, 0.6]]) { g.strokeStyle = 'hsla(' + hue + ',95%,' + (40 + v * 40) + '%,' + al * (0.3 + v) + ')'; g.lineWidth = w * u * (0.3 + v); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke() }
+      } else if (style === 1) {                                     // LED segments along the limb, lit up to the level, peak tick
+        const n = 8, on = Math.round(v * n), pk = Math.round(peak[b] * n)
+        for (let k = 0; k < n; k++) {
+          const f0 = k / n + 0.015, f1 = (k + 1) / n - 0.015, lit = k < on || k === pk - 1
+          g.strokeStyle = 'hsla(' + (hue + k * 6) + ',95%,' + (lit ? 60 : 20) + '%,' + (lit ? 0.9 : 0.25) + ')'; g.lineWidth = 16 * u
+          g.beginPath(); g.moveTo(x0 + (x1 - x0) * f0, y0 + (y1 - y0) * f0); g.lineTo(x0 + (x1 - x0) * f1, y0 + (y1 - y0) * f1); g.stroke()
+        }
+      } else {                                                      // outline: two rails that part with the level
+        const L = Math.hypot(x1 - x0, y1 - y0) + 1e-3, nx = -(y1 - y0) / L, ny = (x1 - x0) / L, o = (6 + v * 26) * u
+        g.strokeStyle = 'hsla(' + hue + ',95%,65%,' + (0.4 + v * 0.6) + ')'; g.lineWidth = 2.5 * u
+        g.beginPath(); g.moveTo(x0 + nx * o, y0 + ny * o); g.lineTo(x1 + nx * o, y1 + ny * o); g.moveTo(x0 - nx * o, y0 - ny * o); g.lineTo(x1 - nx * o, y1 - ny * o); g.stroke()
+      }
+    }
+    // head = air band
+    const hb = flip ? 0 : 9, hv = lv[hb], hx = M.X(P[0]), hy = M.Y(P[0])
+    const rg = g.createRadialGradient(hx, hy, 0, hx, hy, (30 + hv * 60) * u); rg.addColorStop(0, 'hsla(' + hueOf(hb) + ',100%,80%,' + (0.4 + hv * 0.6) + ')'); rg.addColorStop(1, 'hsla(' + hueOf(hb) + ',100%,50%,0)')
+    g.fillStyle = rg; g.beginPath(); g.arc(hx, hy, (30 + hv * 60) * u, 0, 6.283); g.fill()
+    if (ring > 0.03) {                                              // beat ring round the outline
+      g.strokeStyle = 'rgba(255,255,255,' + ring * 0.35 + ')'; g.lineWidth = (2 + ring * 30) * u; g.beginPath()
+      for (const s of SEGS) { g.moveTo(M.X(P[s[0]]), M.Y(P[s[0]])); g.lineTo(M.X(P[s[1]]), M.Y(P[s[1]])) }
+      g.stroke()
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stomp Mosaic · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Stomp Mosaic — Eco original (2026-11-05), MIT, sellable. Your own claps and stomps (with 🎤 Mic on), or the
+   music's hits, become a mosaic that grows for the whole session. Every onset sets one tile, spiralling out
+   from the centre on a sunflower (golden-angle) spiral, so the mosaic stays round and even however long it
+   grows. The SOUND of the hit chooses the tile: a low thud (stomp, kick) lays a dark earth-stone square, a
+   mid hit a warm hexagon, a bright crack (clap, snap, hat) a glassy triangle shard; louder hits make bigger
+   tiles. The newest tile glows and the grout shimmers on the beat. Pads lay tiles too (A–J stones,
+   K L ; W hexagons, E–Y shards); Q saves the mosaic as a PNG. */
+const meta = { try: 'Turn on 🎤 Mic and clap or stomp: every hit lays a mosaic tile on a sunflower spiral — stomps lay dark stone squares, mid hits warm hexagons, claps and snaps glassy shards, louder = bigger. With the demo, the music lays it. Pads lay tiles too (A–J stone, K–W hex, E–Y shard); Q saves a PNG.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const tiles = []
+let lastT = -1, glowI = -1
+const kit = VizKit.create({ slug: 'stomp-mosaic', title: 'Stomp Mosaic', info: meta,
+  onHit(i, v) { if (i === 10) return save(); lay(i < 7 ? 0.1 : i < 12 ? 0.45 : 0.85, 0.4 + v * 0.6) } })
+const minGap = kit.param({ id: 'gap', label: 'Min gap (ms)', min: 40, max: 400, step: 10, value: 110 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const art = document.createElement('canvas'), ag = art.getContext('2d')
+let curA = null
+function lay(bright, strength) {
+  const now = performance.now(); if (now - lastT < minGap.value * 0.5) return; lastT = now
+  const kind = bright < 0.3 ? 0 : bright < 0.62 ? 1 : 2
+  tiles.push({ kind, bright, s: strength, rot: Math.random() * 6.283, hue: kind === 0 ? 20 + Math.random() * 25 : kind === 1 ? 10 + bright * 60 + Math.random() * 20 : 170 + Math.random() * 90, drawn: false })
+  glowI = tiles.length - 1
+}
+function save() {
+  if (document.body.classList.contains('vk-shot')) return
+  try { const l = document.createElement('a'); l.download = 'stomp-mosaic-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.png'; l.href = art.toDataURL('image/png'); document.body.append(l); l.click(); l.remove(); kit.notice('🖼 saved ' + tiles.length + ' tiles') } catch (e) { kit.notice('Could not save here: ' + e.message) }
+}
+let zoom = 1
+function place(k, W, H) { const step = Math.min(W, H) * 0.0215 * zoom, r = step * Math.sqrt(k + 1), A = k * 2.39996323; return [W / 2 + Math.cos(A) * r, H / 2 + Math.sin(A) * r, step] }
+function drawTile(G, t, k, W, H, glow) {
+  const [x, y, step] = place(k, W, H), s = step * (0.55 + t.s * 0.5) * (1 + glow * 0.3)
+  G.save(); G.translate(x, y); G.rotate(t.rot)
+  G.fillStyle = t.kind === 0 ? 'hsl(' + t.hue + ',' + (25 + t.s * 20) + '%,' + (18 + t.s * 14 + glow * 25) + '%)' : t.kind === 1 ? 'hsl(' + t.hue + ',75%,' + (42 + t.s * 12 + glow * 25) + '%)' : 'hsla(' + t.hue + ',80%,' + (62 + glow * 25) + '%,0.92)'
+  G.beginPath()
+  if (t.kind === 0) G.rect(-s * 0.5, -s * 0.5, s, s)
+  else if (t.kind === 1) for (let q = 0; q < 6; q++) { const A = q / 6 * 6.283; q ? G.lineTo(Math.cos(A) * s * 0.55, Math.sin(A) * s * 0.55) : G.moveTo(Math.cos(A) * s * 0.55, Math.sin(A) * s * 0.55) }
+  else { G.moveTo(0, -s * 0.65); G.lineTo(s * 0.5, s * 0.4); G.lineTo(-s * 0.5, s * 0.4) }
+  G.closePath(); G.fill()
+  if (t.kind === 2) { G.strokeStyle = 'rgba(255,255,255,0.5)'; G.lineWidth = 1; G.stroke() }
+  G.restore()
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  if (art.width !== W || art.height !== H) { art.width = W; art.height = H; ag.fillStyle = '#1a1714'; ag.fillRect(0, 0, W, H); for (const t of tiles) t.drawn = false }
+  // keep the whole mosaic on screen: when it outgrows the frame, shrink it in a step and re-bake every tile
+  const want = Math.min(1, 0.46 / (0.0215 * Math.sqrt(tiles.length + 1)))
+  if (want < zoom * 0.88) { zoom = want; ag.fillStyle = '#1a1714'; ag.fillRect(0, 0, W, H); for (const t of tiles) t.drawn = false }
+  if (a.onset) { let s = 0, m = 0; for (let i = 2; i < 500; i++) { s += a.freq[i] * i; m += a.freq[i] } lay(m ? Math.min(1, s / m / 140) : 0.5, Math.min(1, 0.3 + a.onsetStrength * 0.5)) }
+  // bake every tile except the glowing newest one into the art layer
+  tiles.forEach((t, k) => { if (!t.drawn && k !== glowI) { drawTile(ag, t, k, W, H, 0); t.drawn = true } })
+  g.drawImage(art, 0, 0)
+  // grout shimmer on the beat: a faint ring at the mosaic's edge
+  const edge = place(tiles.length, W, H)
+  g.strokeStyle = 'rgba(255,230,190,' + (0.06 + Math.pow(1 - a.phase, 3) * 0.2) + ')'; g.lineWidth = 2; g.beginPath(); g.arc(W / 2, H / 2, Math.hypot(edge[0] - W / 2, edge[1] - H / 2) + edge[2], 0, 6.283); g.stroke()
+  if (glowI >= 0 && tiles[glowI]) { const t = tiles[glowI]; t.glowT = (t.glowT || 1) * Math.exp(-a.dt * 2); drawTile(g, t, glowI, W, H, t.glowT); if (t.glowT < 0.05) { drawTile(ag, t, glowI, W, H, 0); t.drawn = true; glowI = -1 } }
+  g.fillStyle = 'rgba(255,240,220,0.5)'; g.font = Math.round(Math.min(W, H) * 0.024) + 'px Georgia, serif'; g.textAlign = 'center'
+  const counts = [0, 0, 0]; for (const t of tiles) counts[t.kind]++
+  g.fillText(counts[0] + ' stomps · ' + counts[1] + ' beats · ' + counts[2] + ' claps', W / 2, H * 0.965)
+})
+</script></body></html>

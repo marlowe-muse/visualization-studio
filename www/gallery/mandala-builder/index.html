@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mandala Builder · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Mandala Builder — Eco original (2026-11-05), MIT, sellable.
+   You build a mandala with the drums. Each pad is a motif (dots, petals, lotus, spikes, waves, diamonds,
+   arcs, flames, eyes, stars, chevrons, beads, rays, hearts, spirals, a seed ring); a hit queues that ring and
+   it is laid down on the next beat, one ring further out, in the bar's colour. Rings counter-rotate, a bass
+   ripple runs outward through them on every beat, and the highs make the outer rings shimmer. When the
+   mandala is full the innermost ring dissolves and the whole thing sinks inward, so it keeps growing forever.
+   No pads? It builds itself, one ring per bar, from the music. */
+const meta = { try: 'Play pads to lay rings: each pad is a motif (A dots, S petals, D lotus, F spikes, G waves, H diamonds…) placed on the next beat, one ring further out. Stop playing and it builds itself every bar.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const MOTIFS = ['dots', 'petals', 'lotus', 'spikes', 'waves', 'diamonds', 'arcs', 'flames', 'eyes', 'stars', 'chevrons', 'beads', 'rays', 'hearts', 'spirals', 'seeds']
+const rings = [], queue = []
+let lastPadBeat = -99, ripple = [], beatNow = 0
+const kit = VizKit.create({ slug: 'mandala-builder', title: 'Mandala Builder', info: meta,
+  onHit(i, v) { if (queue.length < 4) queue.push({ m: i, v }); lastPadBeat = beatNow },
+  onBeat(n) {
+    beatNow = n; ripple.push(0)
+    if (queue.length) addRing(queue.shift())
+    else if (n % 4 === 0 && n - lastPadBeat > 8) addRing({ m: autoMotif(), v: 0.7 })
+  } })
+const maxR = kit.param({ id: 'max', label: 'Max rings', min: 5, max: 18, step: 1, value: 11 })
+const spin = kit.param({ id: 'spin', label: 'Spin', min: 0, max: 2, value: 0.6 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+let lastA = null
+function autoMotif() { const a = lastA; if (!a) return (Math.random() * 16) | 0; return ((a.bass > 0.6 ? 0 : a.high > 0.5 ? 9 : 4) + ((Math.random() * 7) | 0)) % 16 }
+function addRing(q) {
+  const k = rings.length ? rings[rings.length - 1].slot + 1 : 0
+  rings.push({ m: q.m, v: q.v, slot: k, age: 0, sym: [8, 12, 16, 6, 10, 24][(q.m + k) % 6], dir: k % 2 ? -1 : 1, hue: (beatNow / 4 * 23 + q.m * 9) % 360, rot: 0, dying: 0 })
+  while (rings.filter(r => !r.dying).length > maxR.value) { const r = rings.find(x => !x.dying); r.dying = 0.0001 }
+}
+function motif(m, s, e) {             // drawn at origin pointing +y (outward), size s, energy e
+  g.beginPath()
+  switch (m) {
+    case 0: g.arc(0, 0, s * 0.35 * (1 + e * 0.4), 0, 6.283); break
+    case 1: g.ellipse(0, 0, s * 0.25, s * 0.6, 0, 0, 6.283); break
+    case 2: g.moveTo(0, -s * 0.5); g.quadraticCurveTo(s * 0.55, 0, 0, s * 0.7); g.quadraticCurveTo(-s * 0.55, 0, 0, -s * 0.5); break
+    case 3: g.moveTo(-s * 0.18, -s * 0.4); g.lineTo(0, s * (0.7 + e * 0.4)); g.lineTo(s * 0.18, -s * 0.4); break
+    case 4: g.moveTo(-s * 0.6, 0); g.quadraticCurveTo(-s * 0.3, s * 0.5, 0, 0); g.quadraticCurveTo(s * 0.3, -s * 0.5, s * 0.6, 0); g.lineTo(s * 0.6, s * 0.08); g.quadraticCurveTo(s * 0.3, -s * 0.42, 0, s * 0.08); g.quadraticCurveTo(-s * 0.3, s * 0.58, -s * 0.6, s * 0.08); break
+    case 5: g.moveTo(0, -s * 0.45); g.lineTo(s * 0.3, 0); g.lineTo(0, s * 0.45); g.lineTo(-s * 0.3, 0); break
+    case 6: g.arc(0, -s * 0.2, s * 0.5, 0.2, Math.PI - 0.2); g.arc(0, -s * 0.2, s * 0.38, Math.PI - 0.2, 0.2, true); break
+    case 7: g.moveTo(0, s * (0.6 + e * 0.5)); g.quadraticCurveTo(s * 0.35, 0, 0, -s * 0.4); g.quadraticCurveTo(-s * 0.35, 0, 0, s * (0.6 + e * 0.5)); break
+    case 8: g.ellipse(0, 0, s * 0.45, s * 0.22, Math.PI / 2, 0, 6.283); g.moveTo(s * 0.12, 0); g.arc(0, 0, s * 0.12, 0, 6.283); break
+    case 9: for (let k = 0; k < 10; k++) { const r = k % 2 ? s * 0.18 : s * 0.45 * (1 + e * 0.3), A = k * Math.PI / 5; g.lineTo(Math.sin(A) * r, Math.cos(A) * r) } g.closePath(); break
+    case 10: g.moveTo(-s * 0.4, -s * 0.2); g.lineTo(0, s * 0.3); g.lineTo(s * 0.4, -s * 0.2); g.lineTo(s * 0.4, 0); g.lineTo(0, s * 0.5); g.lineTo(-s * 0.4, 0); g.closePath(); break
+    case 11: for (let k = -1; k <= 1; k++) { g.moveTo(k * s * 0.3 + s * 0.12, 0); g.arc(k * s * 0.3, 0, s * 0.12, 0, 6.283) } break
+    case 12: g.rect(-s * 0.04, -s * 0.5, s * 0.08, s * (1.1 + e * 0.6)); break
+    case 13: g.moveTo(0, -s * 0.35); g.bezierCurveTo(s * 0.5, -s * 0.8, s * 0.7, 0, 0, s * 0.45); g.bezierCurveTo(-s * 0.7, 0, -s * 0.5, -s * 0.8, 0, -s * 0.35); break
+    case 14: for (let k = 0; k <= 20; k++) { const t = k / 20, A = t * 9, r = t * s * 0.5; g.lineTo(Math.cos(A) * r, Math.sin(A) * r) } break
+    default: g.ellipse(0, 0, s * 0.14, s * 0.3, 0, 0, 6.283); g.moveTo(s * 0.32, -s * 0.25); g.arc(s * 0.25, -s * 0.25, s * 0.07, 0, 6.283); g.moveTo(-s * 0.18, -s * 0.25); g.arc(-s * 0.25, -s * 0.25, s * 0.07, 0, 6.283)
+  }
+}
+kit.loop(a => {
+  lastA = a
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, cx = W / 2, cy = H / 2 + H * 0.02, Rmax = Math.min(W, H) * 0.47
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(6,4,12,0.4)'; g.fillRect(0, 0, W, H)
+  ripple = ripple.map(r => r + a.dt * (a.bpm / 60) * 0.5).filter(r => r < 1.3)
+  // inner slots sink inward as rings die
+  const alive = rings.filter(r => !r.dying)
+  const base = alive.length ? alive[0].slot : 0
+  const n = Math.max(maxR.value, 1), step = Rmax / (n + 1)
+  // centre seed pulses with the kick
+  const seedR = step * (0.5 + Math.pow(1 - a.phase, 3) * a.bass * 0.4)
+  const sg = g.createRadialGradient(cx, cy, 0, cx, cy, seedR * 2)
+  sg.addColorStop(0, 'hsla(' + (a.t * 20 % 360) + ',100%,85%,0.95)'); sg.addColorStop(1, 'hsla(' + (a.t * 20 % 360) + ',100%,50%,0)')
+  g.fillStyle = sg; g.beginPath(); g.arc(cx, cy, seedR * 2, 0, 6.283); g.fill()
+  g.globalCompositeOperation = 'lighter'
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i]
+    r.age += a.dt
+    if (r.dying) { r.dying += a.dt * 1.5; if (r.dying >= 1) { rings.splice(i, 1); continue } }
+    const idx = r.slot - base + 1
+    r.rr = r.rr == null ? idx * step : r.rr + (idx * step - r.rr) * Math.min(1, a.dt * 3)
+    const frac = r.rr / Rmax
+    let rip = 0; for (const q of ripple) rip += Math.exp(-Math.pow((frac - q) * 8, 2)) * (0.4 + a.bass)
+    r.rot += a.dt * spin.value * r.dir * (0.15 + 0.5 / (idx + 1)) * (1 + a.mid)
+    const grow = Math.min(1, r.age * 3), birth = Math.exp(-r.age * 3)
+    const R = r.rr * (1 + rip * 0.06), s = step * 0.9 * grow * (1 + rip * 0.25)
+    const shimmer = frac > 0.6 ? a.high * 0.4 * Math.sin(a.t * 20 + idx) : 0
+    const al = (r.dying ? 1 - r.dying : 1) * (0.55 + rip * 0.35 + birth * 0.4 + shimmer)
+    g.fillStyle = 'hsla(' + (r.hue + rip * 30) + ',85%,' + (45 + birth * 30 + rip * 15) + '%,' + Math.max(0, al) * 0.5 + ')'
+    g.strokeStyle = 'hsla(' + (r.hue + 30) + ',100%,' + (65 + birth * 25) + '%,' + Math.max(0, al) + ')'
+    g.lineWidth = Math.max(1, s * 0.06)
+    const sym = r.sym
+    for (let k = 0; k < sym; k++) {
+      const A = r.rot + k / sym * Math.PI * 2
+      g.save(); g.translate(cx + Math.sin(A) * R, cy + Math.cos(A) * R); g.rotate(-A)
+      motif(r.m, s * (sym > 16 ? 0.7 : 1), a.level)
+      g.fill(); g.stroke(); g.restore()
+    }
+    if (birth > 0.05) { g.strokeStyle = 'hsla(' + r.hue + ',100%,85%,' + birth + ')'; g.beginPath(); g.arc(cx, cy, R, 0, 6.283); g.stroke() }
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

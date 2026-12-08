@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Waveform Horizon · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Waveform Horizon — Eco original (2026-11-05), MIT, sellable. One thick glowing line across the whole room,
+   like a horizon: the sound's waveform, heavily smoothed (64 points, eased over time) so it rolls like hills
+   instead of buzzing, its height following the loudness. Above it the sky, below it a still lake that
+   reflects it; the line's glow swells on every beat and its colour walks round the wheel once per 8 bars.
+   Legible from 3 m: one line, one reflection, nothing else. Pads 1–8 choose the sky colour, 9–16 throw a
+   single shining crest that runs along the horizon from left to right. */
+const meta = { try: 'One thick glowing waveform across the room like a horizon, smoothed into rolling hills, reflected in a still lake; glow swells on each beat, colour walks round the wheel every 8 bars. Pads A–K pick the sky, Q–Y send a shining crest running along the line.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const N = 64, Y = new Float32Array(N), crests = []
+let skyH = 250
+const kit = VizKit.create({ slug: 'waveform-horizon', title: 'Waveform Horizon', info: meta,
+  onHit(i, v) { if (i < 8) skyH = [250, 200, 20, 300, 160, 340, 220, 40][i]; else crests.push({ x: -0.05, v }) } })
+const thick = kit.param({ id: 'thick', label: 'Line weight', min: 0.5, max: 3, value: 1.4 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let lvl = 0.3
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), hz = H * 0.55
+  lvl += (a.level - lvl) * Math.min(1, a.dt * 3)
+  // smooth the waveform into 64 slow points
+  const w = a.wave, step = Math.floor(w.length / N)
+  for (let k = 0; k < N; k++) { const v = (w[k * step] + w[k * step + (step >> 1)]) * 1.5; Y[k] += (v - Y[k]) * Math.min(1, a.dt * 6) }   // decimated (averaging would cancel the wave), eased over time into hills
+  for (const cr of crests) cr.x += a.dt * 0.35
+  while (crests.length && crests[0].x > 1.1) crests.shift()
+  const hue = (skyH + (a.bar % 8 + a.barPhase) / 8 * 360) % 360, glow = 0.4 + Math.pow(1 - a.phase, 3) * 0.6 * (0.5 + a.bass)
+  const sky = g.createLinearGradient(0, 0, 0, hz); sky.addColorStop(0, 'hsl(' + skyH + ',50%,5%)'); sky.addColorStop(1, 'hsl(' + skyH + ',45%,' + (14 + lvl * 10) + '%)')
+  g.fillStyle = sky; g.fillRect(0, 0, W, hz)
+  const lake = g.createLinearGradient(0, hz, 0, H); lake.addColorStop(0, 'hsl(' + skyH + ',40%,9%)'); lake.addColorStop(1, '#020206')
+  g.fillStyle = lake; g.fillRect(0, hz, W, H - hz)
+  const amp = H * 0.18 * (0.3 + lvl)
+  const pt = k => { const x = k / (N - 1) * W; let y = Y[k] * amp; for (const cr of crests) y -= Math.exp(-Math.pow((k / (N - 1) - cr.x) * 12, 2)) * H * 0.12 * cr.v; return [x, hz - Math.abs(y) * 0.2 + y] }
+  const path = (mirror) => { g.beginPath(); let p = pt(0); g.moveTo(p[0], mirror ? 2 * hz - p[1] : p[1]); for (let k = 1; k < N; k++) { const q = pt(k), mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2; g.quadraticCurveTo(p[0], mirror ? 2 * hz - p[1] : p[1], mx, mirror ? 2 * hz - my : my); p = q } g.lineTo(p[0], mirror ? 2 * hz - p[1] : p[1]) }
+  g.lineCap = 'round'; g.lineJoin = 'round'
+  g.globalCompositeOperation = 'lighter'
+  for (const [wd, al] of [[M * 0.06, 0.08], [M * 0.025, 0.25], [M * 0.009, 0.95]]) {
+    g.strokeStyle = 'hsla(' + hue + ',90%,' + (al > 0.5 ? 85 : 60) + '%,' + al * glow + ')'; g.lineWidth = wd * thick.value; path(false); g.stroke()
+    g.strokeStyle = 'hsla(' + hue + ',80%,55%,' + al * glow * 0.35 + ')'; path(true); g.stroke()
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

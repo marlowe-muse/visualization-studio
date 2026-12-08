@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dance Instructor · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Dance Instructor — Eco original (2026-11-05), MIT, sellable. A friendly stick-figure teacher who suggests a
+   simple move that fits what the music is doing right now, and demonstrates it on the beat with the count.
+   It reads the music's character over the last few bars — energy, bass weight, brightness, onset density —
+   and picks: SWAY (mellow), BOUNCE from the knees (steady drive), STEP-TOUCH (mid groove), STOMP (heavy bass),
+   SHIMMY the shoulders (busy highs), ARMS UP (peak), SLOW TURN (breakdown / low bass), MELT down (quiet).
+   Moves change on bar lines, never mid-bar; a ghost of the next suggestion appears a beat before. Pads 1–8
+   choose a move yourself (held 4 bars). For dancing with a VJ screen: it is a nudge, not a rule. */
+const meta = { try: 'A stick-figure teacher shows a simple move that fits the music right now, counting the beats: sway when mellow, bounce on drive, stomp on heavy bass, shimmy on busy highs, arms up at the peak, slow turn in breakdowns. Pads A–K pick a move yourself for 4 bars.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const MOVES = [['sway', 'sway side to side, soft knees'], ['bounce', 'bounce from the knees on every beat'], ['step-touch', 'step out, touch in — left, right'], ['stomp', 'stomp it into the floor'], ['shimmy', 'shimmy the shoulders'], ['arms up', 'arms up — reach!'], ['slow turn', 'turn slowly, arms open'], ['melt', 'melt down, let the body go soft']]
+let move = 0, next = 0, hold = 0, lastBar = -1
+const kit = VizKit.create({ slug: 'dance-instructor', title: 'Dance Instructor', info: meta,
+  onHit(i) { if (i < 8) { next = i; move = i; hold = 4; kit.notice(MOVES[i][0]) } } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let E = 0.4, Bw = 0.4, Br = 0.4, D = 1, trail = []
+function choose() {
+  if (E < 0.12) return 7
+  if (E > 0.72 && Br > 0.5) return 5
+  if (Bw > 0.55 && E > 0.45) return 3
+  if (Bw < 0.22 && E > 0.25) return 6
+  if (D > 5 && Br > 0.45) return 4
+  if (D > 2.5 && E > 0.4) return 1
+  if (D > 1.4) return 2
+  return 0
+}
+function pose(mv, b) {
+  const ph = b % 1, bt = Math.floor(b), side = bt % 2 ? 1 : -1, e = 0.5 - 0.5 * Math.cos(ph * Math.PI * 2)
+  const P = { sway: 0, bob: 0, aL: 0.35, aR: 0.35, fL: 0.2, fR: 0.2, legL: 0.12, legR: 0.12, turn: 1, lean: 0, kneel: 0 }
+  switch (mv) {
+    case 0: P.sway = Math.sin(b * Math.PI) * 0.12; P.lean = Math.sin(b * Math.PI) * 0.12; P.aL = 0.5 + P.lean; P.aR = 0.5 - P.lean; break
+    case 1: P.bob = Math.pow(1 - ph, 2) * 0.06; P.kneel = Math.pow(1 - ph, 2) * 0.25; P.aL = P.aR = 0.6 + P.bob * 4; P.fL = P.fR = 1; break
+    case 2: P.sway = side * 0.06 * e; P.legL = side < 0 ? 0.12 + 0.3 * e : 0.08; P.legR = side > 0 ? 0.12 + 0.3 * e : 0.08; P.aL = P.aR = 0.7; P.fL = P.fR = 1.2; break
+    case 3: P.kneel = 0.3; P.bob = (side < 0 ? 1 : 0) * Math.pow(1 - ph, 3) * 0.05; P.legL = side < 0 ? 0.35 * (1 - e) + 0.1 : 0.15; P.legR = side > 0 ? 0.35 * (1 - e) + 0.1 : 0.15; P.aL = P.aR = 0.9; P.fL = P.fR = 1.5; P.lean = 0.08; break
+    case 4: P.sway = Math.sin(b * Math.PI * 4) * 0.025; P.aL = 1.1 + Math.sin(b * Math.PI * 4) * 0.25; P.aR = 1.1 - Math.sin(b * Math.PI * 4) * 0.25; P.fL = P.fR = 1.6; break
+    case 5: P.aL = P.aR = 2.7 + Math.sin(b * Math.PI) * 0.2; P.fL = P.fR = 0.1; P.bob = Math.pow(1 - ph, 2) * 0.05; break
+    case 6: P.turn = Math.cos(b * Math.PI / 4); P.aL = P.aR = 1.5; P.fL = P.fR = 0.1; break
+    default: P.kneel = 0.35 + 0.15 * Math.sin(b * Math.PI / 2); P.aL = P.aR = 0.15; P.lean = 0.25; P.fL = P.fR = 0.3
+  }
+  return P
+}
+function figure(P, cx, base, S, col, lw) {
+  const hipY = base - S * (0.5 - P.kneel * 0.4) - P.bob * S, hipX = cx + P.sway * S
+  const shX = hipX + Math.sin(P.lean) * S * 0.42, shY = hipY - Math.cos(P.lean) * S * 0.42
+  g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath()
+  for (const [sg, L] of [[-1, P.legL], [1, P.legR]]) { const kx = hipX + sg * Math.sin(L) * S * 0.26 * P.turn + sg * P.kneel * S * 0.12, ky = hipY + S * 0.25; g.moveTo(hipX, hipY); g.lineTo(kx, ky); g.lineTo(cx + sg * S * (0.1 + L * 0.25) * P.turn + P.sway * S * 0.3, base) }
+  g.moveTo(hipX, hipY); g.lineTo(shX, shY)
+  for (const [sg, A, F] of [[-1, P.aL, P.fL], [1, P.aR, P.fR]]) { const ex = shX + sg * Math.sin(A) * S * 0.24 * P.turn, ey = shY + Math.cos(A) * S * 0.24; g.moveTo(shX, shY); g.lineTo(ex, ey); g.lineTo(ex + sg * Math.sin(A + F * sg * sg) * S * 0.22 * P.turn, ey + Math.cos(A + F) * S * 0.22) }
+  g.stroke(); g.beginPath(); g.arc(shX + Math.sin(P.lean) * S * 0.1, shY - S * 0.12, S * 0.085, 0, 6.283); g.lineWidth = lw; g.stroke()
+}
+let accN = 0, acc = { e: 0, bw: 0, br: 0, on: 0 }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700
+  let s = 0, m = 0; for (let i = 2; i < 500; i++) { s += a.freq[i] * i; m += a.freq[i] }
+  const k = Math.min(1, a.dt / 4)
+  E += (a.level - E) * k; Bw += (a.bass / (a.bass + a.mid + a.high + 1e-3) * 2 - Bw) * k; Br += ((m ? Math.min(1, s / m / 160) : 0.4) - Br) * k; D += ((a.onset ? 1 / a.dt : 0) - D) * Math.min(1, a.dt / 4)
+  if (a.source === 'none') E = 0
+  if (a.bar !== lastBar) { lastBar = a.bar; if (hold > 0) hold--; else move = next; }
+  if (hold <= 0) next = choose()
+  const b = a.beatCount + a.phase
+  // studio: warm floor, mirror wall
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1d1a2a'); bg.addColorStop(0.72, '#2a2238'); bg.addColorStop(0.72, '#3a2a20'); bg.addColorStop(1, '#22180f')
+  g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  const base = H * 0.8, S = Math.min(H * 0.52, W * 0.5)
+  // ghost of the next move in the last beat of the bar
+  if (next !== move && a.barPhase > 0.75) figure(pose(next, b), W * 0.5, base, S, 'rgba(160,200,255,' + (a.barPhase - 0.75) * 1.6 + ')', S * 0.05)
+  const hue = [190, 30, 150, 10, 300, 50, 260, 220][move]
+  // motion trail of the hands for readability
+  figure(pose(move, b), W * 0.5, base, S, 'hsl(' + hue + ',80%,' + (65 + Math.pow(1 - a.phase, 3) * 20) + '%)', S * 0.06)
+  // instruction + counts
+  g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = '600 ' + Math.round(M * 0.06) + 'px system-ui, sans-serif'
+  g.fillText(MOVES[move][0].toUpperCase(), W / 2, H * 0.14)
+  g.fillStyle = 'rgba(255,255,255,0.7)'; g.font = Math.round(M * 0.032) + 'px system-ui, sans-serif'; g.fillText(MOVES[move][1], W / 2, H * 0.2)
+  const beatInBar = Math.floor(a.barPhase * 4)
+  for (let q = 0; q < 4; q++) { const on = q === beatInBar; g.fillStyle = on ? 'hsl(' + hue + ',90%,70%)' : 'rgba(255,255,255,0.2)'; g.font = (on ? '700 ' : '400 ') + Math.round(M * (on ? 0.06 : 0.04)) + 'px system-ui'; g.fillText(String(q + 1), W / 2 + (q - 1.5) * M * 0.1, H * 0.92) }
+  g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = Math.round(M * 0.022) + 'px system-ui'
+  g.fillText(hold > 0 ? 'your pick · ' + hold + ' bars' : 'energy ' + E.toFixed(2) + ' · bass ' + Bw.toFixed(2) + ' · bright ' + Br.toFixed(2) + ' · ' + D.toFixed(1) + ' hits/s', W / 2, H * 0.97)
+})
+</script></body></html>

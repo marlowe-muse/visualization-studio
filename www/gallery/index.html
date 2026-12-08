@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05070c">
+  <title>Visualizer Lab · Gallery</title>
+  <link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+  <header class="g-head">
+    <a class="g-lab" href="../">← Lab</a>
+    <h1>VISUALIZER <b>LAB</b> <span>Gallery</span></h1>
+    <a class="g-lab g-play" href="play.html" title="Full-screen VJ mode: visualizers change by themselves every few bars">▶ VJ Play</a>
+    <button id="rand" class="g-lab" title="Open a random visualizer">🎲</button>
+    <input id="q" type="search" placeholder="Search visualizers…" aria-label="Search">
+  </header>
+  <nav class="g-chips" id="chips"></nav>
+  <p class="g-intro">Music visualizers to try and steal from: open-source imports, classics re-built, and Eco's own experiments. Every one listens to the <b>◉ demo beat</b>, your <b>🎤 mic</b> or a <b>♫ file</b>, follows the lab BPM, and takes the pads (keys A–Y, or a MIDI controller). <span id="count"></span></p>
+  <main id="grid"></main>
+  <footer class="g-foot"><a href="CREDITS.md">Credits and licenses</a> · sellable = may go into something sold</footer>
+  <script src="entries.js"></script>
+  <script src="index.js"></script>
+</body>
+</html>

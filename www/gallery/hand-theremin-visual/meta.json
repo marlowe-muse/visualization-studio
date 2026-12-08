@@ -1,0 +1,18 @@
+{
+ "name": "Hand Theremin Visual",
+ "category": "original",
+ "origin": "Eco original (hand tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press ✋ Hands and hold both hands up: a glowing oscillator wave is strung between your index fingertips. Left hand height = pitch (snapped to a pentatonic note), right hand height = volume, the music rides on the wire, each beat sends a pulse along it. No camera: synthetic hands play. Pads 1–4 wave shapes, 5 scale snap.",
+ "tags": [
+  "camera",
+  "hands",
+  "mediapipe",
+  "theremin",
+  "oscillator",
+  "wave"
+ ],
+ "added": "2026-11-05"
+}

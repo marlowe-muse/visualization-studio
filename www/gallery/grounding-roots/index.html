@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Grounding Roots · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Grounding Roots — Eco original (2026-11-05), MIT, sellable.
+   One body, two directions: roots push down into the dark earth on the bass, branches reach up into the
+   sky on the highs, from a glowing trunk at the horizon. Growth is drawn into a persistent layer, so the
+   tree accumulates a whole session of music; every beat a pulse of sap light runs down the roots and up the
+   branches; kicks split new root tips, hats sprout leaf-lights. The old growth slowly fades so it never
+   fills up. Pads 1–8 plant a new trunk across the ground, 9–16 send a big sap pulse. */
+const meta = { try: 'Bass grows the roots down into the earth, highs grow branches up into the sky; each beat runs a pulse of light through the whole tree. Pads A–K plant a new trunk across the ground, Q–Y send a big sap pulse.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let tips = [], sap = 0, layer = null, lg = null
+const kit = VizKit.create({ slug: 'grounding-roots', title: 'Grounding Roots', info: meta,
+  onHit(i, v) { if (i < 8) plant((i + 0.5) / 8, v); else sap = Math.min(1.5, sap + v) },
+  onBeat() { sap = Math.max(sap, 0.6) } })
+const speed = kit.param({ id: 'speed', label: 'Growth', min: 0.3, max: 3, value: 1 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let W = 0, H = 0, ground = 0, fadeT = 0
+function plant(fx, v = 0.8) {
+  if (!W) return
+  const x = fx * W
+  for (let k = 0; k < 3; k++) tips.push({ x, y: ground, a: Math.PI / 2 + (k - 1) * 0.5, up: false, gen: 0, w: 5 + v * 4, life: 1 })
+  for (let k = 0; k < 2; k++) tips.push({ x, y: ground, a: -Math.PI / 2 + (k - 0.5) * 0.4, up: true, gen: 0, w: 5 + v * 4, life: 1 })
+}
+function reset() {
+  layer = document.createElement('canvas'); layer.width = W; layer.height = H; lg = layer.getContext('2d')
+  tips = []; plant(0.5, 1); plant(0.25, 0.6); plant(0.75, 0.6)
+  for (let k = 0; k < 90; k++) grow(1 / 30, { bass: 0.8, high: 0.8, mid: 0.5, onset: k % 9 === 0, beat: false })   // a head start for the thumbnail
+}
+function grow(dt, a) {
+  const u = Math.min(W, H) / 700, out = []
+  for (const t of tips) {
+    const drive = t.up ? 0.15 + a.high * 1.4 : 0.15 + a.bass * 1.4
+    const step = drive * 70 * u * dt * speed.value
+    if (step <= 0) { out.push(t); continue }
+    t.a += (Math.random() - 0.5) * 0.25 + (t.up ? -Math.PI / 2 - t.a : Math.PI / 2 - t.a) * 0.02
+    const nx = t.x + Math.cos(t.a) * step, ny = t.y + Math.sin(t.a) * step
+    const hue = t.up ? 110 + a.high * 60 + t.gen * 6 : 25 + t.gen * 4
+    lg.strokeStyle = t.up ? 'hsla(' + hue + ',60%,' + (40 + t.gen * 3) + '%,0.9)' : 'hsla(' + hue + ',55%,' + (38 - t.gen * 2) + '%,0.9)'
+    lg.lineWidth = Math.max(0.6, t.w * u); lg.lineCap = 'round'
+    lg.beginPath(); lg.moveTo(t.x, t.y); lg.lineTo(nx, ny); lg.stroke()
+    t.x = nx; t.y = ny; t.w *= Math.pow(0.985, step / u); t.life -= step / u / (260 - t.gen * 25)
+    if (t.up && a.high > 0.4 && Math.random() < 0.08) { lg.fillStyle = 'hsla(' + (90 + Math.random() * 80) + ',90%,65%,0.8)'; lg.beginPath(); lg.arc(nx, ny, (2 + a.high * 3) * u, 0, 6.283); lg.fill() }
+    const split = (t.up ? a.high : a.bass) > 0.5 && a.onset ? 0.5 : 0.012
+    if (t.gen < 7 && Math.random() < split && tips.length + out.length < 220) out.push({ ...t, a: t.a + (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.5), gen: t.gen + 1, w: t.w * 0.7, life: 1 })
+    const off = t.y < -10 || t.y > H + 10 || t.x < -10 || t.x > W + 10 || (t.up ? t.y > ground : t.y < ground)
+    if (t.life > 0 && t.w * u > 0.3 && !off) out.push(t)
+  }
+  tips = out
+  if (tips.length < 4) plant(0.15 + Math.random() * 0.7, 0.6)
+}
+kit.loop(a => {
+  const changed = VizKit.util.fit(c, 1.5)
+  if (changed || !layer || layer.width !== c.width) { W = c.width; H = c.height; ground = H * 0.48; reset() }
+  const u = Math.min(W, H) / 700
+  grow(a.dt, a)
+  // slow fade of old growth
+  fadeT += a.dt
+  if (fadeT > 1.5) { fadeT = 0; lg.globalCompositeOperation = 'destination-out'; lg.fillStyle = 'rgba(0,0,0,0.035)'; lg.fillRect(0, 0, W, H); lg.globalCompositeOperation = 'source-over' }   // in steps: tiny per-frame alphas round to 0
+  sap *= Math.exp(-a.dt * 2.5)
+  // sky + earth
+  const sky = g.createLinearGradient(0, 0, 0, ground); sky.addColorStop(0, 'hsl(' + (230 + a.high * 30) + ',45%,7%)'); sky.addColorStop(1, 'hsl(' + (260 + a.high * 40) + ',40%,' + (14 + a.high * 8) + '%)')
+  g.fillStyle = sky; g.fillRect(0, 0, W, ground)
+  const earth = g.createLinearGradient(0, ground, 0, H); earth.addColorStop(0, 'hsl(20,40%,' + (10 + a.bass * 6) + '%)'); earth.addColorStop(1, '#070302')
+  g.fillStyle = earth; g.fillRect(0, ground, W, H - ground)
+  g.drawImage(layer, 0, 0)
+  // sap pulse: the whole tree glows, brightest near the horizon, with a travelling band
+  if (sap > 0.03) {
+    g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, sap * 0.7); g.drawImage(layer, 0, 0); g.globalAlpha = 1
+    const band = (1 - Math.min(1, sap / 0.6)) * H * 0.5
+    const bg = g.createLinearGradient(0, ground - band - 40 * u, 0, ground + band + 40 * u)
+    bg.addColorStop(0, 'rgba(0,0,0,0)'); bg.addColorStop(0.5, 'rgba(255,220,150,' + sap * 0.12 + ')'); bg.addColorStop(1, 'rgba(0,0,0,0)')
+    g.fillStyle = bg; g.fillRect(0, ground - band - 40 * u, W, (band + 40 * u) * 2)
+    g.globalCompositeOperation = 'source-over'
+  }
+  // horizon glow + growing tips
+  g.globalCompositeOperation = 'lighter'
+  g.fillStyle = 'rgba(255,170,90,' + (0.2 + a.level * 0.3) + ')'; g.fillRect(0, ground - 1.5 * u, W, 3 * u)
+  for (const t of tips) { g.fillStyle = t.up ? 'rgba(200,255,170,0.8)' : 'rgba(255,190,120,0.8)'; g.beginPath(); g.arc(t.x, t.y, (1.5 + (t.up ? a.high : a.bass) * 2.5) * u, 0, 6.283); g.fill() }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

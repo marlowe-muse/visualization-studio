@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Key Weather · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Key Weather — Eco original (2026-11-05), MIT, sellable. A weather system whose climate is the song's KEY
+   and MODE. The page folds the spectrum (80 Hz–2 kHz) into a 12-note chroma, smooths it over several seconds,
+   and correlates it with the 24 Krumhansl–Kessler key profiles (major and minor; public music-psychology
+   data, 1982). MAJOR → the clouds part and the sun comes out; MINOR → grey cloud and rain; an AMBIGUOUS key
+   (low confidence) → fog. The tonic sets the light's colour (round the circle of fifths), loudness drives
+   wind and rain strength, and a change of mode brings a rainbow. Kicks are distant thunder in minor.
+   Pads: A/Q thunder, S/W rainbow, D/E gust, F/R sunburst (and the rest repeat them). */
+const meta = { try: 'The weather is the song\'s key: major songs clear to sunshine, minor songs cloud over and rain, an unclear key brings fog; the tonic tints the light and a change of mode brings a rainbow (the key is shown bottom-left). Pads: A thunder, S rainbow, D gust, F sunburst.', origin: 'Eco original (key profiles: Krumhansl & Kessler 1982)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
+const chroma = new Float32Array(12)
+let keyI = 0, minor = 0, conf = 0, sunny = 0.5, fog = 0.5, rainbow = 0, thunder = 0, gust = 0, burst = 0, lastMode = -1, hueNow = 40
+const drops = [], clouds = []
+for (let k = 0; k < 9; k++) clouds.push({ x: Math.random(), y: 0.05 + Math.random() * 0.3, s: 0.6 + Math.random() * 0.8, v: 0.005 + Math.random() * 0.01 })
+const kit = VizKit.create({ slug: 'key-weather', title: 'Key Weather', info: meta,
+  onHit(i, v) { const k = i % 4; if (k === 0) thunder = 1; else if (k === 1) rainbow = 1; else if (k === 2) gust = Math.min(2, gust + v * 1.5); else burst = 1 } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+function corr(prof, rot) { let mx = 0, my = 0; for (let i = 0; i < 12; i++) { mx += chroma[i]; my += prof[i] } mx /= 12; my /= 12; let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < 12; i++) { const x = chroma[(i + rot) % 12] - mx, y = prof[i] - my; sxy += x * y; sxx += x * x; syy += y * y } return sxy / Math.sqrt(sxx * syy + 1e-9) }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700
+  // chroma from the spectrum
+  const nyq = (a.sampleRate || 48000) / 2, n = a.freq.length, k = Math.min(1, a.dt / 4)
+  const cnow = new Float32Array(12)
+  for (let i = Math.ceil(80 / nyq * n); i < 2000 / nyq * n; i++) { const f = i / n * nyq, pc = ((Math.round(12 * Math.log2(f / 261.63)) % 12) + 12) % 12, v = a.freq[i] / 255; cnow[pc] += v * v }
+  for (let i = 0; i < 12; i++) chroma[i] += (cnow[i] - chroma[i]) * k
+  let best = -2, bi = 0, bm = 0, second = -2
+  for (let r = 0; r < 12; r++) for (let m = 0; m < 2; m++) { const s = corr(m ? MIN : MAJ, r); if (s > best) { second = best; best = s; bi = r; bm = m } else if (s > second) second = s }
+  keyI = bi; minor += ((bm ? 1 : 0) - minor) * Math.min(1, a.dt / 3)
+  conf += (Math.max(0, Math.min(1, best * 1.4 - 0.2)) * Math.min(1, (best - second) * 12 + 0.3) - conf) * Math.min(1, a.dt / 2)
+  if (lastMode !== -1 && bm !== lastMode && conf > 0.3) rainbow = 1
+  lastMode = bm
+  sunny += ((1 - minor) * conf - sunny) * Math.min(1, a.dt / 2); fog += ((1 - conf) - fog) * Math.min(1, a.dt / 2)
+  const fifths = (keyI * 7) % 12, tHue = (fifths / 12 * 360 + 20) % 360
+  hueNow += (((tHue - hueNow + 540) % 360) - 180) * Math.min(1, a.dt)
+  rainbow *= Math.exp(-a.dt / 6); thunder *= Math.exp(-a.dt * 3); gust *= Math.exp(-a.dt); burst *= Math.exp(-a.dt * 1.5)
+  if (minor > 0.5 && a.onset && a.bass > 0.75 && Math.random() < 0.15) thunder = 0.6
+  const rainAmt = minor * conf * (0.4 + a.level)
+  // sky
+  const L1 = 20 + sunny * 45, L2 = 30 + sunny * 40
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, 'hsl(' + (sunny > 0.4 ? 205 : 215) + ',' + (10 + sunny * 55) + '%,' + L1 + '%)'); sky.addColorStop(1, 'hsl(' + hueNow + ',' + (15 + sunny * 50) + '%,' + L2 + '%)')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  if (thunder > 0.05) { g.fillStyle = 'rgba(230,235,255,' + thunder * 0.7 + ')'; g.fillRect(0, 0, W, H) }
+  // sun
+  const sx = W * 0.75, sy = H * 0.22, sr = Math.min(W, H) * 0.08 * (1 + burst * 0.5 + a.bass * 0.1 * sunny)
+  const sa = Math.min(1, sunny * 1.3 + burst)
+  if (sa > 0.02) {
+    const gl = g.createRadialGradient(sx, sy, 0, sx, sy, sr * 6); gl.addColorStop(0, 'hsla(' + (hueNow + 20) + ',100%,85%,' + sa * 0.8 + ')'); gl.addColorStop(1, 'hsla(' + hueNow + ',100%,70%,0)')
+    g.fillStyle = gl; g.fillRect(0, 0, W, H)
+    g.strokeStyle = 'hsla(' + (hueNow + 30) + ',100%,85%,' + sa * 0.35 + ')'; g.lineWidth = 3 * u
+    for (let r = 0; r < 16; r++) { const A = r / 16 * 6.283 + a.t * 0.05, L = sr * (1.5 + (r % 2) * 0.6 + Math.pow(1 - a.phase, 3) * 0.6); g.beginPath(); g.moveTo(sx + Math.cos(A) * sr * 1.2, sy + Math.sin(A) * sr * 1.2); g.lineTo(sx + Math.cos(A) * L * 1.6, sy + Math.sin(A) * L * 1.6); g.stroke() }
+    g.fillStyle = 'hsla(' + (hueNow + 30) + ',100%,90%,' + sa + ')'; g.beginPath(); g.arc(sx, sy, sr, 0, 6.283); g.fill()
+  }
+  // rainbow
+  if (rainbow > 0.03) for (let b = 0; b < 7; b++) { g.strokeStyle = 'hsla(' + (b * 45) + ',90%,60%,' + rainbow * 0.35 + ')'; g.lineWidth = 9 * u; g.beginPath(); g.arc(W * 0.4, H * 0.95, Math.min(W, H) * (0.55 - b * 0.018), Math.PI, 0); g.stroke() }
+  // clouds: thick and grey in minor, thin and white in major
+  const cover = 0.3 + (1 - sunny) * 0.7, grey = 30 + sunny * 60
+  for (const cl of clouds) {
+    cl.x += (cl.v * (1 + a.level * 2) + gust * 0.05) * a.dt; if (cl.x > 1.3) cl.x -= 1.6
+    const cx = cl.x * W, cy = cl.y * H, R = Math.min(W, H) * 0.12 * cl.s * (0.6 + cover * 0.7)
+    g.fillStyle = 'hsla(' + hueNow + ',8%,' + grey + '%,' + (0.25 + cover * 0.6) + ')'
+    for (let p = 0; p < 5; p++) { g.beginPath(); g.ellipse(cx + (p - 2) * R * 0.55, cy + Math.sin(p * 2.1) * R * 0.15, R * (0.6 + (p % 2) * 0.25), R * 0.45, 0, 0, 6.283); g.fill() }
+  }
+  // rain
+  const want = Math.floor(rainAmt * 400)
+  while (drops.length < want) drops.push({ x: Math.random() * 1.2 - 0.1, y: Math.random() * -0.2, v: 0.8 + Math.random() * 0.6 })
+  if (drops.length > want + 50) drops.length = want
+  g.strokeStyle = 'rgba(190,205,230,0.55)'; g.lineWidth = 1.2 * u; g.beginPath()
+  const slant = 0.15 + gust * 0.4 + a.level * 0.1
+  for (const d of drops) { d.y += d.v * a.dt * (0.8 + a.level); d.x += slant * a.dt * 0.5; if (d.y > 1) { d.y = -0.05; d.x = Math.random() * 1.2 - 0.1 } const x = d.x * W, y = d.y * H; g.moveTo(x, y); g.lineTo(x - slant * 14 * u, y - 16 * u) }
+  g.stroke()
+  // fog when the key is unclear
+  if (fog > 0.05) { const fg = g.createLinearGradient(0, H * 0.4, 0, H); fg.addColorStop(0, 'rgba(210,210,215,0)'); fg.addColorStop(1, 'rgba(210,210,215,' + fog * 0.6 + ')'); g.fillStyle = fg; g.fillRect(0, 0, W, H) }
+  // land
+  g.fillStyle = 'hsl(' + (110 + sunny * 20) + ',' + (15 + sunny * 30) + '%,' + (10 + sunny * 18) + '%)'; g.beginPath(); g.moveTo(0, H)
+  for (let x = 0; x <= W; x += W / 30) g.lineTo(x, H * 0.86 - Math.sin(x / W * 5 + 1) * H * 0.03); g.lineTo(W, H); g.fill()
+  g.fillStyle = 'rgba(255,255,255,0.75)'; g.font = Math.round(Math.min(W, H) * 0.03) + 'px Georgia, serif'; g.textAlign = 'left'
+  g.fillText(NAMES[keyI] + (bm ? ' minor' : ' major') + ' · ' + (conf > 0.55 ? (bm ? 'rain' : 'sunshine') : conf > 0.3 ? (bm ? 'overcast' : 'bright spells') : 'fog') + '  (' + Math.round(conf * 100) + '%)', 16 * u, H * 0.95)
+})
+</script></body></html>

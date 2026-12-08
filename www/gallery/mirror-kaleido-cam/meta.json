@@ -1,0 +1,17 @@
+{
+ "name": "Mirror Kaleido Cam",
+ "category": "original",
+ "origin": "Eco original",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 📷 and dance in the middle of the frame: you become a mandala whose segment count steps every bar (6/8/10/12) and that spins on each beat. No camera: the synthetic dancer is folded. Pads 1–8 lock segments (8 = auto), 9–16 looks (thermal, negative, posterize, tunnel, tint).",
+ "tags": [
+  "camera",
+  "kaleidoscope",
+  "shader",
+  "mirror",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

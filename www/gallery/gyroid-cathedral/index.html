@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gyroid Cathedral · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Gyroid Cathedral — Eco original, 2026-11-05, MIT.
+   A slow flight through the vaults of a gyroid (the triply-periodic minimal surface sin x cos y + sin y cos z +
+   sin z cos x): its arches and naves read as an endless cathedral, lit by coloured glow that gathers along the
+   ray like light through stained glass. Each beat pulses the walls and flashes the glass, bass thickens the
+   stone, highs sparkle the carved detail, the spectrum colours the glow by depth. ≤ 72 raymarch steps.
+   Pads 1–4 glass palette, 5–8 architecture (cathedral / catacomb / lattice / open sky), 9–12 roll the camera,
+   13–16 light-shaft flash. */
+const info = { try: 'Float through the vaults of a gyroid cathedral; each beat pulses the walls and flashes the stained-glass glow. A S D F glass colour, G H J K architecture, L ; Q W roll, E R T Y light flash.', origin: 'Eco original (gyroid surface: Alan Schoen, 1970)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, .5], [.8, .9, .3]], [[2, 1, 0], [.5, .2, .25]], [[1, 1, 1], [.6, .7, .8]]]
+const ARCH = [[1, .12], [1.6, .2], [2.4, .08], [.7, .05]]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, arch = [1, .12], archI = 0, z = 0, roll = 0, rollV = 0, kick = 0, flash = 0
+const kit = VizKit.create({ slug: 'gyroid-cathedral', title: 'Gyroid Cathedral', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) archI = i - 4; else if (i < 12) rollV += (i % 2 ? -1 : 1) * v * 1.2; else flash = 1
+}, onBeat() { kick = 1 } })
+const speed = kit.param({ id: 'speed', label: 'Flight speed', min: 0, max: 3, value: 1 })
+const quality = kit.param({ id: 'q', label: 'Quality', options: ['Phone (48 steps)', 'Normal (72 steps)'], value: 0 })
+const UNI = 'uniform vec3 uPc,uPd;uniform float uZ,uRoll,uKick,uFlash,uScale,uThick,uSteps;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+float gyr(vec3 p,float s){p*=s;return abs(dot(sin(p),cos(p.yzx)))/s;}
+float map(vec3 p){
+  float th=uThick*(1.+iBass*.6+uKick*.35);
+  float g=gyr(p,uScale)-th;
+  float detail=gyr(p,uScale*6.3)*.12*(.4+iHigh);
+  // keep a clear corridor along the flight path
+  float corridor=.55-length(p.xy-vec2(sin(p.z*.15)*.6,cos(p.z*.11)*.4));
+  return max(g-detail,corridor);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec3 ro=vec3(sin(uZ*.15)*.6,cos(uZ*.11)*.4,uZ);
+  vec3 ta=vec3(sin((uZ+1.)*.15)*.6,cos((uZ+1.)*.11)*.4,uZ+1.);
+  vec3 fw=normalize(ta-ro), rt=normalize(cross(vec3(0.,1.,0.),fw)), up=cross(fw,rt);
+  uv*=rot(uRoll);
+  vec3 rd=normalize(fw+uv.x*rt+uv.y*up);
+  float d=0.,dist=0.; vec3 glow=vec3(0.);
+  for(int i=0;i<72;i++){
+    if(float(i)>=uSteps) break;
+    vec3 p=ro+rd*dist; d=map(p);
+    float spec=texture2D(iSpectrum,vec2(fract(dist*.06)*.6+.02,.25)).r;
+    glow+=pal(dist*.05+spec*.3+iTime*.02)*(.012+spec*.02)/(1.+d*d*60.);
+    if(d<.002||dist>18.) break;
+    dist+=d*.75;
+  }
+  vec3 col=vec3(0.);
+  if(dist<18.){
+    vec3 p=ro+rd*dist; vec2 e=vec2(.003,0.);
+    vec3 n=normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx)));
+    float dif=max(0.,dot(n,-rd))*.6+.4*max(0.,n.y);
+    float ao=clamp(map(p+n*.15)/.15,0.,1.);
+    col=vec3(.75,.7,.65)*dif*ao*exp(-dist*.18);
+  }
+  col+=glow*(1.+uKick*1.2+uFlash*2.5);
+  col+=pal(.85)*uFlash*.15*exp(-length(uv)*2.);
+  col=1.-exp(-col*1.5);
+  o=vec4(pow(col,vec3(.9)),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), P = PALS[palI], A = ARCH[archI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  arch[0] += (A[0] - arch[0]) * k; arch[1] += (A[1] - arch[1]) * k
+  kick *= Math.exp(-a.dt * 4); flash *= Math.exp(-a.dt * 4)
+  rollV *= Math.exp(-a.dt * 1.5); roll += (rollV + Math.sin(a.t * .13) * .1) * a.dt
+  z += a.dt * speed.value * (.5 + a.bass * .5 + kick * .8)
+  sh.draw(a, { uPc: pc, uPd: pd, uZ: z, uRoll: roll, uKick: kick, uFlash: flash, uScale: arch[0], uThick: arch[1], uSteps: quality.value ? 72 : 48 })
+})
+</script></body></html>

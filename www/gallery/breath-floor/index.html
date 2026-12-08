@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Breath Floor · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Breath Floor — Eco original (2026-11-05), MIT, sellable. The whole screen as one breathing body of light,
+   for the dance floor. It tells three states apart from the raw loudness and the bass (fast vs slow
+   averages): BREAKDOWN (energy and bass fall away) → the screen inhales and exhales slowly, 4 beats in,
+   4 out, deep blue-violet; GROOVE → a soft warm swell on every beat; DROP (the energy jumps back after a
+   breakdown, or the bass is huge) → hard full-screen pulses on every beat, hot colours, for 8 bars.
+   Pads A–D: breakdown, groove, drop, auto; the rest punch one pulse. */
+const meta = { try: 'The whole screen breathes with the track: slow 4-in 4-out breaths in the breakdowns, a soft swell per beat in the groove, hard full-screen pulses for 8 bars after a drop. Pads A breakdown, S groove, D drop, F auto; others punch a pulse.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const ST = ['breakdown', 'groove', 'drop']
+let state = 1, forced = -1, fast = 0, slow = 0, bassF = 0, bassS = 0, peakRef = 0.05, dropUntil = -1, wasLow = false, punch = 0, mix = [0, 1, 0]
+const kit = VizKit.create({ slug: 'breath-floor', title: 'Breath Floor', info: meta,
+  onHit(i, v) { if (i < 3) { forced = i; kit.notice(ST[i]) } else if (i === 3) { forced = -1; kit.notice('auto') } else punch = Math.max(punch, v) } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1)
+  const W = c.width, H = c.height
+  let s = 0; for (let i = 0; i < a.wave.length; i += 4) s += a.wave[i] * a.wave[i]
+  const rms = Math.sqrt(s / (a.wave.length / 4)); peakRef = Math.max(rms, peakRef * Math.exp(-a.dt / 120), 0.02)
+  const e = rms / peakRef
+  fast += (e - fast) * Math.min(1, a.dt / 0.8); slow += (e - slow) * Math.min(1, a.dt / 10)
+  bassF += (a.bass - bassF) * Math.min(1, a.dt / 0.8); bassS += (a.bass - bassS) * Math.min(1, a.dt / 10)
+  let auto = 1
+  if (fast < slow * 0.6 || (bassF < 0.2 && bassS > 0.35) || a.source === 'none') { auto = 0; wasLow = true }
+  else if ((wasLow && fast > slow * 1.1) || bassF > 0.85) { dropUntil = a.bar + 8; wasLow = false }
+  if (a.bar < dropUntil && auto !== 0) auto = 2
+  state = forced >= 0 ? forced : auto
+  for (let k = 0; k < 3; k++) mix[k] += ((k === state ? 1 : 0) - mix[k]) * Math.min(1, a.dt * 1.2)
+  punch *= Math.exp(-a.dt * 6)
+  const b = a.beatCount + a.phase
+  const breath = 0.5 - 0.5 * Math.cos(((b % 8) / 8) * Math.PI * 2)             // 4 in, 4 out
+  const swell = Math.pow(1 - a.phase, 2), hard = Math.pow(1 - a.phase, 5)
+  // three looks, blended
+  const L = mix[0] * (6 + breath * 30) + mix[1] * (10 + swell * 18) + mix[2] * (8 + hard * 55) + punch * 40
+  const hue = mix[0] * 255 + mix[1] * 30 + mix[2] * (350 + (a.beatCount % 2) * 25)
+  const sat = 60 + mix[2] * 30
+  const cx = W / 2, cy = H / 2, R = Math.hypot(W, H) * (0.45 + mix[0] * breath * 0.25 + mix[2] * hard * 0.15)
+  const gr = g.createRadialGradient(cx, cy, 0, cx, cy, R)
+  gr.addColorStop(0, 'hsl(' + hue % 360 + ',' + sat + '%,' + Math.min(85, L + 10) + '%)'); gr.addColorStop(1, 'hsl(' + (hue + 30) % 360 + ',' + sat + '%,' + Math.max(2, L * 0.25) + '%)')
+  g.fillStyle = gr; g.fillRect(0, 0, W, H)
+  // a big quiet word for the state, low on the screen
+  g.fillStyle = 'rgba(255,255,255,' + (0.18 + mix[0] * 0.12) + ')'; g.textAlign = 'center'; g.textBaseline = 'middle'
+  g.font = '300 ' + Math.round(Math.min(W, H) * 0.07) + 'px system-ui, sans-serif'
+  g.fillText(state === 0 ? ((b % 8) < 4 ? 'breathe in' : 'breathe out') : ST[state], cx, H * 0.88)
+})
+</script></body></html>

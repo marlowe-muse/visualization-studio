@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bounce Meter · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Bounce Meter (body-instrument-meter) — Eco original (2026-11-05), MIT, sellable.
+   A gentle feedback toy, not a judge. MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺)
+   follows your hips; every time your bounce bottoms out the meter drops a spark on a glowing ring at the
+   moment it landed in the beat (12 o'clock = right on the beat, right of top = late, left = early).
+   A dot orbits the ring with the beat clock. When your bounces cluster near the top the ring warms from
+   violet to green to gold and says so. Also reports bounces per minute vs the BPM (half/double time OK).
+   No camera → the synthetic dancer drifts in and out of the pocket. Any pad = tap a bounce by hand. */
+const meta = { try: 'Press 🕺 Body, step back and bounce your knees to the music: each bounce lands as a spark on the ring, top = on the beat. Get them to cluster and the ring turns gold. Pads = tap bounces by hand.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const marks = []
+let beatPulse = 0, bouncePulse = 0, pendingTap = false, score = 0.3, rate = 0
+const kit = VizKit.create({ slug: 'body-instrument-meter', title: 'Bounce Meter', info: meta,
+  onHit() { pendingTap = true },
+  onBeat() { beatPulse = 1 } })
+const lat = kit.param({ id: 'lat', label: 'Latency comp (s)', min: 0, max: 0.3, value: 0.08 })
+const sens = kit.param({ id: 'sens', label: 'Bounce sensitivity', min: 0.3, max: 3, value: 1 })
+const showMe = kit.param({ id: 'me', label: 'Show me', min: 0, max: 0.5, value: 0.12 })
+const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back so your hips show, then bounce' })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let ySm = null, vPrev = 0, yTop = 1, lastBottomT = -9, aNow = null
+const periods = []
+
+function register(a) {
+  // where in the beat did it land? (latency compensated), relative to the nearest beat: −0.5 … 0.5
+  let ph = a.phase - (cam.tracking ? lat.value : 0) * a.bpm / 60; ph = ((ph % 1) + 1) % 1
+  const off = ph > 0.5 ? ph - 1 : ph
+  marks.push({ off, t: a.t }); while (marks.length > 24) marks.shift()
+  if (lastBottomT > 0) { const p = a.t - lastBottomT; if (p > 0.2 && p < 2.5) { periods.push(p); while (periods.length > 8) periods.shift() } }
+  lastBottomT = a.t; bouncePulse = 1
+  const recent = marks.slice(-8); let s = 0; for (const m of recent) s += Math.abs(m.off)
+  score = Math.max(0, Math.min(1, 1 - (s / recent.length) * 4))
+}
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700, cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.34
+  cam.offset = 0.2 * Math.sin(a.t * 0.11) + 0.08 * Math.sin(a.t * 0.37)
+  cam.update(a)
+  const P = cam.pose
+  // ---- bounce detection on the hip height ----
+  if (P && P[23] && P[24] && P[11]) {
+    const hy = (P[23].y + P[24].y) / 2, scale = Math.abs(hy - (P[11].y + P[12].y) / 2) + 0.05
+    ySm = ySm == null ? hy : ySm + (hy - ySm) * 0.6
+    const v = ySm - (aNow == null ? ySm : aNow); aNow = ySm
+    if (ySm < yTop) yTop = ySm
+    yTop += (ySm - yTop) * a.dt * 0.5                           // slowly forget the top
+    if (vPrev > 0 && v <= 0 && ySm - yTop > 0.05 * scale / sens.value && a.t - lastBottomT > 0.22) { register(a); yTop = ySm }
+    vPrev = v
+  }
+  if (pendingTap) { pendingTap = false; register(a) }
+  if (periods.length >= 2) { const s = periods.slice().sort((x, y) => x - y), p = s[s.length >> 1]; rate = 60 / p }
+  beatPulse *= Math.exp(-a.dt * 6); bouncePulse *= Math.exp(-a.dt * 5)
+  // ---- draw ----
+  const hue = score < 0.5 ? 280 - score * 2 * 140 : 140 - (score - 0.5) * 2 * 95        // violet → green → gold
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(4,4,10,0.35)'; g.fillRect(0, 0, W, H)
+  const bg = g.createRadialGradient(cx, cy, R * 0.2, cx, cy, Math.max(W, H) * 0.7)
+  bg.addColorStop(0, 'hsla(' + hue + ',70%,' + (10 + a.bass * 10 + beatPulse * 6) + '%,0.5)'); bg.addColorStop(1, 'hsla(' + hue + ',60%,3%,0)')
+  g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  // you, small, in the middle
+  if (P) {
+    const s = R * 1.1, ox = cx - s * 0.5 * 4 / 3, oy = cy - s * 0.52
+    if (cam.live && showMe.value > 0.01) { g.globalAlpha = showMe.value; g.drawImage(cam.canvas, ox, oy, s * 4 / 3, s); g.globalAlpha = 1 }
+    g.strokeStyle = 'hsla(' + hue + ',80%,75%,0.55)'; g.lineWidth = 4 * u; g.lineCap = 'round'; g.beginPath()
+    for (const [p, q] of EcoCam.BONES) { g.moveTo(ox + P[p].x * s * 4 / 3, oy + P[p].y * s); g.lineTo(ox + P[q].x * s * 4 / 3, oy + P[q].y * s) }
+    g.stroke()
+    const hx = ox + (P[23].x + P[24].x) / 2 * s * 4 / 3, hyy = oy + (P[23].y + P[24].y) / 2 * s
+    g.fillStyle = 'hsla(' + hue + ',100%,80%,' + (0.5 + bouncePulse * 0.5) + ')'; g.beginPath(); g.arc(hx, hyy, (6 + bouncePulse * 10) * u, 0, 6.283); g.fill()
+  }
+  g.globalCompositeOperation = 'lighter'
+  // the ring
+  const rr = R * (1 + beatPulse * 0.04)
+  for (const [w, al] of [[26, 0.08], [12, 0.18], [4, 0.9]]) { g.strokeStyle = 'hsla(' + hue + ',90%,60%,' + al * (0.6 + a.level * 0.6) + ')'; g.lineWidth = w * u; g.beginPath(); g.arc(cx, cy, rr, 0, 6.283); g.stroke() }
+  // the pocket: a bright arc at the top, ±1/8 beat
+  g.strokeStyle = 'hsla(50,100%,70%,' + (0.35 + beatPulse * 0.5) + ')'; g.lineWidth = 10 * u; g.beginPath(); g.arc(cx, cy, rr, -Math.PI / 2 - Math.PI / 4, -Math.PI / 2 + Math.PI / 4); g.stroke()
+  // beat orbit dot
+  const ang = -Math.PI / 2 + a.phase * 6.283
+  g.fillStyle = 'hsla(' + (hue + 40) + ',100%,85%,0.95)'; g.beginPath(); g.arc(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr, (7 + beatPulse * 8) * u, 0, 6.283); g.fill()
+  // bounce sparks
+  for (const m of marks) {
+    const age = a.t - m.t, al = Math.max(0, 1 - age / 12); if (al <= 0) continue
+    const an = -Math.PI / 2 + m.off * 6.283, rad = rr - (14 + age * 6) * u
+    const close = 1 - Math.min(1, Math.abs(m.off) * 4)
+    g.fillStyle = 'hsla(' + (280 - close * 230) + ',100%,' + (55 + close * 25) + '%,' + al + ')'
+    g.beginPath(); g.arc(cx + Math.cos(an) * rad, cy + Math.sin(an) * rad, (5 + (age < 0.3 ? (0.3 - age) * 40 : 0)) * u, 0, 6.283); g.fill()
+  }
+  // spectrum halo outside the ring
+  g.strokeStyle = 'hsla(' + (hue + 180) + ',80%,60%,0.35)'; g.lineWidth = 2 * u; g.beginPath()
+  for (let i = 0; i <= 96; i++) { const v = a.freqF[Math.floor(Math.pow(i / 96, 1.6) * 300) + 2] || 0, an2 = -Math.PI / 2 + i / 96 * 6.283, r2 = rr + (18 + v * 50) * u; const x = cx + Math.cos(an2) * r2, y = cy + Math.sin(an2) * r2; if (i) g.lineTo(x, y); else g.moveTo(x, y) }
+  g.stroke()
+  g.globalCompositeOperation = 'source-over'
+  // words, gently
+  const word = marks.length < 3 ? 'bounce to the beat' : score > 0.8 ? 'in the pocket' : score > 0.55 ? 'close, settle in' : score > 0.3 ? 'find the kick' : 'listen, then drop in'
+  let ratio = ''
+  if (rate > 0) { const r = rate / a.bpm, nice = r > 0.4 && r < 0.6 ? 'half time' : r > 0.85 && r < 1.15 ? 'with the beat' : r > 1.8 && r < 2.2 ? 'double time' : ''; ratio = Math.round(rate) + ' bounces/min' + (nice ? ' · ' + nice : '') }
+  g.textAlign = 'center'; g.fillStyle = 'hsla(' + hue + ',90%,80%,0.95)'; g.font = '600 ' + Math.round(24 * u + 8) + 'px system-ui, sans-serif'
+  g.fillText(word, cx, cy + R + 64 * u)
+  g.fillStyle = 'rgba(200,210,230,0.7)'; g.font = Math.round(14 * u + 6) + 'px system-ui, sans-serif'
+  g.fillText(ratio || (cam.tracking ? 'tracking your hips' : cam.live ? 'step back so your hips show' : 'demo dancer · press 🕺 Body'), cx, cy + R + 94 * u)
+})
+</script></body></html>

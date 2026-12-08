@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coloured Shadows · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Coloured Shadows — Eco original (2026-11-05), MIT, sellable. After the science-museum classic: three
+   lamps, red, green and blue, light a white wall; where all three reach, the wall is white, and you cast
+   three shadows, each lit by the other two lamps, so they come out cyan, magenta and yellow, overlapping
+   into blue, red, green and black. MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺)
+   gives the body shape; the lamps swing round you with the bar (so the shadows fan out and cross), each
+   lamp's brightness follows its band (red = bass, green = mids, blue = highs), every beat steps the lamps
+   closer for a moment (bigger, softer shadows). No camera → the synthetic dancer casts them.
+   Pads 1–3 solo a lamp, 4 all lamps, 5 swing on/off, 6 sunset lamps (orange, sky, violet), 7 freeze, 8+ spread. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance in front of the white wall: three coloured lamps (red = bass, green = mids, blue = highs) throw three shadows of you in cyan, magenta and yellow that fan out and cross with the bar. Pads 1–3 solo a lamp, 4 all, 6 sunset lamps.', origin: 'Eco original (after the classic coloured-shadows demonstration; pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  let solo = -1, swing = true, cmy = false, frozen = false, spreadK = 1, near = 0, ang = 0
+  const kit = VizKit.create({ slug: 'coloured-shadows', title: 'Coloured Shadows', info: meta,
+    onHit(i, v) { if (i < 3) solo = i; else if (i === 3) solo = -1; else if (i === 4) swing = !swing; else if (i === 5) cmy = !cmy; else if (i === 6) frozen = !frozen; else spreadK = 0.6 + (i - 7) * 0.25; near = Math.max(near, v * 0.6) },
+    onBeat() { near = Math.max(near, 0.5) } })
+  const spread = kit.param({ id: 'spread', label: 'Shadow spread', min: 0.2, max: 2, value: 1 })
+  const thick = kit.param({ id: 'thick', label: 'Body thickness', min: 0.6, max: 1.8, value: 1.1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'stand in front of the wall and move' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const mk = () => { const e = document.createElement('canvas'); return [e, e.getContext('2d')] }
+  const [mask, mg] = mk(), [lay, lg] = mk()
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.8), w2 = Math.max(8, W >> 1), h2 = Math.max(8, H >> 1)
+    for (const e of [mask, lay]) if (e.width !== w2 || e.height !== h2) { e.width = w2; e.height = h2 }
+    cam.update(a)
+    const P = cam.pose
+    near *= Math.exp(-a.dt * 3)
+    if (!frozen && swing) ang += a.dt * (0.25 + a.level * 0.3) + (a.beat ? 0.12 : 0)
+    // body mask at half resolution
+    mg.clearRect(0, 0, w2, h2)
+    let bx = w2 / 2, by = h2 / 2
+    if (P) {
+      const X = p => M.X(p) / 2, Y = p => M.Y(p) / 2, lw = M.fh / 2 * 0.085 * thick.value
+      mg.strokeStyle = mg.fillStyle = '#fff'; mg.lineCap = 'round'; mg.lineJoin = 'round'; mg.lineWidth = lw
+      mg.beginPath(); for (const [p, q] of EcoCam.BONES) { mg.moveTo(X(P[p]), Y(P[p])); mg.lineTo(X(P[q]), Y(P[q])) } mg.stroke()
+      mg.beginPath(); mg.moveTo(X(P[11]), Y(P[11])); mg.lineTo(X(P[12]), Y(P[12])); mg.lineTo(X(P[24]), Y(P[24])); mg.lineTo(X(P[23]), Y(P[23])); mg.closePath(); mg.fill(); mg.stroke()
+      mg.beginPath(); mg.arc(X(P[0]), Y(P[0]), lw * 1.15, 0, 6.283); mg.fill()
+      bx = (X(P[23]) + X(P[24])) / 2; by = (Y(P[11]) + Y(P[23])) / 2
+    }
+    // three lamps: each shadow is the mask pushed away from its lamp and scaled up (lamp nearer = bigger)
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'lighter'
+    const lv = [a.bass, a.mid, a.high], cols = cmy ? [[255, 110, 0], [0, 190, 255], [150, 40, 255]] : [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
+    for (let k = 0; k < 3; k++) {
+      if (solo >= 0 && solo !== k) continue
+      const an = ang + k * 2.094, sp = 0.18 * spread.value * spreadK
+      const ox = Math.cos(an) * w2 * sp, oy = Math.sin(an) * h2 * sp * 0.4 - h2 * 0.03, sc = 1.08 + near * 0.25 + (Math.sin(an * 0.5) + 1) * 0.06
+      const inten = 0.55 + lv[k] * 0.45 + near * 0.2
+      lg.globalCompositeOperation = 'copy'
+      lg.fillStyle = 'rgb(' + cols[k].map(v => Math.round(v * Math.min(1, inten))).join(',') + ')'; lg.fillRect(0, 0, w2, h2)
+      lg.globalCompositeOperation = 'destination-out'
+      lg.drawImage(mask, bx - bx * sc - ox, by - by * sc - oy, w2 * sc, h2 * sc)
+      g.drawImage(lay, 0, 0, W, H)
+    }
+    // soft wall vignette + the floor line so it reads as a lit wall
+    g.globalCompositeOperation = 'multiply'
+    const vg = g.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.2, W / 2, H * 0.45, Math.max(W, H) * 0.75)
+    vg.addColorStop(0, '#fff'); vg.addColorStop(1, '#333'); g.fillStyle = vg; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

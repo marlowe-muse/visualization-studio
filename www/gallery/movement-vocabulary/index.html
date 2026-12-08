@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Movement Vocabulary · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Movement Vocabulary — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) and six hand-written move detectors:
+     ARMS UP  both wrists above the head            → a sunburst of beams rising from the hands
+     SPIN     shoulders collapse/cross as you turn  → a spiral vortex round the body
+     SQUAT    hips drop well below standing height  → a ground shockwave and floor bloom
+     STEP ←/→ hips travel sideways fast             → a streak wipe in that direction
+     SHAKE    hands reverse direction many times/s  → a glitter burst and jitter
+     CLAP     hands meet                            → a flash ring between the hands
+   Each move fires its own visual signature (bigger on the beat) and lands in a live move log at the
+   bottom. No camera → the synthetic dancer performs a little routine of all six. Pads 1–6 fire a move's
+   signature by hand, 7 clears the log, 8+ colours. */
+(() => {
+  const meta = { try: 'Press 🕺 Body, step back and do moves: arms up, spin, squat, step left/right, shake your hands, clap. Each move fires its own visual and is written in the log at the bottom. Pads 1–6 fire a signature.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const MOVES = { up: ['ARMS UP', 50], spin: ['SPIN', 280], squat: ['SQUAT', 20], stepL: ['STEP ←', 190], stepR: ['STEP →', 160], shake: ['SHAKE', 320], clap: ['CLAP', 0] }
+  const fx = [], log = []
+  let hueOff = 0, beatGlow = 0, P = null, M = null, u = 1
+  const kit = VizKit.create({ slug: 'movement-vocabulary', title: 'Movement Vocabulary', info: meta,
+    onHit(i, v) { const k = ['up', 'spin', 'squat', 'stepR', 'shake', 'clap'][i]; if (k) fire(k, v, curA); else if (i === 6) log.length = 0; else hueOff = (i - 7) * 40 },
+    onBeat() { beatGlow = 1 } })
+  const sens = kit.param({ id: 'sens', label: 'Sensitivity', min: 0.5, max: 2, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'arms up, spin, squat, step, shake, clap' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  let curA = null
+  const cool = {}, st = { base: null, shW: null, lastSide: 0, hx: [], wr: [] }
+  function fire(k, v, a) {
+    if (!a || !P) return
+    const onBeat = a.phase < 0.15 || a.phase > 0.85
+    const s = (v || 1) * (onBeat ? 1.4 : 1)
+    fx.push({ k, t: a.t, s, x: M.X({ x: (P[23].x + P[24].x) / 2 }), y: M.Y({ y: (P[11].y + P[23].y) / 2 }), P: P.map(p => ({ x: M.X(p), y: M.Y(p) })) })
+    while (fx.length > 16) fx.shift()
+    log.push({ k, bar: a.bar, beat: (((a.beatCount % 4) + 4) % 4) + 1, onBeat }); while (log.length > 8) log.shift()
+  }
+  // the synthetic routine: 2 bars per move, the pose bent into it
+  const ROUTINE = ['up', 'stepR', 'squat', 'shake', 'stepL', 'clap', 'spin', 'none']
+  function choreo(Pd, a) {
+    const mv = ROUTINE[Math.floor(a.bar / 2) % ROUTINE.length], f = ((a.bar % 2) * 4 + (((a.beatCount % 4) + 4) % 4) + a.phase) / 8, Q = Pd.map(p => ({ x: p.x, y: p.y }))
+    const env = Math.sin(Math.min(1, f * 1.3) * Math.PI)
+    if (mv === 'up') for (const [j, dy] of [[13, -0.17], [14, -0.17], [15, -0.3], [16, -0.3]]) { Q[j].y = Q[j < 15 ? 11 : 11].y + dy * env + (Q[j].y - Q[11].y) * (1 - env); Q[j].x += (j % 2 ? -0.03 : 0.03) * env }
+    if (mv === 'squat') { const d = 0.12 * env; for (let j = 0; j < 27; j++) if (j !== 25 && j !== 26) Q[j].y += d; Q[25].y += d * 0.5; Q[26].y += d * 0.5; Q[25].x -= d * 0.4; Q[26].x += d * 0.4 }
+    if (mv === 'stepR' || mv === 'stepL') { const cl = v => Math.max(0, Math.min(1, v)), d = (mv === 'stepR' ? 1 : -1) * 0.22 * (cl((f - 0.25) / 0.1) - cl((f - 0.5) / 0.45)); for (const p of Q) p.x += d }
+    if (mv === 'shake') for (const j of [13, 14, 15, 16]) { Q[j].x += Math.sin(a.t * 40 + j) * 0.03 * env; Q[j].y += Math.cos(a.t * 37 + j) * 0.02 * env }
+    if (mv === 'clap') { const cx = (Q[11].x + Q[12].x) / 2, k = Math.min(1, 1.4 * Math.max(0, Math.sin(f * Math.PI * 8)) * env); for (const j of [15, 16]) { Q[j].x += (cx + (j === 15 ? -0.01 : 0.01) - Q[j].x) * k; Q[j].y += (Q[11].y + 0.08 - Q[j].y) * k } }
+    if (mv === 'spin') { const an = f * Math.PI * 2, cx = (Q[23].x + Q[24].x) / 2; for (const p of Q) p.x = cx + (p.x - cx) * Math.cos(an) }
+    return Q
+  }
+  function detect(a) {
+    const s = Math.abs((P[23].y + P[24].y) / 2 - (P[11].y + P[12].y) / 2) + 0.03, hx = (P[23].x + P[24].x) / 2, hy = (P[23].y + P[24].y) / 2
+    const shW = Math.abs(P[11].x - P[12].x) / s, ok = k => (cool[k] || -9) < a.t - 0.9
+    if (st.base == null) st.base = hy
+    if (st.shW == null) st.shW = shW
+    // arms up
+    st.upT = (P[15].y < P[0].y - 0.02 && P[16].y < P[0].y - 0.02) ? (st.upT || 0) + a.dt : 0
+    if (st.upT > 0.25 && ok('up')) { fire('up', 1, a); cool.up = a.t + 0.6 }
+    // squat
+    if ((hy - st.base) / s > 0.32 / sens.value && ok('squat')) { fire('squat', 1, a); cool.squat = a.t + 0.6 }
+    else if ((hy - st.base) / s < 0.12) st.base += (hy - st.base) * Math.min(1, a.dt * 1.5)
+    // spin: shoulder width collapses to < 35% of its running normal
+    if (shW < st.shW * 0.35 / sens.value && ok('spin')) { fire('spin', 1, a); cool.spin = a.t + 0.6 }
+    if (shW > st.shW * 0.7) st.shW += (shW - st.shW) * Math.min(1, a.dt * 0.8)
+    // step: hips travel > 0.45 torso lengths within 0.45 s
+    st.hx.push([a.t, hx]); while (st.hx.length && a.t - st.hx[0][0] > 0.45) st.hx.shift()
+    const dx = (hx - st.hx[0][1]) / s
+    if (Math.abs(dx) > 0.45 / sens.value && ok('stepL') && ok('stepR')) { const k = dx > 0 ? 'stepR' : 'stepL'; fire(k, 1, a); cool.stepL = cool.stepR = a.t; st.hx.length = 0 }
+    // shake: wrist velocity reversals in the last second
+    st.wr.push([a.t, P[15].x / s, P[16].x / s]); while (st.wr.length && a.t - st.wr[0][0] > 1) st.wr.shift()
+    let rev = 0, amp = 0
+    for (let i = 2; i < st.wr.length; i++) for (const k of [1, 2]) { const v1 = st.wr[i - 1][k] - st.wr[i - 2][k], v2 = st.wr[i][k] - st.wr[i - 1][k]; if (v1 * v2 < 0 && Math.abs(v2) > 0.004) { rev++; amp += Math.abs(v2) } }
+    if (rev > 14 * sens.value * (st.wr.length / 60) && ok('shake')) { fire('shake', 1, a); cool.shake = a.t + 0.3 }
+    // clap
+    if (Math.hypot(P[15].x - P[16].x, P[15].y - P[16].y) / s < 0.15 && P[15].y < hy && ok('clap')) { fire('clap', 1, a); cool.clap = a.t - 0.5 }
+  }
+  kit.loop(a => {
+    curA = a
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height; M = EcoCam.cover(W, H, 0.75); u = Math.min(W, H) / 700
+    cam.update(a)
+    P = cam.pose ? (cam.tracking ? cam.pose : choreo(cam.pose, a)) : null
+    if (P) detect(a)
+    beatGlow *= Math.exp(-a.dt * 5)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,3,10,0.35)'; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'lighter'
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const e = fx[i], age = a.t - e.t, life = 1 - age / 1.6; if (life <= 0) { fx.splice(i, 1); continue }
+      const hue = MOVES[e.k][1] + hueOff, R = Math.max(W, H)
+      if (e.k === 'up') {
+        for (const j of [15, 16]) for (let b = -3; b <= 3; b++) { const an = -Math.PI / 2 + b * 0.12, L = R * (0.2 + age * 1.2) * e.s; g.strokeStyle = 'hsla(' + (hue + b * 6) + ',100%,65%,' + life * 0.5 + ')'; g.lineWidth = (6 - Math.abs(b)) * u * 2; g.beginPath(); g.moveTo(e.P[j].x, e.P[j].y); g.lineTo(e.P[j].x + Math.cos(an) * L, e.P[j].y + Math.sin(an) * L); g.stroke() }
+      } else if (e.k === 'spin') {
+        g.strokeStyle = 'hsla(' + hue + ',100%,65%,' + life * 0.7 + ')'; g.lineWidth = 3 * u; g.beginPath()
+        for (let k = 0; k < 200; k++) { const an = k * 0.18 + age * 8, r = k * 1.6 * u * e.s * (0.5 + age); const x = e.x + Math.cos(an) * r, y = e.y + Math.sin(an) * r * 0.8; if (k) g.lineTo(x, y); else g.moveTo(x, y) } g.stroke()
+      } else if (e.k === 'squat') {
+        const fy = Math.max(e.P[27].y, e.P[28].y), r = age * R * 0.7 * e.s
+        for (let k = 0; k < 3; k++) { g.strokeStyle = 'hsla(' + (hue + k * 15) + ',100%,60%,' + life * (0.7 - k * 0.2) + ')'; g.lineWidth = (8 - k * 2) * u; g.beginPath(); g.ellipse(e.x, fy, r * (1 - k * 0.15) + 1, (r * 0.22) * (1 - k * 0.15) + 1, 0, 0, 6.283); g.stroke() }
+      } else if (e.k === 'stepL' || e.k === 'stepR') {
+        const d = e.k === 'stepR' ? 1 : -1, x = e.x + d * age * W * 1.2
+        for (let k = 0; k < 14; k++) { g.fillStyle = 'hsla(' + hue + ',100%,' + (50 + k * 3) + '%,' + life * 0.25 + ')'; g.fillRect(Math.min(x, x - d * W * 0.5), e.y - H * 0.4 + k * H * 0.06, W * 0.5, H * 0.02) }
+      } else if (e.k === 'shake') {
+        for (let k = 0; k < 60; k++) { const j = k % 2 ? 15 : 16, an = k * 2.4 + age * 3, r = (20 + (k * 37 % 100) * 2.2) * u * (0.4 + age) * e.s; g.fillStyle = 'hsla(' + (hue + k * 5) + ',100%,75%,' + life * (0.4 + 0.6 * Math.random()) + ')'; g.fillRect(e.P[j].x + Math.cos(an) * r, e.P[j].y + Math.sin(an) * r, 4 * u, 4 * u) }
+      } else if (e.k === 'clap') {
+        const x = (e.P[15].x + e.P[16].x) / 2, y = (e.P[15].y + e.P[16].y) / 2, r = (10 + age * 600) * u * e.s
+        g.strokeStyle = 'hsla(' + (hue + 50) + ',100%,85%,' + life + ')'; g.lineWidth = (2 + life * 10) * u; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.stroke()
+        if (age < 0.08) { g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(0, 0, W, H) }
+      }
+    }
+    if (P) {
+      g.strokeStyle = 'hsla(' + (hueOff + 200) + ',60%,' + (65 + beatGlow * 20) + '%,0.8)'; g.lineWidth = (4 + beatGlow * 3) * u; g.lineCap = 'round'; g.beginPath()
+      for (const [p, q] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[q]), M.Y(P[q])) }
+      g.stroke(); g.beginPath(); g.arc(M.X(P[0]), M.Y(P[0]), 18 * u, 0, 6.283); g.stroke()
+    }
+    g.globalCompositeOperation = 'source-over'
+    // the move log
+    const ch = 30 * u, y = H - ch - 14 * u, fs = Math.round(11 * u + 5)
+    g.font = '600 ' + fs + 'px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
+    let x = W - 12 * u                                  // newest on the right, older to the left until full
+    for (let i = log.length - 1; i >= 0; i--) {
+      const m = log[i], [name, hue] = MOVES[m.k], label = name + (m.onBeat ? ' ●' : ''), w = g.measureText(label).width + 20 * u, al = 0.35 + 0.65 * (i + 1) / log.length
+      if (x - w < 0) break
+      x -= w
+      g.fillStyle = 'hsla(' + (hue + hueOff) + ',80%,' + (m.onBeat ? 50 : 30) + '%,' + al + ')'; g.fillRect(x, y, w, ch)
+      g.fillStyle = 'rgba(255,255,255,' + al + ')'; g.fillText(label, x + w / 2, y + ch / 2)
+      x -= 6 * u
+    }
+    g.textBaseline = 'alphabetic'
+  })
+})()
+</script></body></html>

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bar City · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Bar City — Eco original (2026-11-05), MIT, sellable. A night city built one building per bar. At the end of
+   every bar a building rises on the right edge of the skyline: its height is that bar's energy, its width
+   the bass weight, its windows the busyness (onsets), its roof the brightness (flat, stepped or a spire), its
+   colour the spectral balance. The skyline scrolls left as the song goes on, so the city is a portrait of
+   the whole track. CHORUS detection (bars well above the song's running energy) switches the city ON: every
+   window that was built lights up and neon roofs glow; in the verses only a few windows burn. Pads 1–8 drop
+   a landmark next (tower, dome, spire, bridge, wheel, antenna, pagoda, crane), 9–16 fire fireworks over it. */
+const meta = { try: 'One building per bar: height = energy, width = bass, windows = busyness, roof = brightness; the skyline scrolls into a portrait of the whole song. When the chorus hits (bars well above the running energy) every window lights up. Pads A–K order a landmark next, Q–Y fire fireworks.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const LAND = ['tower', 'dome', 'spire', 'bridge', 'wheel', 'antenna', 'pagoda', 'crane']
+const B = [], fw = []
+let acc = null, lastBar = -1, eMean = 0.3, eVar = 0.02, chorus = 0, nextLand = -1, built = 0
+const kit = VizKit.create({ slug: 'bar-city', title: 'Bar City', info: meta,
+  onHit(i, v) { if (i < 8) { nextLand = i; kit.notice('next: ' + LAND[i]) } else for (let k = 0; k < 40 * v; k++) { const A = Math.random() * 6.283, s = 80 + Math.random() * 200; fw.push({ x: 0.2 + (i - 8) / 8 * 0.7, y: 0.25, vx: Math.cos(A) * s, vy: Math.sin(A) * s, life: 1, hue: i * 45 }) } } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+function build(m) {
+  const land = nextLand; nextLand = -1
+  B.push({ h: 0.12 + m.e * 0.55, w: 0.035 + m.w * 0.05, win: Math.round(2 + m.busy * 4), roof: m.b > 0.6 ? 2 : m.b > 0.4 ? 1 : 0, hue: 190 + m.b * 140, land, seed: Math.random() * 1000, born: 0, chorus: m.chorus })
+  if (B.length > 80) B.shift()
+  built++
+}
+// seed a starting skyline so the picture is never empty
+for (let k = 0; k < 14; k++) build({ e: 0.2 + Math.random() * 0.5, w: Math.random(), busy: Math.random(), b: Math.random(), chorus: false })
+for (const b of B) b.born = 9
+built = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700
+  if (!acc) acc = { e: 0, w: 0, b: 0, on: 0, n: 0 }
+  let s = 0, m = 0; for (let i = 2; i < 500; i++) { s += a.freq[i] * i; m += a.freq[i] }
+  acc.e += a.level; acc.w += a.bass / (a.bass + a.mid + a.high + 1e-3); acc.b += m ? Math.min(1, s / m / 160) : 0.3; if (a.onset) acc.on++; acc.n++
+  if (a.bar !== lastBar) {
+    if (lastBar >= 0 && acc.n > 5) {
+      const e = acc.e / acc.n, z = (e - eMean) / Math.sqrt(eVar + 1e-4)
+      eMean += (e - eMean) * 0.08; eVar += ((e - eMean) ** 2 - eVar) * 0.08
+      const isCh = z > 0.8 || (e > 0.7 && z > 0.3)
+      build({ e, w: acc.w / acc.n * 2, busy: Math.min(1, acc.on / 8), b: acc.b / acc.n, chorus: isCh })
+      if (isCh) chorus = 1
+    }
+    lastBar = a.bar; acc = { e: 0, w: 0, b: 0, on: 0, n: 0 }
+  }
+  const target = B.length && B[B.length - 1].chorus ? 1 : 0
+  chorus += (target - chorus) * Math.min(1, a.dt * (target ? 4 : 0.5))
+  // night sky
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#04040f'); sky.addColorStop(0.7, 'hsl(' + (250 + chorus * 40) + ',45%,' + (10 + chorus * 8) + '%)'); sky.addColorStop(1, 'hsl(' + (20 + chorus * 300) + ',50%,' + (14 + chorus * 10) + '%)')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  g.fillStyle = 'rgba(255,255,255,0.5)'; for (let k = 0; k < 70; k++) g.fillRect((k * 0.618034 % 1) * W, (k * 0.3819 % 1) * H * 0.5, 1.4 * u, 1.4 * u)
+  const ground = H * 0.9
+  // lay buildings right → left, newest at the right edge, scrolling as it rises
+  let x = W * 0.97
+  const rise = B.length ? Math.min(1, B[B.length - 1].born * 2) : 1
+  const Hs = H * 0.75
+  for (let k = B.length - 1; k >= 0; k--) {
+    const b = B[k]; b.born += a.dt
+    const bw = b.w * W * (W > H ? 0.6 : 1), bh = b.h * Hs * (k === B.length - 1 ? rise : 1)
+    const bx = x - bw, top = ground - bh
+    if (x < -bw) break
+    const lightAll = chorus * 0.9 + (b.chorus ? 0.3 : 0)
+    g.fillStyle = 'hsl(' + b.hue + ',25%,' + (9 + lightAll * 6) + '%)'; g.fillRect(bx, top, bw, bh)
+    // roof
+    g.beginPath()
+    if (b.land >= 0) {
+      const L = b.land, cx = bx + bw / 2
+      g.fillStyle = 'hsl(' + b.hue + ',30%,14%)'
+      if (L === 0) g.rect(cx - bw * 0.2, top - bh * 0.4, bw * 0.4, bh * 0.4)
+      else if (L === 1) g.arc(cx, top, bw * 0.5, Math.PI, 0)
+      else if (L === 2) { g.moveTo(bx, top); g.lineTo(cx, top - bh * 0.7); g.lineTo(bx + bw, top) }
+      else if (L === 3) { g.rect(bx - bw, top + bh * 0.3, bw * 3, 4 * u) }
+      else if (L === 4) { g.arc(cx, top - bw * 0.6, bw * 0.6, 0, 6.283) }
+      else if (L === 5) g.rect(cx - 1.5 * u, top - bh * 0.6, 3 * u, bh * 0.6)
+      else if (L === 6) for (let t = 0; t < 3; t++) { g.moveTo(bx - bw * 0.1 + t * bw * 0.1, top - t * bh * 0.12); g.lineTo(cx, top - (t + 1) * bh * 0.12 - bh * 0.05); g.lineTo(bx + bw * 1.1 - t * bw * 0.1, top - t * bh * 0.12) }
+      else { g.rect(cx, top - bh * 0.5, 3 * u, bh * 0.5); g.rect(cx, top - bh * 0.5, bw * 1.2, 3 * u) }
+      g.fill()
+      if (L === 4) { g.strokeStyle = 'hsla(' + (b.hue + 120) + ',100%,65%,' + (0.4 + lightAll * 0.6) + ')'; g.lineWidth = 2 * u; g.beginPath(); for (let sp = 0; sp < 8; sp++) { const A = sp / 8 * 6.283 + a.t * 0.5; g.moveTo(cx, top - bw * 0.6); g.lineTo(cx + Math.cos(A) * bw * 0.6, top - bw * 0.6 + Math.sin(A) * bw * 0.6) } g.stroke() }
+    } else if (b.roof === 2) { g.fillStyle = 'hsl(' + b.hue + ',25%,10%)'; g.moveTo(bx + bw * 0.3, top); g.lineTo(bx + bw / 2, top - bh * 0.25); g.lineTo(bx + bw * 0.7, top); g.fill() }
+    else if (b.roof === 1) { g.fillStyle = 'hsl(' + b.hue + ',25%,10%)'; g.fillRect(bx + bw * 0.15, top - bh * 0.06, bw * 0.7, bh * 0.06); g.fillRect(bx + bw * 0.3, top - bh * 0.11, bw * 0.4, bh * 0.05) }
+    // neon roof line in the chorus
+    if (lightAll > 0.2) { g.fillStyle = 'hsla(' + (b.hue + 150) + ',100%,60%,' + Math.min(1, lightAll) + ')'; g.fillRect(bx, top, bw, 2.5 * u) }
+    // windows: a few burn always, all in the chorus; flicker on the beat
+    const cols = b.win, rows = Math.max(2, Math.floor(bh / (14 * u))), ww = bw / (cols * 2 + 1), wh = bh / (rows * 2 + 1)
+    for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+      const h = Math.sin(b.seed + r * 12.9 + q * 78.2) * 43758.5, rnd = h - Math.floor(h)
+      const on = rnd < 0.2 + lightAll * 0.85 || (rnd < 0.35 && a.phase < 0.15 && a.bass > 0.6)
+      if (!on) continue
+      g.fillStyle = 'hsla(' + (40 + rnd * 30 + lightAll * (b.hue - 40) * 0.5) + ',' + (70 + lightAll * 30) + '%,' + (55 + lightAll * 20) + '%,' + (0.6 + lightAll * 0.4) + ')'
+      g.fillRect(bx + ww * (q * 2 + 1), top + wh * (r * 2 + 1), ww, wh)
+    }
+    x = bx - 2 * u
+  }
+  // ground + reflections
+  g.fillStyle = '#05050a'; g.fillRect(0, ground, W, H - ground)
+  g.fillStyle = 'hsla(' + (290 + chorus * 40) + ',80%,50%,' + (0.05 + chorus * 0.2) + ')'; g.fillRect(0, ground, W, H - ground)
+  // fireworks
+  g.globalCompositeOperation = 'lighter'
+  for (let i = fw.length - 1; i >= 0; i--) { const p = fw[i]; p.life -= a.dt * 0.6; if (p.life <= 0) { fw.splice(i, 1); continue } p.vy += 60 * a.dt; p.x += p.vx * a.dt / W * u * 2; p.y += p.vy * a.dt / H * u * 2; g.fillStyle = 'hsla(' + p.hue + ',100%,65%,' + p.life + ')'; g.fillRect(p.x * W, p.y * H, 3 * u, 3 * u) }
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(255,255,255,0.45)'; g.font = Math.round(Math.min(W, H) * 0.024) + 'px system-ui'; g.textAlign = 'left'
+  g.fillText((chorus > 0.5 ? 'CHORUS · city lit' : 'verse') + ' · ' + built + ' bars built', 14 * u, H * 0.96)
+})
+</script></body></html>

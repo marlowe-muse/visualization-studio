@@ -1,0 +1,19 @@
+{
+ "name": "Body Point Cloud",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance: your skeleton is fleshed into a turning cloud of ~2,600 light points, coloured feet = bass to head = highs. On a drop (big bass after a quiet stretch) it explodes and pours back into you. No camera: the synthetic dancer. Pads 1–4 explode, 5–8 colour modes, 9 freezes the orbit.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "point-cloud",
+  "particles",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

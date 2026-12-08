@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Body Aura · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Body Aura — Eco original (2026-11-05), MIT, sellable.
+   The camera (📷 button, optional) sees you dance: frame differencing finds what moved, and every moving
+   pixel lights an aura that rises like flame, in a colour that turns on the beat and swells with the bass.
+   No camera (refused, plain http, headless)? An abstract dancer of Lissajous limbs dances through the same
+   pipeline instead, so the page always works. Pads: jump the colour and flash the whole silhouette. */
+const meta = { try: 'Press 📷 Camera and dance: whatever moves catches fire. No camera? The Lissajous dancer stands in. Pads flash and recolour the aura.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let hue = 200, flash = 0, pulse = 0, armKick = 0
+const kit = VizKit.create({ slug: 'body-aura', title: 'Body Aura', info: meta,
+  onHit(i, v) { hue = i * 22.5 + 10; flash = Math.max(flash, v); armKick = v * (i % 2 ? -1 : 1) },
+  onBeat(n) { pulse = 1; hue += 18 } })
+const sens = kit.param({ id: 'sens', label: 'Sensitivity', min: 0.3, max: 3, value: 1.2 })
+const trail = kit.param({ id: 'trail', label: 'Trail', min: 0.8, max: 0.985, value: 0.94 })
+const showVid = kit.param({ id: 'vid', label: 'Show me', min: 0, max: 1, value: 0.15 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const W0 = 128, H0 = 96, N = W0 * H0
+const src = document.createElement('canvas'); src.width = W0; src.height = H0
+const sg = src.getContext('2d', { willReadFrequently: true })
+const out = document.createElement('canvas'); out.width = W0; out.height = H0
+const og = out.getContext('2d'), img = og.createImageData(W0, H0)
+let R = new Float32Array(N), G = new Float32Array(N), B = new Float32Array(N)
+let nR = new Float32Array(N), nG = new Float32Array(N), nB = new Float32Array(N)
+const prev = new Float32Array(N), lum = new Float32Array(N)
+
+// ---- optional camera ----
+let video = null, stream = null
+const hud = document.querySelector('.vk-hud')
+const camBtn = document.createElement('button'); camBtn.textContent = '📷 Camera'; camBtn.title = 'Use the camera (falls back to the dancer)'
+if (hud) hud.insertBefore(camBtn, hud.querySelector('.vk-sp'))
+async function camOn() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { kit.notice('No camera on this page (needs https or the app). The dancer stands in.'); return }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }, audio: false })
+    video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream
+    await video.play(); camBtn.classList.add('on'); kit.notice('📷 Dance in front of the camera')
+  } catch (e) { camOff(); kit.notice('Camera refused: the dancer stands in') }
+}
+function camOff() {
+  if (stream) for (const t of stream.getTracks()) t.stop()
+  stream = null; video = null; camBtn.classList.remove('on')
+}
+camBtn.onclick = () => { if (stream) camOff(); else camOn().catch(() => camOff()) }
+
+// ---- fallback dancer: Lissajous limbs on the beat ----
+function limb(x, y, a1, l1, a2, l2) {
+  const ex = x + Math.cos(a1) * l1, ey = y + Math.sin(a1) * l1
+  sg.moveTo(x, y); sg.lineTo(ex, ey); sg.lineTo(ex + Math.cos(a1 + a2) * l2, ey + Math.sin(a1 + a2) * l2)
+}
+function drawDancer(a) {
+  sg.fillStyle = '#000'; sg.fillRect(0, 0, W0, H0)
+  const t = a.t, ph = a.phase, e = 0.5 + a.bass
+  const bounce = Math.pow(1 - ph, 2) * 6 * e
+  const cx = W0 / 2 + Math.sin(t * 0.37) * 26 + Math.sin(t * 0.91) * 8, hip = H0 * 0.6 - bounce
+  const sh = hip - 22, lean = Math.sin(t * 1.3) * 0.25
+  const hx = cx + Math.sin(lean) * 22
+  sg.strokeStyle = '#fff'; sg.lineCap = 'round'; sg.lineJoin = 'round'; sg.lineWidth = 5
+  sg.beginPath()
+  sg.moveTo(cx, hip); sg.lineTo(hx, sh)
+  const s = t * 2.1, k = armKick
+  limb(hx, sh + 2, -Math.PI / 2 - 0.9 + Math.sin(s) * 1.1 * e + k, 13, Math.sin(s * 1.5 + 1) * 1.2, 12)
+  limb(hx, sh + 2, -Math.PI / 2 + 0.9 + Math.sin(s * 0.8 + 2) * 1.1 * e - k, 13, -Math.sin(s * 1.3) * 1.2, 12)
+  const step = Math.sin(a.beatCount * Math.PI / 2 + ph * Math.PI) * 0.45
+  limb(cx, hip, Math.PI / 2 + 0.25 + step, 14, -0.3 + Math.abs(step), 14)
+  limb(cx, hip, Math.PI / 2 - 0.25 - step, 14, 0.3 - Math.abs(step), 14)
+  sg.stroke()
+  sg.beginPath(); sg.arc(hx + Math.sin(lean) * 7, sh - 8, 5.5, 0, Math.PI * 2); sg.fillStyle = '#fff'; sg.fill()
+}
+function hueRGB(h) {
+  h = ((h % 360) + 360) % 360 / 60
+  const x = 1 - Math.abs(h % 2 - 1)
+  return h < 1 ? [1, x, 0] : h < 2 ? [x, 1, 0] : h < 3 ? [0, 1, x] : h < 4 ? [0, x, 1] : h < 5 ? [x, 0, 1] : [1, 0, x]
+}
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1)
+  const W = c.width, H = c.height
+  flash *= Math.exp(-a.dt * 4); pulse *= Math.exp(-a.dt * 5); armKick *= Math.exp(-a.dt * 3); hue += a.dt * 8
+  const live = video && video.readyState >= 2
+  if (live) { sg.save(); sg.translate(W0, 0); sg.scale(-1, 1); sg.drawImage(video, 0, 0, W0, H0); sg.restore() } else drawDancer(a)
+  const d = sg.getImageData(0, 0, W0, H0).data
+  const col = hueRGB(hue), col2 = hueRGB(hue + 60 + a.high * 120)
+  const gain = (0.5 + a.bass * 0.8 + flash * 1.5) * sens.value * (live ? 3 : 0.5), thr = live ? 0.05 : 0.04
+  for (let i = 0, j = 0; i < N; i++, j += 4) {
+    const l = (d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11) / 255
+    lum[i] = l
+    const m = Math.abs(l - prev[i]); prev[i] = l
+    if (m > thr) { const k = (m - thr) * gain; R[i] = Math.min(2.5, R[i] + (col[0] * 0.7 + col2[0] * 0.3) * k); G[i] = Math.min(2.5, G[i] + (col[1] * 0.7 + col2[1] * 0.3) * k); B[i] = Math.min(2.5, B[i] + (col[2] * 0.7 + col2[2] * 0.3) * k) }
+  }
+  // rise + diffuse (flame), decay = trail
+  const dec = Math.pow(trail.value, a.dt * 60)
+  for (let y = 0; y < H0 - 1; y++) {
+    const row = y * W0
+    nR[row] = nG[row] = nB[row] = 0; nR[row + W0 - 1] = nG[row + W0 - 1] = nB[row + W0 - 1] = 0
+    for (let x = 1; x < W0 - 1; x++) {
+      const i = row + x, b = i + W0
+      nR[i] = (R[b - 1] + R[b] + R[b + 1] + R[i]) * 0.25 * dec
+      nG[i] = (G[b - 1] + G[b] + G[b + 1] + G[i]) * 0.25 * dec
+      nB[i] = (B[b - 1] + B[b] + B[b + 1] + B[i]) * 0.25 * dec
+    }
+  }
+  for (let i = N - W0; i < N; i++) { nR[i] = R[i] * dec * 0.6; nG[i] = G[i] * dec * 0.6; nB[i] = B[i] * dec * 0.6 }
+  let t = R; R = nR; nR = t; t = G; G = nG; nG = t; t = B; B = nB; nB = t
+  // hue-preserving tone map (scale by the brightest channel) so stacked flames stay coloured, never blow out to white
+  const px = img.data, sv = live ? showVid.value * 120 : 70
+  for (let i = 0, j = 0; i < N; i++, j += 4) {
+    const v = lum[i] * sv, m = Math.max(R[i], G[i], B[i])
+    const f = m > 1e-4 ? (1 - Math.exp(-m * 1.6)) / m * 235 : 0
+    px[j] = Math.min(255, R[i] * f + v * 0.75); px[j + 1] = Math.min(255, G[i] * f + v * 0.8); px[j + 2] = Math.min(255, B[i] * f + v); px[j + 3] = 255
+  }
+  og.putImageData(img, 0, 0)
+  // cover-fit the low-res aura onto the screen, then a pulsing additive bloom copy on the beat
+  const sc = Math.max(W / W0, H / H0), dw = W0 * sc, dh = H0 * sc
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.imageSmoothingEnabled = true
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H)
+  g.drawImage(out, (W - dw) / 2, (H - dh) / 2, dw, dh)
+  g.globalCompositeOperation = 'lighter'
+  const z = 1.04 + pulse * 0.08 * (0.5 + a.bass); g.globalAlpha = 0.18 + pulse * 0.22
+  g.drawImage(out, (W - dw * z) / 2, (H - dh * z) / 2 - pulse * 8, dw * z, dh * z)
+  g.globalAlpha = 0.06 + a.level * 0.08; const z2 = 1.12 + pulse * 0.1
+  g.drawImage(out, (W - dw * z2) / 2, (H - dh * z2) / 2, dw * z2, dh * z2)
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

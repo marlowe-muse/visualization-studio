@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>N-Body Dance · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* N-Body Dance (classic, re-implemented by Eco 2026-11-05, MIT). Softened Newtonian gravity, leapfrog
+   integrator: a sun, eight planets (one per spectrum band, sub-bass on the inside → air on the outside) whose
+   MASS is their band's loudness, and a cloud of massless dust that the planets herd into streams and gaps. Loud
+   bands grow heavy and tug their neighbours off orbit; every beat the sun pulses; planets that wander off are
+   re-launched on a fresh orbit. Pads 1–8 fire a comet from eight compass points, pads 9–16 make planet 1–8 flare
+   and gain mass for a bar. */
+const meta = { try: 'Each planet is a spectrum band (bass inside, highs outside); its mass is its loudness, so a heavy drop drags the system around. The dust shows the gravity. Pads 1-8 fire comets, pads 9-16 make a planet heavy for a bar.', origin: 'The gravitational N-body problem (Newton; leapfrog / Verlet integration)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NP = 8, ND = 700
+const P = []
+const dx = new Float32Array(ND), dy = new Float32Array(ND), dvx = new Float32Array(ND), dvy = new Float32Array(ND)
+const comets = []
+const boost = new Float32Array(NP)
+let sunPulse = 0
+const kit = VizKit.create({ slug: 'n-body-dance', title: 'N-Body Dance', info: meta,
+  onHit(i, v) {
+    if (i < 8) { const an = i / 8 * 6.283; comets.push({ x: Math.cos(an) * 1.6, y: Math.sin(an) * 1.6, vx: -Math.cos(an + 0.5) * (0.6 + v * 0.4), vy: -Math.sin(an + 0.5) * (0.6 + v * 0.4), life: 6, tr: [] }) }
+    else boost[i - 8] = 1
+  } })
+const gP = kit.param({ id: 'g', label: 'Gravity', min: 0.3, max: 2, value: 1 })
+const massAmt = kit.param({ id: 'mass', label: 'Band → mass', min: 0, max: 3, value: 1.2 })
+const trail = kit.param({ id: 'trail', label: 'Trails', min: 0.02, max: 0.4, value: 0.1 })
+const SUN = 1
+function launch(k) { const r = 0.25 + k * 0.12, an = Math.random() * 6.283, v = Math.sqrt(SUN / r); P[k] = { x: Math.cos(an) * r, y: Math.sin(an) * r, vx: -Math.sin(an) * v, vy: Math.cos(an) * v, m: 0.001, r0: r, tr: [] } }
+for (let k = 0; k < NP; k++) launch(k)
+for (let i = 0; i < ND; i++) { const r = 0.2 + Math.random() * 1.1, an = Math.random() * 6.283, v = Math.sqrt(SUN / r); dx[i] = Math.cos(an) * r; dy[i] = Math.sin(an) * r; dvx[i] = -Math.sin(an) * v; dvy[i] = Math.cos(an) * v }
+const cv = document.getElementById('c'), g = cv.getContext('2d')
+const bandE = new Float32Array(NP)
+function accel(x, y, self, out, G, sm) {
+  let ax = 0, ay = 0
+  let r2 = x * x + y * y + 0.004, inv = sm / (r2 * Math.sqrt(r2)); ax -= x * inv; ay -= y * inv
+  for (let k = 0; k < NP; k++) { if (k === self) continue; const p = P[k], ex = p.x - x, ey = p.y - y; r2 = ex * ex + ey * ey + 0.003; inv = p.m / (r2 * Math.sqrt(r2)); ax += ex * inv; ay += ey * inv }
+  out[0] = ax * G; out[1] = ay * G
+}
+const acc = [0, 0]
+kit.loop(a => {
+  VizKit.util.fit(cv, 1.5)
+  const W = cv.width, H = cv.height, S = Math.min(W, H) * 0.36, ox = W / 2, oy = H / 2
+  const fq = a.freq, nb = fq.length
+  for (let k = 0; k < NP; k++) { const lo = Math.floor(Math.pow(k / NP, 2.2) * nb * 0.5) + 1, hi = Math.max(lo + 1, Math.floor(Math.pow((k + 1) / NP, 2.2) * nb * 0.5) + 1); let s = 0; for (let j = lo; j < hi; j++) s += fq[j]; bandE[k] += ((s / (hi - lo)) / 255 - bandE[k]) * 0.3 }
+  if (a.beat) sunPulse = a.beatCount % 4 === 0 ? 1 : 0.5
+  sunPulse *= Math.exp(-a.dt * 5)
+  for (let k = 0; k < NP; k++) { boost[k] *= Math.exp(-a.dt * 0.5 * a.bpm / 60); P[k].m = (0.002 + bandE[k] * bandE[k] * 0.05 * massAmt.value + boost[k] * 0.12) }
+  const G = gP.value, sm = SUN * (1 + sunPulse * 0.25), sub = 3, h = Math.min(a.dt, 0.04) / sub * 0.9
+  for (let s = 0; s < sub; s++) {
+    for (let k = 0; k < NP; k++) { const p = P[k]; accel(p.x, p.y, k, acc, G, sm); p.vx += acc[0] * h; p.vy += acc[1] * h }
+    for (let k = 0; k < NP; k++) { const p = P[k]; p.x += p.vx * h; p.y += p.vy * h; const r = Math.hypot(p.x, p.y); if (r > 2.2 || r < 0.06) launch(k) }
+    for (const c of comets) { accel(c.x, c.y, -1, acc, G, sm); c.vx += acc[0] * h; c.vy += acc[1] * h; c.x += c.vx * h; c.y += c.vy * h }
+  }
+  const hd = Math.min(a.dt, 0.04) * 0.9
+  for (let i = 0; i < ND; i++) {
+    accel(dx[i], dy[i], -1, acc, G, sm); dvx[i] += acc[0] * hd; dvy[i] += acc[1] * hd; dx[i] += dvx[i] * hd; dy[i] += dvy[i] * hd
+    const r = dx[i] * dx[i] + dy[i] * dy[i]
+    if (r > 6 || r < 0.004) { const rr = 0.2 + Math.random() * 1.1, an = Math.random() * 6.283, v = Math.sqrt(sm * G / rr); dx[i] = Math.cos(an) * rr; dy[i] = Math.sin(an) * rr; dvx[i] = -Math.sin(an) * v; dvy[i] = Math.cos(an) * v }
+  }
+  for (let i = comets.length - 1; i >= 0; i--) { comets[i].life -= a.dt; if (comets[i].life < 0) comets.splice(i, 1) }
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(1,2,8,' + trail.value + ')'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  // dust
+  const ds = Math.max(1, S * 0.006)
+  g.fillStyle = 'rgba(150,180,255,0.55)'
+  for (let i = 0; i < ND; i++) g.fillRect(ox + dx[i] * S, oy + dy[i] * S, ds, ds)
+  // sun
+  const sr = S * (0.06 + sunPulse * 0.04 + a.bass * 0.03)
+  let gr = g.createRadialGradient(ox, oy, 0, ox, oy, sr * 3); gr.addColorStop(0, 'rgba(255,240,200,1)'); gr.addColorStop(0.25, 'rgba(255,170,60,0.6)'); gr.addColorStop(1, 'rgba(255,80,20,0)')
+  g.fillStyle = gr; g.beginPath(); g.arc(ox, oy, sr * 3, 0, 6.283); g.fill()
+  // planets
+  for (let k = 0; k < NP; k++) {
+    const p = P[k], X = ox + p.x * S, Y = oy + p.y * S, hue = 200 + k * 20 + a.t * 5
+    p.tr.push(X, Y); if (p.tr.length > 80) p.tr.splice(0, 2)
+    g.strokeStyle = VizKit.util.hsl(hue, 90, 60); g.globalAlpha = 0.5; g.lineWidth = Math.max(1, S * 0.004); g.beginPath(); for (let j = 0; j < p.tr.length; j += 2) j ? g.lineTo(p.tr[j], p.tr[j + 1]) : g.moveTo(p.tr[j], p.tr[j + 1]); g.stroke()
+    const pr = S * (0.012 + Math.sqrt(p.m) * 0.12)
+    g.globalAlpha = 1; gr = g.createRadialGradient(X, Y, 0, X, Y, pr * 2.5); gr.addColorStop(0, VizKit.util.hsl(hue, 100, 85)); gr.addColorStop(0.35, VizKit.util.hsl(hue, 100, 55)); gr.addColorStop(1, 'rgba(0,0,0,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(X, Y, pr * 2.5, 0, 6.283); g.fill()
+  }
+  for (const c of comets) { const X = ox + c.x * S, Y = oy + c.y * S; c.tr.push(X, Y); if (c.tr.length > 120) c.tr.splice(0, 2); g.strokeStyle = '#fff'; g.globalAlpha = Math.min(1, c.life); g.lineWidth = Math.max(1.5, S * 0.006); g.beginPath(); for (let j = 0; j < c.tr.length; j += 2) j ? g.lineTo(c.tr[j], c.tr[j + 1]) : g.moveTo(c.tr[j], c.tr[j + 1]); g.stroke() }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

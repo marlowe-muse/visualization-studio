@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tribe Circle · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Tribe Circle — Eco original (2026-11-05), MIT, sellable.
+   A circle of dancers around a fire at night, seen a little from above. The fire is the bass (flames leap
+   on kicks, sparks fly on onsets); the dancers' shadows stretch out behind them in the firelight. As the
+   music's energy builds over the bars the circle steps in and tightens; in quiet passages it widens and
+   slows. Every beat the dancers raise their arms in a wave that runs around the circle. Each pad is a
+   person: hitting it brings them into the circle (with their own colour) or, if already in, makes them leap. */
+const meta = { try: 'Each pad is a person: hit it and they join the circle around the fire in their own colour (hit again: they leap). The circle tightens as the music builds and widens in the quiet; the fire is the bass.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const people = []
+const sparks = []
+function join(id) { const p = people.find(q => q.id === id); if (p) { p.leap = 1; return } people.push({ id, hue: (id * 47 + 20) % 360, ang: 0, cur: Math.random() * 6.283, leap: 1, h: 0.9 + Math.random() * 0.2, glow: 1 }); people.sort((p, q) => p.id - q.id) }
+for (let i = 0; i < 7; i++) join(100 + i)                 // the circle is never empty
+const kit = VizKit.create({ slug: 'tribe-circle', title: 'Tribe Circle', info: meta,
+  onHit(i) { join(i) },
+  onBeat(n) { waveStart = n } })
+let waveStart = 0, energy = 0.3, rot = 0
+const maxP = kit.param({ id: 'max', label: 'Max people', min: 8, max: 32, step: 1, value: 24 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700
+  while (people.length > maxP.value) { const k = people.findIndex(p => p.id >= 100); people.splice(k >= 0 ? k : 0, 1) }
+  energy += (a.level * 0.6 + a.bass * 0.4 - energy) * Math.min(1, a.dt / 6)
+  rot += a.dt * (0.05 + energy * 0.25)
+  const cx = W / 2, cy = H * 0.58, squash = 0.42
+  const Rc = M * (0.46 - energy * 0.2)
+  // night ground + firelight pool
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = '#050307'; g.fillRect(0, 0, W, H)
+  const fire = 0.6 + a.bass * 0.8 + (Math.random() - 0.5) * 0.1
+  const pool = g.createRadialGradient(cx, cy, 0, cx, cy, M * (0.5 + fire * 0.25))
+  pool.addColorStop(0, 'rgba(255,140,50,' + (0.35 + a.bass * 0.25) + ')'); pool.addColorStop(0.5, 'rgba(160,50,20,0.15)'); pool.addColorStop(1, 'rgba(0,0,0,0)')
+  g.save(); g.translate(cx, cy); g.scale(1, squash); g.translate(-cx, -cy); g.fillStyle = pool; g.fillRect(0, 0, W, H / squash * 2); g.restore()
+  // positions
+  const n = people.length
+  people.forEach((p, k) => { const target = k / n * 6.283; let d = target - p.ang; d -= Math.round(d / 6.283) * 6.283; p.ang += d * Math.min(1, a.dt * 2); p.leap *= Math.exp(-a.dt * 3); p.glow *= Math.exp(-a.dt * 1) })
+  const order = people.map(p => { const A = p.ang + rot; return { p, A, x: cx + Math.cos(A) * Rc, y: cy + Math.sin(A) * Rc * squash } }).sort((q, r) => q.y - r.y)
+  // shadows (behind everyone)
+  g.lineCap = 'round'
+  for (const o of order) {
+    const dx = o.x - cx, dy = (o.y - cy) / squash, L = Math.hypot(dx, dy) || 1, sl = M * 0.18 * fire
+    g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 10 * u
+    g.beginPath(); g.moveTo(o.x, o.y); g.lineTo(o.x + dx / L * sl, o.y + dy / L * sl * squash); g.stroke()
+  }
+  const beatPos = a.beatCount + a.phase
+  const drawPerson = o => {
+    const p = o.p, S = M * 0.12 * p.h * (0.75 + 0.25 * (o.y - cy + Rc * squash) / (2 * Rc * squash + 1))
+    const k = people.indexOf(p) / Math.max(1, n), wave = Math.max(0, Math.sin((beatPos - waveStart - k) * Math.PI)) // wave runs round
+    const lift = Math.pow(1 - a.phase, 2) * 0.06 * (0.4 + energy) + p.leap * 0.35
+    const fy = o.y - lift * S * 2, hy = fy - S * 0.5, sy = hy - S * 0.45
+    const arm = 0.5 + (wave * 0.6 + energy * 1.2) * 1.3
+    const facing = Math.cos(o.A) // lit side toward the fire
+    const lightL = 35 + 30 * Math.max(0, -Math.sin(o.A)) + p.glow * 25
+    g.strokeStyle = 'hsla(' + p.hue + ',70%,' + lightL + '%,1)'; g.lineWidth = S * 0.11
+    g.beginPath()
+    g.moveTo(o.x - S * 0.12, fy); g.lineTo(o.x, hy); g.lineTo(o.x + S * 0.12, fy)
+    g.moveTo(o.x, hy); g.lineTo(o.x + facing * S * 0.05, sy)
+    for (const sg of [-1, 1]) { const an = Math.min(2.9, arm); g.moveTo(o.x, sy); const ex = o.x + sg * Math.sin(an) * S * 0.28, ey = sy + Math.cos(an) * S * 0.28; g.lineTo(ex, ey); g.lineTo(ex + sg * Math.sin(an * 1.15) * S * 0.25, ey + Math.cos(an * 1.15) * S * 0.25) }
+    g.stroke()
+    g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(o.x + facing * S * 0.05, sy - S * 0.13, S * 0.1, 0, 6.283); g.fill()
+  }
+  // far half, then fire, then near half
+  for (const o of order) if (o.y < cy) drawPerson(o)
+  g.globalCompositeOperation = 'lighter'
+  const fh = M * 0.16 * fire
+  for (let k = 0; k < 14; k++) {
+    const t = (a.t * (1.6 + k * 0.13) + k * 0.37) % 1, x = cx + Math.sin(k * 2.3 + a.t * 3) * M * 0.03 * (1 - t), y = cy - t * fh
+    const r = M * 0.05 * (1 - t) * (0.6 + a.bass * 0.6)
+    const fg = g.createRadialGradient(x, y, 0, x, y, r * 2)
+    fg.addColorStop(0, 'rgba(255,' + (200 - t * 150 | 0) + ',80,' + (0.5 * (1 - t)) + ')'); fg.addColorStop(1, 'rgba(255,60,0,0)')
+    g.fillStyle = fg; g.fillRect(x - r * 2, y - r * 2, r * 4, r * 4)
+  }
+  if (a.onset) for (let k = 0; k < 6 + a.onsetStrength * 14 && sparks.length < 300; k++) sparks.push({ x: cx, y: cy - fh * 0.3, vx: (Math.random() - 0.5) * 120 * u, vy: -(120 + Math.random() * 280) * u * (0.5 + a.bass), life: 1 })
+  for (let i = sparks.length - 1; i >= 0; i--) { const s = sparks[i]; s.life -= a.dt * 0.8; if (s.life <= 0) { sparks.splice(i, 1); continue } s.vy += 60 * u * a.dt; s.vx += Math.sin(a.t * 3 + i) * 30 * u * a.dt; s.x += s.vx * a.dt; s.y += s.vy * a.dt; g.fillStyle = 'rgba(255,' + (150 + s.life * 100 | 0) + ',80,' + s.life + ')'; g.fillRect(s.x, s.y, 2.5 * u, 2.5 * u) }
+  g.globalCompositeOperation = 'source-over'
+  for (const o of order) if (o.y >= cy) drawPerson(o)
+  // stars
+  g.fillStyle = 'rgba(220,220,255,0.5)'
+  for (let k = 0; k < 60; k++) { const x = (k * 97.3 % 1) * W, y = ((k * 53.7) % 1) * H * 0.3, tw = 0.5 + 0.5 * Math.sin(a.t * 2 + k); if (tw * a.high > 0.1 || k % 3 === 0) g.fillRect((k * 0.6180339 % 1) * W, y + ((k * 0.414) % 1) * H * 0.05, 1.5 * u, 1.5 * u) }
+})
+</script></body></html>

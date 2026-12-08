@@ -1,0 +1,20 @@
+{
+ "name": "Trail Ribbon Floor",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance around: your feet draw glowing ribbons (warm left, cool right) across a perspective floor that ripple with the music and carry a light pulse on each beat; a small you stands at their head. No camera: the synthetic dancer wanders. Pads 1 clear, 2–4 ribbon length (1/4/8 bars), 5 ripple, 6 grid.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "floor",
+  "ribbons",
+  "footwork",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

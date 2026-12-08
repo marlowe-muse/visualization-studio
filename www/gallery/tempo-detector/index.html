@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tempo Detector · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Tempo Detector (original, 2026-11-05) — estimates the BPM from the audio itself: a spectral-flux onset envelope is
+   resampled to 100 Hz, autocorrelated over the last 6 s for lags between 60 and 200 BPM (weighted toward ~120 BPM like
+   human tempo perception), and the best peak (parabolic-interpolated) is the estimate. A comb filter then finds the beat
+   phase. The ring is the tempogram (autocorrelation strength around the dial), the two hands compare the detected beat
+   with the lab clock. Pad A adopts the estimate as the lab BPM. Eco original, MIT. */
+const meta = { try: 'Play music with a steady beat: the ring lights up at the detected tempo, the big number is the estimate, the dial compares detected vs lab beat. Pad A = adopt the estimate as lab BPM, S = half, D = double, F–H window 4/6/10 s.', origin: 'Eco original (onset autocorrelation tempo estimation + comb-filter phase)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const FS = 100
+let winS = 6, est = 0, conf = 0, estPhase = 0, mult = 1, flash = 0
+const kit = VizKit.create({ slug: 'tempo-detector', title: 'Tempo Detector', info: meta,
+  onHit(i, v) { if (i === 0) { if (est) { kit.setBpm(Math.round(est * mult)); kit.notice("Lab BPM ← " + Math.round(est * mult)) } else kit.notice("No tempo estimate yet") } else if (i === 1) mult = mult === 0.5 ? 1 : 0.5; else if (i === 2) mult = mult === 2 ? 1 : 2; else if (i >= 3 && i < 6) winS = [4, 6, 10][i - 3]; flash = v },
+  onBeat() { labTick = 1 } })
+let labTick = 0, detTick = 0, anchorN = 0
+const env = new Float32Array(FS * 12), ac = new Float32Array(201)
+let envN = 0, lastT = 0, prev = null, acAcc = 0, histE = []
+const c = document.getElementById('c'), g = c.getContext('2d')
+function analyse() {
+  const N = Math.min(envN, winS * FS); if (N < FS * 2) return
+  const x = env.subarray(envN - N, envN); let m = 0; for (const v of x) m += v; m /= N
+  let best = 0, bl = 0
+  for (let bpm = 60; bpm <= 200; bpm++) {
+    const lag = 60 * FS / bpm, l0 = Math.floor(lag), f = lag - l0; let s = 0
+    for (let i = l0 + 2; i < N; i++) s += (x[i] - m) * ((x[i - l0] - m) * (1 - f) + (x[i - l0 - 1] - m) * f)
+    const w = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 120) / 0.9, 2)); ac[bpm] = Math.max(0, s / N) * w
+  }
+  let mx = 1e-9; for (let b = 60; b <= 200; b++) mx = Math.max(mx, ac[b])
+  for (let b = 60; b <= 200; b++) { ac[b] /= mx; if (ac[b] > best) { best = ac[b]; bl = b } }
+  if (bl > 60 && bl < 200) { const y0 = ac[bl - 1], y1 = ac[bl], y2 = ac[bl + 1], d = (y0 - y2) / (2 * (y0 - 2 * y1 + y2) || 1); est = est ? est * 0.7 + (bl + d) * 0.3 : bl + d }
+  let mean = 0; for (let b = 60; b <= 200; b++) mean += ac[b]; mean /= 141; conf = conf * 0.8 + 0.2 * Math.max(0, Math.min(1, (best - mean) / (1 - mean + 1e-6)))
+  // comb phase: which offset within one period lines up the onsets best
+  const P = 60 * FS / est; let bp = 0, bs = -1
+  for (let k = 0; k < 24; k++) { const off = k / 24 * P; let s = 0; for (let t = N - 1 - off; t > 0; t -= P) s += x[Math.round(t)] || 0; if (s > bs) { bs = s; bp = k / 24 } }
+  estPhase = bp; anchorN = envN   // the newest beat lies bp of a period before 'now'
+}
+kit.loop(a => {
+  const dpr = Math.min(1.5, window.devicePixelRatio || 1); VizKit.util.fit(c, 1.5)
+  const W = c.width / dpr, H = c.height / dpr
+  // onset envelope
+  let flux = 0; if (!prev) prev = new Float32Array(a.freqF.length); const lim = a.binOf(8000)
+  for (let i = 1; i < lim; i++) { const d = a.freqF[i] - prev[i]; if (d > 0) flux += d * (i < a.binOf(200) ? 2 : 1); prev[i] = a.freqF[i] }
+  const nT = Math.floor(a.t * FS)
+  if (!lastT) lastT = nT
+  while (lastT < nT) { if (envN >= env.length) { env.copyWithin(0, FS * 2); envN -= FS * 2; anchorN -= FS * 2 } env[envN++] = flux; lastT++ }
+  acAcc += a.dt; if (acAcc > 0.25) { acAcc = 0; analyse(); if (est) { histE.push(est * mult); if (histE.length > 240) histE.shift() } }
+  labTick *= Math.exp(-a.dt * 8); flash *= Math.exp(-a.dt * 5)
+  // detected beat phase advances at the estimated tempo, re-anchored by the comb
+  const detPh = est ? (estPhase + Math.max(0, envN - anchorN) / FS * est / 60) % 1 : 0
+  if (est && detPh < 0.08) detTick = 1; detTick *= Math.exp(-a.dt * 8)
+  // draw
+  g.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const bg = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7); bg.addColorStop(0, '#12122a'); bg.addColorStop(1, '#05050c'); g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  const cx = W / 2, cy = H * 0.5 + 10, R = Math.min(W, H) * 0.32, aOf = b => Math.PI * 0.75 + (b - 60) / 140 * Math.PI * 1.5
+  // tempogram ring
+  for (let b = 60; b <= 200; b++) { const v = ac[b] || 0, a0 = aOf(b); g.strokeStyle = 'hsla(' + (200 + (b - 60) * 1.1) + ',85%,' + (25 + v * 45) + '%,' + (0.25 + v * 0.75).toFixed(2) + ')'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R); g.lineTo(cx + Math.cos(a0) * (R + 6 + v * R * 0.35), cy + Math.sin(a0) * (R + 6 + v * R * 0.35)); g.stroke() }
+  g.fillStyle = 'rgba(232,236,244,0.55)'; g.font = '11px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'
+  for (let b = 60; b <= 200; b += 20) { const a0 = aOf(b); g.fillText(b, cx + Math.cos(a0) * (R - 16), cy + Math.sin(a0) * (R - 16)) }
+  // markers: lab bpm (white) and estimate (gold)
+  const mark = (b, col, len) => { const a0 = aOf(Math.max(60, Math.min(200, b))); g.strokeStyle = col; g.lineWidth = 3; g.beginPath(); g.moveTo(cx + Math.cos(a0) * (R - 4), cy + Math.sin(a0) * (R - 4)); g.lineTo(cx + Math.cos(a0) * (R + len), cy + Math.sin(a0) * (R + len)); g.stroke() }
+  mark(a.bpm, '#ffffff', R * 0.45); if (est) mark(est * mult, '#f5c04a', R * 0.5)
+  // inner phase dial
+  const r2 = R * 0.55
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, r2, 0, 6.283); g.stroke()
+  const hand = (ph, col, len, w) => { const a0 = ph * 6.283 - Math.PI / 2; g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a0) * len, cy + Math.sin(a0) * len); g.stroke() }
+  hand(a.phase, 'rgba(255,255,255,' + (0.5 + labTick * 0.5) + ')', r2 * 0.95, 3); if (est) hand(detPh, 'rgba(245,192,74,' + (0.5 + detTick * 0.5) + ')', r2 * 0.75, 5)
+  g.beginPath(); g.arc(cx, cy, r2 * (0.18 + labTick * 0.06), 0, 6.283); g.fillStyle = '#f5c04a'; g.fill()
+  // numbers
+  g.fillStyle = '#f5c04a'; g.font = '700 ' + Math.round(R * 0.32) + 'px system-ui'; g.fillText(est ? (est * mult).toFixed(1) : '…', cx, cy + R * 1.0)
+  g.fillStyle = 'rgba(232,236,244,0.7)'; g.font = Math.round(R * 0.09) + 'px system-ui'
+  g.fillText('detected BPM · confidence ' + Math.round(conf * 100) + '%' + (mult !== 1 ? ' · ×' + mult : ''), cx, cy + R * 1.22)
+  g.fillText('lab ' + Math.round(a.bpm) + ' BPM' + (est ? ' · Δ ' + (est * mult - a.bpm >= 0 ? '+' : '') + (est * mult - a.bpm).toFixed(1) : '') + ' · pad A adopts', cx, cy + R * 1.36)
+  // tempo history
+  if (histE.length > 2) { const hx = 20, hw = W - 40, hy = 70, hh = 40; g.strokeStyle = 'rgba(245,192,74,0.8)'; g.lineWidth = 1.5; g.beginPath(); histE.forEach((v, k) => { const x = hx + hw - (histE.length - 1 - k) * hw / 240, y = hy + hh - (v - 60) / 140 * hh; k ? g.lineTo(x, y) : g.moveTo(x, y) }); g.stroke(); g.fillStyle = 'rgba(232,236,244,0.4)'; g.font = '10px system-ui'; g.textAlign = 'left'; g.fillText('estimate, last 60 s', hx, hy - 6) }
+  if (flash > 0.02) { g.fillStyle = 'rgba(255,255,255,' + (flash * 0.08).toFixed(3) + ')'; g.fillRect(0, 0, W, H) }
+})
+</script></body></html>

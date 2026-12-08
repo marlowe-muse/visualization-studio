@@ -1,0 +1,17 @@
+{
+ "name": "Aurora Portal",
+ "category": "original",
+ "origin": "Eco original",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "A ring portal in the night sky; inside, an aurora tunnel streams toward you and each beat surges you in. A S D F aurora colour, G H J K ring style (single / double / runes / broken arcs), L ; Q W surge, E R T Y open wide.",
+ "tags": [
+  "shader",
+  "portal",
+  "aurora",
+  "tunnel",
+  "beat"
+ ],
+ "added": "2026-11-06"
+}

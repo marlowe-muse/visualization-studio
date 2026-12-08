@@ -1,0 +1,20 @@
+{
+ "name": "Partner Sync",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Two people in frame, press 👯 and dance together: threads between your matching joints glow as your movement correlates, an orb shows % together, gold beat rings when you are in sync, and it notices when one echoes the other late. No camera: two synthetic dancers drift in and out of sync. Pad 1 mirror mode, 2–4 thread styles.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "two-people",
+  "sync",
+  "partner",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

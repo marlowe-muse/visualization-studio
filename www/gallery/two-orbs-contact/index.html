@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Two Orbs Contact · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Two Orbs Contact — Eco original (2026-11-05), MIT, sellable.
+   Contact improvisation as light: two bodies of light — warm and cool — that never lose their shared point
+   of contact. The leader wanders the space with the music (mids = flow, bass = weight, bigger moves on
+   louder passages); the follower keeps touching it, and the point of contact rolls around both surfaces as
+   the music turns. The contact point is the bright spark: it flares on beats and leaves a trail of where
+   the dance has been. Pads: even pads swap lead and follow, odd pads give weight (the pair dips and
+   the follower is lifted around the leader). */
+const meta = { try: 'Two bodies of light sharing one rolling point of contact: the leader flows with the music, the follower keeps the touch, the spark is the contact point. Pads A D G J … swap lead/follow; S F H K … give weight (a lift around the leader).', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const O = [{ x: 0.42, y: 0.5, r: 0.11, hue: 22 }, { x: 0.58, y: 0.5, r: 0.09, hue: 200 }]
+let lead = 0, cAng = 0, cVel = 0.4, lift = 0, flare = 0, swapGlow = 0
+const trail = []
+const kit = VizKit.create({ slug: 'two-orbs-contact', title: 'Two Orbs Contact', info: meta,
+  onHit(i, v) { if (i % 2 === 0) { lead = 1 - lead; swapGlow = 1; kit.notice((lead ? 'cool' : 'warm') + ' leads') } else lift = Math.min(1.5, lift + v) },
+  onBeat() { flare = 1 } })
+const trailLen = kit.param({ id: 'trail', label: 'Trail', min: 20, max: 400, step: 1, value: 180 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let lx = 0, ly = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, dt = a.dt, T = a.t
+  flare *= Math.exp(-dt * 4); lift *= Math.exp(-dt * 1.2); swapGlow *= Math.exp(-dt * 2)
+  const L = O[lead], F = O[1 - lead]
+  // leader: a slow Lissajous wander, bigger and faster with loudness, weighted (dips) by bass
+  lx += dt * (0.15 + a.mid * 0.5); ly += dt * (0.11 + a.mid * 0.4)
+  const amp = 0.18 + a.level * 0.12
+  const tx = 0.5 + Math.sin(lx) * amp * (W / M) * 0.8, ty = 0.5 + Math.sin(ly * 1.3 + 1) * amp * 0.8 + a.bass * 0.04 + lift * 0.05
+  L.x += (tx - L.x) * Math.min(1, dt * 2); L.y += (ty - L.y) * Math.min(1, dt * 2)
+  // contact point rolls: angle velocity follows mids, reverses on strong onsets, weight-give swings it fast
+  if (a.onset && a.onsetStrength > 0.7 && Math.random() < 0.3) cVel = -cVel
+  cAng += dt * (cVel * (0.4 + a.mid * 1.6) + lift * 3 * Math.sign(cVel))
+  const rL = L.r * (1 + a.bass * 0.15 + (L === O[0] ? 0 : 0)), rF = F.r * (1 + a.high * 0.15)
+  F.x += (L.x + Math.cos(cAng) * (rL + rF) * M / W * (W / M) - F.x) * Math.min(1, dt * 8)
+  F.y += (L.y + Math.sin(cAng) * (rL + rF) - F.y) * Math.min(1, dt * 8)
+  const px = (L.x + Math.cos(cAng) * rL) , py = L.y + Math.sin(cAng) * rL
+  trail.push([px, py, flare]); while (trail.length > trailLen.value) trail.shift()
+  // draw (coordinates: x,y in units of M, centred)
+  const X = v => W / 2 + (v - 0.5) * M, Y = v => H / 2 + (v - 0.5) * M
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(4,3,9,0.3)'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  g.lineCap = 'round'
+  for (let i = 1; i < trail.length; i++) { const f = i / trail.length, p = trail[i - 1], q = trail[i]; g.strokeStyle = 'hsla(' + (40 + f * 20) + ',100%,' + (60 + q[2] * 30) + '%,' + f * 0.5 + ')'; g.lineWidth = (1 + f * 3 + q[2] * 3) * u; g.beginPath(); g.moveTo(X(p[0]), Y(p[1])); g.lineTo(X(q[0]), Y(q[1])); g.stroke() }
+  for (const o of O) {
+    const isLead = o === L, R = (o === L ? rL : rF) * M
+    const gr = g.createRadialGradient(X(o.x), Y(o.y), 0, X(o.x), Y(o.y), R * 1.8)
+    gr.addColorStop(0, 'hsla(' + o.hue + ',90%,' + (60 + (isLead ? 10 : 0)) + '%,' + (0.55 + a.level * 0.3) + ')'); gr.addColorStop(0.55, 'hsla(' + o.hue + ',90%,50%,0.25)'); gr.addColorStop(1, 'hsla(' + o.hue + ',90%,40%,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(X(o.x), Y(o.y), R * 1.8, 0, 6.283); g.fill()
+    g.strokeStyle = 'hsla(' + o.hue + ',100%,80%,' + (0.4 + (isLead ? swapGlow * 0.6 : 0)) + ')'; g.lineWidth = (1.5 + (isLead ? swapGlow * 4 : 0)) * u
+    g.beginPath(); g.arc(X(o.x), Y(o.y), R, 0, 6.283); g.stroke()
+  }
+  const sr = (6 + flare * 14 + a.bass * 8) * u
+  const sp = g.createRadialGradient(X(px), Y(py), 0, X(px), Y(py), sr * 3)
+  sp.addColorStop(0, 'rgba(255,250,230,1)'); sp.addColorStop(0.3, 'rgba(255,200,120,' + (0.5 + flare * 0.4) + ')'); sp.addColorStop(1, 'rgba(255,150,80,0)')
+  g.fillStyle = sp; g.beginPath(); g.arc(X(px), Y(py), sr * 3, 0, 6.283); g.fill()
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

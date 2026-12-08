@@ -1,0 +1,19 @@
+{
+ "name": "Body Rain",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance in the rain: neon drops splash off your head, shoulders and arms along the surface, ring on the floor, pour harder with the bass, a sheet each beat, lightning on big hits. No camera: the synthetic dancer stands in the rain. Pads 1 cloudburst, 2 lightning, 3 big splashes, 4 wind.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "rain",
+  "particles",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

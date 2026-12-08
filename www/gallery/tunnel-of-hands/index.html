@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tunnel of Hands · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Tunnel of Hands (2026-11-05) — gliding slowly down a tunnel lined with raised glowing hands, like moving through
+   a crowd with every arm up. The hands wave side to side in a wave that travels down the tunnel locked to the beat,
+   lift on the downbeat, and glow with the spectrum (bands wrap round the tunnel: bass on the floor, highs
+   overhead); on a pad, every hand reaches up together. For ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Glide down a tunnel lined with raised glowing hands that wave in a beat-locked wave, lift on the downbeat and glow with the spectrum. Pads A–K all hands reach up, L ; Q palettes, W glide/stop, E–Y wave styles.', origin: 'Hands-up crowd tunnel — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0.0, 0.1, 0.2], [0.6, 0.7, 0.8], [0.9, 0.0, 0.1]]
+const WAVES = ['Travelling wave', 'Unison sway', 'Ripple from the floor', 'Clap open/close']
+let reach = 0, gliding = true, waveMode = 0
+const kit = VizKit.create({ slug: 'tunnel-of-hands', title: 'Tunnel of Hands', info: meta,
+  onHit(i, v) {
+    if (i < 8) reach = Math.max(reach, v)
+    else if (i < 11) U.uPal.value.set(...PALS[i - 8])
+    else if (i === 11) gliding = !gliding
+    else { waveMode = (i - 12) % WAVES.length; kit.notice(WAVES[waveMode]) }
+  },
+  onBeat(n) { lift = n % 4 === 0 ? 1 : 0.4 } })
+let lift = 0
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(70, 1, 0.1, 200)
+// one hand + forearm, merged from boxes; pivot (elbow) at the origin, fingers toward +y, palm facing +z
+const parts = [[0.5, 1.2, 0.18, 0, 0.6, 0, 0], [0.8, 0.85, 0.2, 0, 1.6, 0, 0], [0.16, 0.62, 0.15, -0.3, 2.32, 0, 0.05], [0.16, 0.72, 0.15, -0.1, 2.38, 0, 0.01], [0.16, 0.7, 0.15, 0.1, 2.37, 0, -0.01], [0.15, 0.56, 0.15, 0.3, 2.3, 0, -0.06], [0.17, 0.5, 0.15, -0.52, 1.6, 0, 0.7]]
+const posA = [], norA = [], mtx = new THREE.Matrix4(), qq = new THREE.Quaternion(), ee = new THREE.Euler()
+for (const [sx, sy, sz, x, y, z, rz] of parts) {
+  const b = new THREE.BoxGeometry(sx, sy, sz).toNonIndexed(); mtx.compose(new THREE.Vector3(x, y, z), qq.setFromEuler(ee.set(0, 0, rz)), new THREE.Vector3(1, 1, 1)); b.applyMatrix4(mtx)
+  posA.push(...b.attributes.position.array); norA.push(...b.attributes.normal.array)
+}
+const handGeo = new THREE.BufferGeometry(); handGeo.setAttribute('position', new THREE.Float32BufferAttribute(posA, 3)); handGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norA, 3))
+const AROUND = 14, RINGS = 26, GAP = 2.4, RAD = 5.2, N = AROUND * RINGS
+const specData = new Uint8Array(64), specTex = new THREE.DataTexture(specData, 64, 1, THREE.RedFormat)
+specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.needsUpdate = true
+const aB = new Float32Array(N); for (let i = 0; i < N; i++) { const k = i % AROUND; aB[i] = Math.abs(k / AROUND * 2 - 1) }   // k = 0 at the floor
+handGeo.setAttribute('aB', new THREE.InstancedBufferAttribute(aB, 1))
+const U = { uSpec: { value: specTex }, uPal: { value: new THREE.Vector3(...PALS[0]) }, uT: { value: 0 }, uLift: { value: 0 } }
+const hands = new THREE.InstancedMesh(handGeo, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `attribute float aB; uniform sampler2D uSpec; varying vec3 vN; varying vec3 vV; varying float vS; varying float vB; varying float vY; varying float vD;
+  void main(){ vec4 lp = vec4(position, 1.);
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp; vN = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * normal);
+    #endif
+    vS = texture2D(uSpec, vec2(aB * .9 + .05, .5)).r; vB = aB; vY = position.y / 2.7;
+    vec4 mv = modelViewMatrix * lp; vV = normalize(-mv.xyz); vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform vec3 uPal; uniform float uT, uLift; varying vec3 vN; varying vec3 vV; varying float vS; varying float vB; varying float vY; varying float vD;
+  void main(){ float fres = pow(1. - abs(dot(normalize(vN), normalize(vV))), 1.5);
+    vec3 c = .5 + .5 * cos(6.2831 * (uPal + vB * .5 + uT * .02));
+    float I = (.12 + fres * .8) * (.35 + vS * vS * 1.6 + uLift * .4) * (.4 + vY * .9);
+    gl_FragColor = vec4(c * I * exp(-vD * .035), 1.); }` }), N)
+hands.frustumCulled = false; scene.add(hands)
+// tunnel shell
+const shell = new THREE.Mesh(new THREE.CylinderGeometry(RAD + 0.3, RAD + 0.3, RINGS * GAP, 28, 1, true), new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { uT: U.uT, uPal: U.uPal },
+  vertexShader: 'varying vec3 vP; varying float vD; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position, 1.); vD = -mv.z; gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform float uT; uniform vec3 uPal; varying vec3 vP; varying float vD; void main(){ float l = smoothstep(.47, .5, abs(fract(vP.y / 2.4) - .5)); vec3 c = (.5 + .5 * cos(6.2831 * (uPal + .5))) * (.012 + l * .05); gl_FragColor = vec4(c * exp(-vD * .04), 1.); }' }))
+shell.rotation.x = Math.PI / 2; shell.frustumCulled = false; scene.add(shell)
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qw = new THREE.Quaternion(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3(), up = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1)
+let w = 0, h = 0, travel = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 90 : 70; camera.updateProjectionMatrix() }
+  const nb = a.freq.length
+  for (let i = 0; i < 64; i++) specData[i] = a.freq[Math.min(nb - 1, Math.floor(Math.pow(i / 64, 1.9) * nb * 0.6) + 1)]
+  specTex.needsUpdate = true
+  reach *= Math.exp(-a.dt * 0.8); lift *= Math.exp(-a.dt * 4)
+  if (gliding) travel += a.dt * (2.2 + a.bass * 0.8)
+  const beatPos = a.beatCount + a.phase, total = RINGS * GAP
+  for (let r = 0; r < RINGS; r++) {
+    let z = -(((r * GAP - travel) % total + total) % total) + 2           // rings stream toward the camera at z = 0
+    const ringIdx = Math.floor((r * GAP - travel) / total) * RINGS + r
+    for (let k = 0; k < AROUND; k++) {
+      const i = r * AROUND + k, ang = -Math.PI / 2 + k / AROUND * Math.PI * 2 + (r % 2) * Math.PI / AROUND
+      p3.set(Math.cos(ang) * RAD, Math.sin(ang) * RAD, z)
+      up.set(-Math.cos(ang), -Math.sin(ang), 0)                          // point inward
+      q.setFromUnitVectors(Y, up)
+      let sway
+      if (waveMode === 0) sway = Math.sin(beatPos * Math.PI - r * 0.55 - k * 0.2) * 0.45
+      else if (waveMode === 1) sway = Math.sin(beatPos * Math.PI) * 0.5
+      else if (waveMode === 2) sway = Math.sin(beatPos * Math.PI - Math.abs(k / AROUND * 2 - 1) * 3) * 0.45
+      else sway = (Math.abs(Math.sin(beatPos * Math.PI * 0.5)) - 0.5) * 0.9 * (k % 2 ? 1 : -1)
+      const tiltFwd = -0.25 + reach * 0.25 - lift * 0.1                  // lean slightly toward the viewer, straighten on reach
+      qw.setFromEuler(ee.set(tiltFwd, 0, sway * (1 - reach * 0.6))); q.multiply(qw)
+      const sc = 0.62 * (1 + lift * 0.08 + reach * 0.25); s3.set(sc, sc * (1 + reach * 0.15), sc)
+      m4.compose(p3, q, s3); hands.setMatrixAt(i, m4)
+    }
+  }
+  hands.instanceMatrix.needsUpdate = true
+  U.uT.value = a.t; U.uLift.value = lift + reach
+  shell.position.z = -total / 2 + 2 + (travel % GAP)
+  camera.position.set(Math.sin(a.t * 0.13) * 0.6, Math.sin(a.t * 0.11) * 0.4, 3); camera.lookAt(Math.sin(a.t * 0.07) * 0.8, Math.sin(a.t * 0.05) * 0.5, -20)
+  camera.rotation.z += Math.sin(a.t * 0.04) * 0.15
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

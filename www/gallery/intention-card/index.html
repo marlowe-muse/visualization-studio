@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Intention Card · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Intention Card — Eco original (2026-11-05), MIT, sellable. A session tool: one big calm word — the
+   intention for the dance — set in the middle of a soft field that breathes with the music. The letters
+   are made of light: they swell gently with the bass, shimmer with the highs, and a slow halo pulses on the
+   bar (never on every beat, so it stays calm). Each pad chooses a word (presence, release, joy, play,
+   surrender, connection, trust, wildness, softness, gratitude, courage, flow, ground, open, listen, home);
+   the new word dissolves in letter by letter. Your own word: add ?word=… to the address. */
+const WORDS = ['presence', 'release', 'joy', 'play', 'surrender', 'connection', 'trust', 'wildness', 'softness', 'gratitude', 'courage', 'flow', 'ground', 'open', 'listen', 'home']
+const meta = { try: 'Pick the session\'s intention with a pad (A presence, S release, D joy, F play, G surrender, H connection, J trust, K wildness, L softness, ; gratitude, Q courage, W flow, E ground, R open, T listen, Y home) and leave it up: the word breathes with the music. Your own word: add ?word=yourword to the address.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const qs = new URLSearchParams(location.search)
+let word = (qs.get('word') || '').slice(0, 20) || 'presence', prevWord = '', change = 1, hue = 280
+const motes = []; for (let k = 0; k < 90; k++) motes.push({ x: Math.random(), y: Math.random(), s: Math.random(), p: Math.random() * 6 })
+const kit = VizKit.create({ slug: 'intention-card', title: 'Intention Card', info: meta,
+  onHit(i) { if (WORDS[i] !== word) { prevWord = word; word = WORDS[i]; change = 0; hue = (i * 37 + 260) % 360 } } })
+const calm = kit.param({ id: 'calm', label: 'Calm', min: 0, max: 1, value: 0.7 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let bass = 0, high = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2, cy = H / 2
+  const k = 1 - calm.value * 0.85
+  bass += (a.bass - bass) * Math.min(1, a.dt * (1 + k * 6)); high += (a.high - high) * Math.min(1, a.dt * (2 + k * 8))
+  change = Math.min(1, change + a.dt * 0.6)
+  const halo = 0.5 - 0.5 * Math.cos(a.barPhase * Math.PI * 2)
+  const bg = g.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(W, H) * 0.6)
+  bg.addColorStop(0, 'hsl(' + hue + ',35%,' + (12 + halo * 4 * (0.3 + a.level)) + '%)'); bg.addColorStop(1, 'hsl(' + (hue + 30) + ',40%,3%)')
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  for (const m of motes) { m.y -= a.dt * 0.01 * (0.5 + m.s); if (m.y < 0) m.y += 1; const tw = 0.3 + 0.7 * Math.max(0, Math.sin(a.t * 0.8 + m.p)) * (0.4 + high); g.fillStyle = 'hsla(' + (hue + 40) + ',60%,80%,' + tw * 0.35 + ')'; g.beginPath(); g.arc(m.x * W, m.y * H, (1 + m.s * 2) * u, 0, 6.283); g.fill() }
+  // halo on the bar
+  const hr = M * (0.32 + halo * 0.05)
+  const hg = g.createRadialGradient(cx, cy, hr * 0.3, cx, cy, hr)
+  hg.addColorStop(0, 'hsla(' + hue + ',60%,60%,0)'); hg.addColorStop(0.75, 'hsla(' + hue + ',70%,60%,' + (0.05 + halo * 0.08) + ')'); hg.addColorStop(1, 'hsla(' + hue + ',70%,60%,0)')
+  g.fillStyle = hg; g.beginPath(); g.arc(cx, cy, hr, 0, 6.283); g.fill()
+  // the word, fitted to the width, letter by letter
+  const draw = (w, alphaFn) => {
+    let size = Math.min(M * 0.2, W * 0.85 / Math.max(3, w.length) * 1.7)
+    g.font = '300 ' + Math.round(size) + 'px Georgia, "Times New Roman", serif'; g.textAlign = 'left'; g.textBaseline = 'middle'
+    const full = g.measureText(w).width; let x = cx - full / 2
+    for (let i = 0; i < w.length; i++) {
+      const ch = w[i], cw = g.measureText(ch).width, al = alphaFn(i / Math.max(1, w.length - 1))
+      if (al > 0.01) {
+        const sw = 1 + bass * 0.06 * k + Math.sin(a.t * 0.7 + i * 0.6) * 0.015, dy = Math.sin(a.t * 0.9 + i * 0.5) * size * 0.03
+        g.save(); g.translate(x + cw / 2, cy + dy); g.scale(sw, sw)
+        g.shadowColor = 'hsla(' + hue + ',90%,70%,' + (0.6 + high * 0.4) + ')'; g.shadowBlur = (12 + high * 18 * k + halo * 10) * u
+        g.fillStyle = 'hsla(' + (hue + 20) + ',60%,' + (82 + high * 10) + '%,' + al + ')'; g.fillText(ch, -cw / 2, 0)
+        g.restore()
+      }
+      x += cw
+    }
+  }
+  if (change < 1 && prevWord) draw(prevWord, f => Math.max(0, 1 - change * 2.2 + f * 0.3))
+  draw(word, f => Math.max(0, Math.min(1, change * 1.8 - f * 0.8)))
+  g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0
+})
+</script></body></html>

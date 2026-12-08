@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ink Marbling · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Ink Marbling — Eco original, 2026-11-06, MIT.
+   Suminagashi (Japanese "floating ink" paper marbling): concentric rings of sumi ink and clear water spread from
+   drop points on the water surface, then a breath, a fan or a comb stirs them into flowing contour lines. Here the
+   rings grow with the music, each beat is a stir (swirl, comb tines, wave or fan), bass widens the ink bands, mids
+   keep the water drifting, the spectrum decides how fat each ring is. Rendered by inverse-warping the ring field
+   (the same maths as real marbling transforms). Pads 1–4 palette (sumi on washi / indigo / vermilion + black /
+   gold on black), 5–8 stir (swirl / comb / wave / fan), 9–12 drop ink at a new point, 13–16 big stir. */
+const info = { try: 'Suminagashi paper marbling: ink rings spread on water and every beat stirs them into flowing lines. A S D F palette, G H J K stir style (swirl / comb / wave / fan), L ; Q W drop ink somewhere new, E R T Y big stir.', origin: 'Eco original (after the suminagashi marbling tradition)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let palI = 0, stirMode = 0, stir = 0, stirAcc = 0, drops = [-.35, .1, .3, -.15, 0, .25], dropI = 0, grow = 2
+const kit = VizKit.create({ slug: 'ink-marbling', title: 'Ink Marbling', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) stirMode = i - 4
+  else if (i < 12) { const j = dropI++ % 3; drops[j * 2] = (Math.random() - .5) * 1.2; drops[j * 2 + 1] = (Math.random() - .5) * .7 }
+  else stir += 1.5 * v
+}, onBeat(n) { stir += n % 4 === 0 ? .7 : .35 } })
+const UNI = 'uniform float uPal,uMode,uStir,uGrow;uniform vec2 uD0,uD1,uD2;'
+const FRAG = `
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float t=iTime, S=uStir, M=floor(uMode+.5);
+  vec2 p=uv;
+  // inverse stir transforms (applied to the lookup point)
+  if(M<.5){ float r=length(p); p=rot(S*1.2*exp(-r*2.5))*p; }
+  else if(M<1.5){ p.x+=sin(p.y*9.)*.06*S; p.y+=sin(p.x*5.+S)*.02*S; }
+  else if(M<2.5){ p.y+=sin(p.x*4.+S*1.5)*.08*min(S,3.); p.x+=sin(p.y*3.)*.03*S; }
+  else { float a=atan(p.y,p.x); p*=1.+.15*sin(a*5.+S)*min(S*.3,1.); }
+  // gentle drift of the water
+  p+=vec2(sin(p.y*2.+t*.2),cos(p.x*2.-t*.17))*.03*(1.+iMid);
+  // ring field from three drops: later drops push earlier rings outward
+  float d0=length(p-uD0), d1=length(p-uD1), d2=length(p-uD2);
+  float d=min(d0,min(d1,d2));
+  float which=d==d0?0.:(d==d1?1.:2.);
+  float spec=texture2D(iSpectrum,vec2(fract(d*.8)*.6+.02,.25)).r;
+  float rings=fract(d*12.-uGrow);
+  float ink=smoothstep(.0,.04,rings)*smoothstep(.45+iBass*.15+spec*.15,.4+iBass*.15+spec*.15,rings);
+  float P=floor(uPal+.5);
+  vec3 paper,inkC,ink2;
+  if(P<.5){paper=vec3(.94,.91,.84);inkC=vec3(.06,.06,.08);ink2=vec3(.25,.27,.33);}
+  else if(P<1.5){paper=vec3(.93,.92,.88);inkC=vec3(.08,.15,.42);ink2=vec3(.3,.45,.7);}
+  else if(P<2.5){paper=vec3(.95,.9,.82);inkC=vec3(.06);ink2=vec3(.75,.15,.1);}
+  else {paper=vec3(.03,.03,.04);inkC=vec3(.95,.75,.3);ink2=vec3(.7,.55,.3);}
+  vec3 ic=mix(inkC,ink2,step(.5,fract(d*6.-uGrow*.5))*.8+which*.1);
+  // paper fibre texture + soft bleeding edges
+  float fib=fract(sin(dot(floor(fc*.7),vec2(12.9,78.2)))*43758.5);
+  vec3 col=mix(paper*(.96+.04*fib),ic,ink*(.85+.1*fib));
+  col*=1.-.25*dot(uv,uv);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  // stir accumulates (marbling never un-stirs) but relaxes slowly so it stays readable
+  const take = Math.min(stir, a.dt * 3); stir -= take; stirAcc += take
+  stirAcc *= Math.exp(-a.dt * .3)   // steady state ~3 at 120 BPM: flowing, never mush
+  grow += a.dt * (.15 + a.level * .4)
+  sh.draw(a, { uPal: palI, uMode: stirMode, uStir: stirAcc, uGrow: grow, uD0: [drops[0], drops[1]], uD1: [drops[2], drops[3]], uD2: [drops[4], drops[5]] })
+})
+</script></body></html>

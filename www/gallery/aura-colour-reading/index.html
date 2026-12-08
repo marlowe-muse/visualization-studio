@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aura Colour Reading · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Aura Colour Reading — Eco original (2026-11-05), MIT, sellable.
+   A playful (not scientific) reading of how you move, after Rudolf Laban's four Effort factors.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) is measured over the last second:
+     Weight  light ↔ strong      — how hard your hands and feet accelerate
+     Time    sustained ↔ sudden  — how peaky that acceleration is (bursts vs steady)
+     Space   indirect ↔ direct   — how straight your hands travel (path straightness)
+     Flow    bound ↔ free        — how much you move overall with little jerk
+   plus Level, grounded ↔ high (hips low / hands above the head).
+   The aura around you takes them on: Weight sets the hue (light = pale sky, strong = ember), Time makes it
+   flicker into spikes, Space turns its sparks into straight rays (direct) or curling wisps (indirect),
+   Flow makes it big and soft, Level tints its crown gold or its roots earth. A small readout shows the
+   five dials. The music adds a beat breath and the spectrum sparkle. No camera → the synthetic dancer
+   changes quality over time (sustained, flowing, then staccato). Pads 1–4 palette families, 5 readout. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and change HOW you move: slow and floaty, then sharp and punchy, then low and grounded, then high. The aura reads your Laban-style effort qualities (weight, time, space, flow, level) and recolours. Pad 5 hides the readout.', origin: 'Eco original (after Rudolf Laban\'s Effort factors; pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  let fam = 0, showRead = true, breath = 0, st = 0
+  const kit = VizKit.create({ slug: 'aura-colour-reading', title: 'Aura Colour Reading', info: meta,
+    onHit(i) { if (i < 4) fam = i; else if (i === 4) showRead = !showRead },
+    onBeat() { breath = 1 } })
+  const size = kit.param({ id: 'size', label: 'Aura size', min: 0.5, max: 2, value: 1 })
+  const react = kit.param({ id: 'react', label: 'Responsiveness', min: 0.2, max: 2, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back and vary how you move' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const mask = document.createElement('canvas'), mg = mask.getContext('2d')
+  const tint = document.createElement('canvas'), tg = tint.getContext('2d')
+  const EX = [15, 16], hist = []
+  const q = { weight: 0.3, time: 0.3, space: 0.5, flow: 0.5, level: 0.5 }
+  const wisps = []
+  function measure(P, a) {
+    const s = Math.abs((P[23].y + P[24].y) / 2 - (P[11].y + P[12].y) / 2) + 0.03
+    hist.push({ t: a.t, p: EX.map(j => [(P[j].x - (P[11].x + P[12].x) / 2) / s, (P[j].y - (P[11].y + P[12].y) / 2) / s]), hip: (P[23].y + P[24].y) / 2, head: P[0].y, wr: Math.min(P[15].y, P[16].y), s })
+    while (hist.length && a.t - hist[0].t > 1.2) hist.shift()
+    if (hist.length < 8) return
+    let accs = [], n = 0, path = [0, 0, 0, 0], disp = [0, 0, 0, 0], spd = 0, jerk = 0
+    for (let i = 2; i < hist.length; i++) {
+      const h0 = hist[i - 2], h1 = hist[i - 1], h2 = hist[i], dt = Math.max(1e-3, (h2.t - h0.t) / 2)
+      for (let k = 0; k < EX.length; k++) {
+        const vx1 = (h1.p[k][0] - h0.p[k][0]) / dt, vy1 = (h1.p[k][1] - h0.p[k][1]) / dt, vx2 = (h2.p[k][0] - h1.p[k][0]) / dt, vy2 = (h2.p[k][1] - h1.p[k][1]) / dt
+        const acc = Math.hypot(vx2 - vx1, vy2 - vy1) / dt
+        accs.push(acc); n++
+        spd += Math.hypot(vx2, vy2); path[k] += Math.hypot(h2.p[k][0] - h1.p[k][0], h2.p[k][1] - h1.p[k][1])
+      }
+    }
+    for (let k = 0; k < EX.length; k++) disp[k] = Math.hypot(hist[hist.length - 1].p[k][0] - hist[0].p[k][0], hist[hist.length - 1].p[k][1] - hist[0].p[k][1])
+    accs.sort((x, y) => x - y)
+    const accMean = accs[accs.length >> 1], accMax = accs[Math.floor(accs.length * 0.985)], sp = spd / n
+    const straight = (disp[0] + disp[1]) / (path[0] + path[1] + 1e-3)
+    const last = hist[hist.length - 1]
+    const lvl = Math.max(0, Math.min(1, 0.5 + (last.head - last.wr) / last.s * 0.6 - (last.hip - 0.6) * 3))
+    q.raw = [accMean, accMax, sp, straight]
+    const k = Math.min(1, a.dt * 2.5 * react.value)
+    q.weight += (Math.min(1, (accMean + accMax * 0.05) / 9) - q.weight) * k
+    q.time += (Math.min(1, Math.max(0, (accMax / (accMean + 2) - 3) / 15)) - q.time) * k
+    q.space += (Math.min(1, Math.max(0, (straight - 0.2) / 0.7)) - q.space) * k
+    q.flow += (Math.min(1, Math.max(0, sp / 1.3 - q.time * 0.5)) - q.flow) * k
+    q.level += (lvl - q.level) * k
+  }
+  const FAM = [[200, 15], [170, 330], [240, 40], [120, 0]]           // [light hue, strong hue]
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    // the synthetic dancer's own clock changes quality: sustained/flowing ↔ staccato bursts
+    const phaseQ = Math.floor(a.t / 8) % 3
+    st += phaseQ === 0 ? a.dt * 0.45 : phaseQ === 1 ? a.dt * 1.3 : (a.beat ? 0.45 : 0)
+    const ain = cam.live ? a : { t: st, phase: (st * 2) % 1, beatCount: Math.floor(st * 2), bass: a.bass }
+    cam.update(ain)
+    const P = cam.pose
+    if (P) measure(P, a)
+    breath *= Math.exp(-a.dt * 4)
+    const [hL, hS] = FAM[fam], hue = hL + (((hS - hL + 540) % 360) - 180) * q.weight
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(4,3,9,' + (0.35 - q.flow * 0.2) + ')'; g.fillRect(0, 0, W, H)
+    if (P) {
+      // body mask at 1/8 resolution → blurred by upscaling → tinted layers
+      const mw = Math.max(16, W >> 3), mh = Math.max(16, H >> 3)
+      if (mask.width !== mw) { mask.width = tint.width = mw; mask.height = tint.height = mh }
+      mg.clearRect(0, 0, mw, mh); mg.strokeStyle = '#fff'; mg.lineCap = 'round'; mg.lineWidth = 3 + q.flow * 3
+      mg.beginPath(); for (const [p, r] of EcoCam.BONES) { mg.moveTo(M.X(P[p]) / 8, M.Y(P[p]) / 8); mg.lineTo(M.X(P[r]) / 8, M.Y(P[r]) / 8) } mg.stroke()
+      mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(M.X(P[0]) / 8, M.Y(P[0]) / 8, 3.5, 0, 6.283); mg.fill()
+      const cx = M.X({ x: (P[23].x + P[24].x + P[11].x + P[12].x) / 4 }), cy = M.Y({ y: (P[23].y + P[24].y + P[11].y + P[12].y) / 4 })
+      g.globalCompositeOperation = 'lighter'
+      const layers = 5
+      for (let L = layers - 1; L >= 0; L--) {
+        const ex = (1 + L * (0.18 + q.flow * 0.25)) * size.value * (1 + breath * 0.05 + a.bass * 0.04)
+        const flick = q.time > 0.3 ? 1 + (Math.random() - 0.5) * q.time * 0.25 : 1
+        const lh = hue + L * (12 - q.space * 20) + (L === layers - 1 ? 0 : 0)
+        tg.globalCompositeOperation = 'copy'; tg.drawImage(mask, 0, 0)
+        tg.globalCompositeOperation = 'source-atop'
+        const gr = tg.createLinearGradient(0, 0, 0, mh)
+        gr.addColorStop(0, 'hsl(' + (q.level > 0.5 ? 48 : lh) + ',90%,' + (55 + q.level * 20) + '%)'); gr.addColorStop(0.5, 'hsl(' + lh + ',85%,55%)'); gr.addColorStop(1, 'hsl(' + (q.level < 0.5 ? 25 : lh) + ',' + (q.level < 0.5 ? 60 : 85) + '%,' + (q.level < 0.5 ? 30 : 50) + '%)')
+        tg.fillStyle = gr; tg.fillRect(0, 0, mw, mh)
+        g.globalAlpha = (0.55 - L * 0.08) * flick
+        const w = W * ex, h = H * ex
+        g.drawImage(tint, cx - cx * ex, cy - cy * ex, w, h)
+      }
+      g.globalAlpha = 1
+      // sparks: direct → straight rays from the extremities, indirect → curling wisps
+      for (const j of [0, 15, 16, 27, 28]) if (wisps.length < 500 && Math.random() < 0.5 + a.high * 0.5) {
+        const an = Math.random() * 6.283
+        wisps.push({ x: M.X(P[j]), y: M.Y(P[j]), vx: Math.cos(an) * 90 * u, vy: Math.sin(an) * 90 * u - 20 * u, life: 1, curl: (1 - q.space) * (Math.random() < 0.5 ? -1 : 1) * 5, h: hue + Math.random() * 40 })
+      }
+      for (let i = wisps.length - 1; i >= 0; i--) {
+        const w = wisps[i]; w.life -= a.dt * 0.9; if (w.life <= 0) { wisps.splice(i, 1); continue }
+        const ca = Math.cos(w.curl * a.dt), sa = Math.sin(w.curl * a.dt), vx = w.vx * ca - w.vy * sa; w.vy = w.vx * sa + w.vy * ca; w.vx = vx
+        const ox = w.x, oy = w.y; w.x += w.vx * a.dt * (1 + q.time); w.y += w.vy * a.dt * (1 + q.time)
+        g.strokeStyle = 'hsla(' + w.h + ',100%,75%,' + w.life * 0.7 + ')'; g.lineWidth = (1 + q.weight * 2) * u
+        g.beginPath(); g.moveTo(ox, oy); g.lineTo(w.x, w.y); g.stroke()
+      }
+      g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2 * u; g.lineCap = 'round'; g.beginPath()
+      for (const [p, r] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[r]), M.Y(P[r])) } g.stroke()
+      g.globalCompositeOperation = 'source-over'
+    }
+    if (showRead) {
+      const rows = [['Weight', 'light', 'strong', q.weight], ['Time', 'sustained', 'sudden', q.time], ['Space', 'indirect', 'direct', q.space], ['Flow', 'bound', 'free', q.flow], ['Level', 'grounded', 'high', q.level]]
+      const bw = Math.min(W * 0.28, 220 * u), x0 = 16 * u, y0 = H - rows.length * 26 * u - 16 * u
+      g.font = Math.round(10 * u + 5) + 'px system-ui, sans-serif'; g.textAlign = 'left'
+      rows.forEach(([n, lo, hi, v], i) => {
+        const y = y0 + i * 26 * u
+        g.fillStyle = 'rgba(220,225,240,0.75)'; g.fillText(n, x0, y + 9 * u)
+        g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(x0 + 52 * u, y, bw, 10 * u)
+        g.fillStyle = 'hsla(' + hue + ',90%,65%,0.9)'; g.fillRect(x0 + 52 * u + v * (bw - 6 * u), y - 2 * u, 6 * u, 14 * u)
+        g.fillStyle = 'rgba(200,205,220,0.5)'; g.fillText(lo, x0 + 52 * u, y + 21 * u); g.textAlign = 'right'; g.fillText(hi, x0 + 52 * u + bw, y + 21 * u); g.textAlign = 'left'
+      })
+    }
+  })
+})()
+</script></body></html>

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Visual Looper · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05, MIT): a visual drum machine. Every pad hit is quantised to the 1/16 grid of the
+   lab BPM and recorded into a 2-bar loop, which then replays forever, so you build a visual groove the way you
+   would build a beat. 16 pads = 16 shapes (circle burst, square, triangle, line sweep, ring, star, rain, …).
+   Space-free controls: pad ; (10) clears, pad Y (16) undoes the last hit. The playhead runs round the edge. */
+const meta = { try: 'Tap a groove on the pads (A S D F…): each hit is snapped to the 1/16 grid and loops every 2 bars. ; clears, Y undoes. Build a visual beat.', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+const STEPS = 32, pattern = []   // {step, pad, vel}
+const live = []                  // {pad, vel, t0, hue}
+let lastStep = -1
+const kit = VizKit.create({ slug: 'visual-looper', title: 'Visual Looper', info: meta, onHit(i, v) {
+  if (i === 9) { pattern.length = 0; kit.notice('Loop cleared'); return }
+  if (i === 15) { pattern.pop(); return }
+  const pos = curPos(), step = Math.round(pos) % STEPS
+  if (!pattern.some(p => p.step === step && p.pad === i)) pattern.push({ step, pad: i, vel: v })
+  spawn(i, v)   // instant feedback now; the loop replays it from the next pass
+} })
+let curT = 0, curBpm = 120
+function curPos() { return ((curT * curBpm / 60 * 4) % STEPS + STEPS) % STEPS }
+function spawn(pad, vel) { live.push({ pad, vel, t0: curT, hue: pad * 22.5 }) }
+const c = document.getElementById('c'), g = c.getContext('2d')
+function shape(p, W, H, age) {
+  const k = Math.max(0, 1 - age / 0.9), e = 1 - k, S = Math.min(W, H), x = W / 2, y = H / 2, col = 'hsla(' + p.hue + ',90%,60%,' + k * p.vel + ')'
+  g.strokeStyle = col; g.fillStyle = col; g.lineWidth = S * 0.006 * (1 + p.vel)
+  const r = S * (0.05 + e * 0.45)
+  switch (p.pad) {
+    case 0: g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); break
+    case 1: g.strokeRect(x - r, y - r, r * 2, r * 2); break
+    case 2: g.beginPath(); for (let j = 0; j < 3; j++) g.lineTo(x + r * Math.cos(j * 2.094 - 1.57), y + r * Math.sin(j * 2.094 - 1.57)); g.closePath(); g.stroke(); break
+    case 3: g.fillRect(0, H * e, W, S * 0.01); break
+    case 4: g.fillRect(W * e, 0, S * 0.01, H); break
+    case 5: g.beginPath(); for (let j = 0; j < 10; j++) { const rr = j % 2 ? r * 0.45 : r; g.lineTo(x + rr * Math.cos(j * 0.628 + age), y + rr * Math.sin(j * 0.628 + age)) } g.closePath(); g.stroke(); break
+    case 6: for (let j = 0; j < 30; j++) { const xx = (j * 137.5 % 100) / 100 * W; g.fillRect(xx, (e * 1.4 - (j % 7) * 0.1) * H, S * 0.004, S * 0.05) } break
+    case 7: g.beginPath(); for (let j = 0; j < 6; j++) { g.moveTo(x, y); g.lineTo(x + r * 1.4 * Math.cos(j * 1.047 + age * 2), y + r * 1.4 * Math.sin(j * 1.047 + age * 2)) } g.stroke(); break
+    case 8: g.fillStyle = 'hsla(' + p.hue + ',90%,70%,' + k * 0.35 * p.vel + ')'; g.fillRect(0, 0, W, H); break
+    case 10: g.beginPath(); g.arc(x - S * 0.3, y, r * 0.5, 0, 7); g.arc(x + S * 0.3, y, r * 0.5, 0, 7); g.fill(); break
+    case 11: g.beginPath(); g.ellipse(x, y, r * 1.6, r * 0.25, age * 3, 0, 7); g.stroke(); break
+    case 12: for (let j = 0; j < 8; j++) g.strokeRect(x - r * (j / 8), y - r * (j / 8), r * 2 * j / 8, r * 2 * j / 8); break
+    case 13: g.beginPath(); g.moveTo(0, H); g.lineTo(W * e, H * (1 - e)); g.moveTo(W, H); g.lineTo(W * (1 - e), H * (1 - e)); g.stroke(); break
+    case 14: for (let j = 0; j < 24; j++) { const a2 = j * 0.2618; g.fillRect(x + Math.cos(a2) * r * 1.2, y + Math.sin(a2) * r * 1.2, S * 0.012, S * 0.012) } break
+  }
+}
+kit.loop(a => {
+  curT = performance.now() / 1000; curBpm = a.bpm
+  VizKit.util.fit(c, 1.5); const W = c.width, H = c.height
+  g.fillStyle = 'rgba(4,4,10,' + (0.25 + a.level * 0.2) + ')'; g.fillRect(0, 0, W, H)
+  const pos = curPos(), step = Math.floor(pos)
+  if (step !== lastStep) { for (const p of pattern) if (p.step === step) spawn(p.pad, p.vel); lastStep = step }
+  g.globalCompositeOperation = 'lighter'
+  for (let j = live.length - 1; j >= 0; j--) { const age = curT - live[j].t0; if (age > 0.9) { live.splice(j, 1); continue } shape(live[j], W, H, age * (1 + a.bass * 0.4)) }
+  g.globalCompositeOperation = 'source-over'
+  // the step ring: 32 dots round the screen centre, lit where the pattern has hits
+  const R = Math.min(W, H) * 0.47
+  for (let s = 0; s < STEPS; s++) { const an = s / STEPS * 6.283 - 1.571, has = pattern.filter(p => p.step === s).length; g.fillStyle = s === step ? '#f5c04a' : has ? '#ffffffaa' : '#ffffff22'; const rr = (s % 4 ? 2.5 : 4) * (W / 1200 + 0.6) + has * 1.5; g.beginPath(); g.arc(W / 2 + Math.cos(an) * R, H / 2 + Math.sin(an) * R, rr, 0, 7); g.fill() }
+  // the room's onsets: a faint ripple from the centre so the loop sits on the music
+  if (a.onset) live.push({ pad: 11, vel: 0.25 + a.onsetStrength * 0.1, t0: curT, hue: 200 })
+})
+// a starter groove so the page is never empty: kick on 1/2/3/4, snare on 2 and 4 → A and S
+for (let s = 0; s < STEPS; s += 8) pattern.push({ step: s, pad: 0, vel: 0.9 }); pattern.push({ step: 4, pad: 1, vel: 0.8 }, { step: 12, pad: 1, vel: 0.8 }, { step: 20, pad: 1, vel: 0.8 }, { step: 28, pad: 2, vel: 0.9 })
+</script></body></html>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neon Echo Shapes · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Neon Echo Shapes — Eco original, 2026-11-05, MIT.
+   A glowing neon outline in the centre whose edge is the live spectrum wrapped around a circle; every beat
+   releases an echo of it that expands and fades outward, so the screen fills with the last few beats' shapes.
+   Pads 1–4 palettes, 5–8 shapes (spectrum flower / star / hexagon / triangle mandala), 9–16 spin + extra echo. */
+const info = { try: 'The centre shape\'s edge is the spectrum; every beat releases an echo that flies outward. A S D F colour, G H J K shape (flower, star, hexagon, triangles), the rest spin it and fire extra echoes.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, 1], [.8, .9, .3]], [[2, 1, 0], [.5, .2, .25]], [[1, .7, .4], [0, .15, .2]]]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, mode = 0, kick = 0, spin = 0, spinV = 0, extra = 0
+const kit = VizKit.create({ slug: 'neon-echo-shapes', title: 'Neon Echo Shapes', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else { spinV += (i % 2 ? -2 : 2) * v; extra = 1 }
+} })
+const echoes = kit.param({ id: 'spread', label: 'Echo spread', min: 0.15, max: 0.6, value: 0.32 })
+const UNI = 'uniform float uKick,uMode,uSpin,uSpread,uExtra;uniform vec3 uPc,uPd;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+float spec(float x){return texture2D(iSpectrum,vec2(clamp(x,0.,1.)*.6+.01,.25)).r;}
+float shape(vec2 p,float k){
+  float r=length(p),a=atan(p.y,p.x);
+  if(uMode<.5){ float m=abs(fract(a/6.28318*2.+.5)*2.-1.); return r-.25-.18*spec(m)*(1.-k*.12); }
+  if(uMode<1.5){ float n=5.,s=6.28318/n; float aa=mod(a+s*.5,s)-s*.5; return r*cos(aa)-.22-.12*abs(aa)/s*4.*(1.+iBass)+.06*spec(.2); }
+  if(uMode<2.5){ float s=6.28318/6.; float aa=mod(a+s*.5,s)-s*.5; return r*cos(aa)-.24-.06*spec(.1); }
+  float s=6.28318/3.; float aa=mod(a+s*.5+k*.3,s)-s*.5; return r*cos(aa)-.16-.08*spec(.3);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec3 col=vec3(0.);
+  for(int i=0;i<7;i++){
+    float k=float(i)+iPhase+uExtra*.5;
+    float sc=1.+k*uSpread*(1.+iBass*.3);
+    float ang=uSpin*(1.+k*.15)+k*.08;
+    vec2 p=mat2(cos(ang),-sin(ang),sin(ang),cos(ang))*uv/sc;
+    float d=abs(shape(p,k))*sc;
+    float th=.004+.004*uKick*(i==0?1.:0.)+iHigh*.002;
+    float fade=exp(-k*.45);
+    col+=pal(k*.12+iTime*.05)*(th/(d+th))*fade*(.6+iMid*.6);
+  }
+  float d0=shape(uv,0.);
+  col+=pal(.5)*smoothstep(.0,-.25,d0)*(.05+uKick*.2+iBass*.1);
+  col+=iHit*.04;
+  o=vec4(1.-exp(-col*1.2),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 4), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  if (a.beat) kick = 1; kick *= Math.exp(-a.dt * 6); extra *= Math.exp(-a.dt * 3)
+  spinV *= Math.exp(-a.dt * 1.5); spin += (spinV + 0.1 + a.high * 0.3) * a.dt
+  sh.draw(a, { uKick: kick, uMode: mode, uSpin: spin, uSpread: echoes.value, uExtra: extra, uPc: pc, uPd: pd })
+})
+</script></body></html>

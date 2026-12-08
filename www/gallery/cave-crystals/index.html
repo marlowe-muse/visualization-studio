@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cave Crystals · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Cave Crystals (2026-11-05) — floating inside a giant geode. Hundreds of amethyst points grow inward from the rough
+   rock shell; each crystal is tuned to a frequency band and rings when its band sounds — it lights from inside and
+   shivers — so the walls answer the music like a crystal choir. A soft heart-light in the middle breathes with the
+   bass, every beat sends a wave of light round the shell, motes drift. Slow and immersive for ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Inside a geode: hundreds of crystals each ring (glow + shiver) with their own band, the heart-light breathes with the bass, every beat sends a wave of light round the shell. Pads A–K ring a region, L ; Q mineral (amethyst, citrine, aquamarine), W–Y light waves.', origin: 'Geode / crystal cave (Naica-style) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const MINERALS = [[0.78, 0.6], [0.12, 0.7], [0.52, 0.55]]
+let mineral = 0, waveI = 0, tNow = 0
+const kit = VizKit.create({ slug: 'cave-crystals', title: 'Cave Crystals', info: meta,
+  onHit(i, v) {
+    if (i < 8) { const d = new THREE.Vector3().randomDirection(); wave(d, v * 1.2) }
+    else if (i < 11) mineral = i - 8
+    else wave(new THREE.Vector3().randomDirection(), v)
+  },
+  onBeat(n) { wave(n % 2 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3().randomDirection(), n % 4 === 0 ? 0.9 : 0.45) } })
+function wave(d, v) { waveI = (waveI + 1) % 4; CU.uW.value[waveI].set(d.x, d.y, d.z, tNow); CU.uWa.value[waveI] = v }
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 100)
+const RS = 9
+const specData = new Uint8Array(128), specTex = new THREE.DataTexture(specData, 128, 1, THREE.RedFormat)
+specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.needsUpdate = true
+// rock shell
+const SU = { uHue: { value: 0.78 }, uT: { value: 0 }, uHeart: { value: 0 } }
+const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(RS, 5), new THREE.ShaderMaterial({ uniforms: SU, side: THREE.BackSide,
+  vertexShader: `varying vec3 vW; float n(vec3 p){ return sin(p.x * 1.3 + sin(p.y * 1.7)) * sin(p.y * 1.1 + sin(p.z * 1.5)) * sin(p.z * 1.2 + sin(p.x * 1.9)); }
+  void main(){ vec3 d = normalize(position); vec3 p = d * (${RS}. + n(d * 4.) * .8 + n(d * 11.) * .25); vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uHue, uT, uHeart; varying vec3 vW;
+  vec3 hsl(float h, float s, float l){ vec3 k = clamp(abs(mod(h * 6. + vec3(0., 4., 2.), 6.) - 3.) - 1., 0., 1.); return l + s * (k - .5) * (1. - abs(2. * l - 1.)); }
+  void main(){ vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 toC = normalize(-vW); float lam = abs(dot(n, toC));
+    float band = sin(length(vW) * 7.) * .5 + .5;
+    vec3 c = mix(vec3(.05, .045, .05), hsl(uHue, .35, .12), band) * (.25 + lam * (.6 + uHeart * 1.2));
+    gl_FragColor = vec4(c, 1.); }` }))
+scene.add(shell)
+// crystals: hexagonal points from the shell inwards, instanced
+const NCR = 520
+const cg = new THREE.CylinderGeometry(0.5, 0.5, 1, 6, 1, false); cg.translate(0, 0.5, 0)
+const tip = new THREE.ConeGeometry(0.5, 0.45, 6); tip.translate(0, 1.225, 0)
+// merge prism + tip by hand (both non-indexed)
+const g1 = cg.toNonIndexed(), g2 = tip.toNonIndexed()
+const merged = new THREE.BufferGeometry()
+merged.setAttribute('position', new THREE.Float32BufferAttribute([...g1.attributes.position.array, ...g2.attributes.position.array], 3))
+merged.setAttribute('normal', new THREE.Float32BufferAttribute([...g1.attributes.normal.array, ...g2.attributes.normal.array], 3))
+const aBand = new Float32Array(NCR), aDir = new Float32Array(NCR * 3)
+merged.setAttribute('aBand', new THREE.InstancedBufferAttribute(aBand, 1)); merged.setAttribute('aDir', new THREE.InstancedBufferAttribute(aDir, 3))
+const CU = { uSpec: { value: specTex }, uT: { value: 0 }, uHue: SU.uHue, uSat: { value: 0.6 }, uW: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 1, 0, -99)) }, uWa: { value: [0, 0, 0, 0] } }
+const crystals = new THREE.InstancedMesh(merged, new THREE.ShaderMaterial({ uniforms: CU, transparent: true, depthWrite: true,
+  vertexShader: `attribute float aBand; attribute vec3 aDir; uniform sampler2D uSpec; uniform float uT; uniform vec4 uW[4]; uniform float uWa[4];
+  varying vec3 vW; varying float vS; varying float vY; varying float vWv; varying float vB;
+  void main(){ float s = texture2D(uSpec, vec2(aBand * .9 + .05, .5)).r; s = s * s;
+    float wv = 0.; for (int j = 0; j < 4; j++) { float tt = uT - uW[j].w, ang = acos(clamp(dot(aDir, uW[j].xyz), -1., 1.)); wv += uWa[j] * exp(-abs(ang - tt * 1.6) * 5.) * exp(-tt * .7) * step(0., tt); }
+    vec3 p = position; float shiver = sin(uT * 70. + aBand * 300.) * .04 * s; p.x += shiver; p.z += shiver;
+    vec4 lp = vec4(p, 1.);
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp;
+    #endif
+    vS = s; vY = position.y / 1.45; vWv = wv; vB = aBand; vec4 w = modelMatrix * lp; vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uHue, uSat; varying vec3 vW; varying float vS; varying float vY; varying float vWv; varying float vB;
+  vec3 hsl(float h, float s, float l){ vec3 k = clamp(abs(mod(h * 6. + vec3(0., 4., 2.), 6.) - 3.) - 1., 0., 1.); return l + s * (k - .5) * (1. - abs(2. * l - 1.)); }
+  void main(){ vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); vec3 V = normalize(cameraPosition - vW); if (dot(n, V) < 0.) n = -n;
+    float fres = pow(1. - abs(dot(n, V)), 2.), spec = pow(max(dot(reflect(-normalize(-vW), n), V), 0.), 30.);
+    vec3 base = hsl(uHue + (vB - .5) * .12, uSat, .25 + vY * .15);
+    vec3 c = base * (.25 + vS * 2.2 * (.4 + vY)) + hsl(uHue, .5, .75) * fres * .45 + spec * .6 + hsl(uHue + .05, .8, .6) * vWv * (.5 + vY);
+    gl_FragColor = vec4(c, .92); }` }), NCR)
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), sc = new THREE.Vector3()
+for (let i = 0; i < NCR; i++) {
+  const d = new THREE.Vector3().randomDirection(), inward = d.clone().negate(), jitter = new THREE.Vector3().randomDirection().multiplyScalar(0.45)
+  const dir = inward.add(jitter).normalize(), len = 0.8 + Math.pow(Math.random(), 2) * 3.2, th = 0.12 + len * 0.07
+  pos.copy(d).multiplyScalar(RS - 0.6); q.setFromUnitVectors(Y, dir); sc.set(th, len, th)
+  m4.compose(pos, q, sc); crystals.setMatrixAt(i, m4)
+  aBand[i] = (Math.atan2(d.z, d.x) / Math.PI * 0.5 + 0.5) * 0.5 + (d.y * 0.5 + 0.5) * 0.5; aDir.set([d.x, d.y, d.z], i * 3)
+}
+crystals.frustumCulled = false; scene.add(crystals)
+// heart light + motes
+const heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.35, 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })); scene.add(heart)
+const NM = 900, mg = new THREE.BufferGeometry(), mp = new Float32Array(NM * 3)
+for (let i = 0; i < NM; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(Math.random() * 6); mp.set([v.x, v.y, v.z], i * 3) }
+mg.setAttribute('position', new THREE.BufferAttribute(mp, 3)); const motes = new THREE.Points(mg, new THREE.PointsMaterial({ color: 0xffe8ff, size: 0.04, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(motes)
+let w = 0, h = 0, yaw = 0
+const hueNow = { h: 0.78, s: 0.6 }
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 95 : 75; camera.updateProjectionMatrix() }
+  const nb = a.freq.length
+  for (let i = 0; i < 128; i++) specData[i] = a.freq[Math.min(nb - 1, Math.floor(Math.pow(i / 128, 1.9) * nb * 0.6) + 1)]
+  specTex.needsUpdate = true
+  const M = MINERALS[mineral]; hueNow.h += (M[0] - hueNow.h) * Math.min(1, a.dt * 2); hueNow.s += (M[1] - hueNow.s) * Math.min(1, a.dt * 2)
+  SU.uHue.value = hueNow.h; CU.uSat.value = hueNow.s; SU.uT.value = a.t; CU.uT.value = a.t; SU.uHeart.value = a.bass
+  heart.scale.setScalar(1 + a.bass * 0.8); heart.material.color.setHSL(hueNow.h, 0.5, 0.6 + a.bass * 0.3)
+  motes.rotation.y += a.dt * 0.03; motes.rotation.x += a.dt * 0.01
+  yaw += a.dt * (0.05 + a.mid * 0.05)
+  camera.position.set(Math.sin(a.t * 0.05) * 1.5, Math.sin(a.t * 0.04) * 1, Math.cos(a.t * 0.05) * 1.5)
+  camera.lookAt(Math.sin(yaw) * 5, Math.sin(a.t * 0.06) * 2.5, Math.cos(yaw) * 5)
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

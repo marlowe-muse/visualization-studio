@@ -1,0 +1,19 @@
+{
+ "name": "Arm Lasers",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and point: each arm fires a fan of club lasers through drifting haze along shoulder→wrist, bass spreads the fans, beats flash them, both arms up makes a canopy; you stand in front as a laser-rimmed silhouette. No camera: the synthetic dancer runs the show. Pads 1–4 rigs, 5 fan width, 6 strobe, 7 leg beams.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "lasers",
+  "club",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

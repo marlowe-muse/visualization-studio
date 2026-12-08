@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fire Element · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Fire Element — Eco original (2026-11-05), MIT, sellable. One of four elemental dance moods (fire · water ·
+   air · earth), each listening to a different part of the music. FIRE listens to ONSETS and HIGHS: every
+   attack throws the flames higher and hotter, the highs set the crackle and the ember density, the beat
+   only gently breathes the base. Full-screen shader: domain-warped noise flames, hot core to red tips,
+   embers riding up. Pads: each pad throws a flare from its own column across the base (8 columns × 2 heights). */
+const meta = { try: 'Fire listens to attacks and highs: every hit throws the flames higher, cymbals and hats make it crackle and spit embers. Pads throw a flare from their own spot along the base (A–K low, Q–Y tall).', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const flares = [0, 0, 0, 0, 0, 0, 0, 0]
+let attack = 0
+const kit = VizKit.create({ slug: 'fire-element', title: 'Fire Element', info: meta, onHit(i, v) { flares[i % 8] = Math.max(flares[i % 8], v * (i < 8 ? 0.8 : 1.4)) } })
+const heat = kit.param({ id: 'heat', label: 'Heat', min: 0.3, max: 2, value: 1 })
+const sh = VizKit.util.shader(document.getElementById('c'), `
+float h1(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+1.),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*n2(p);p=p*2.02+vec2(3.1,1.7);a*=.5;}return s;}
+float flareAt(float x){
+  float k=clamp(x,0.,.9999)*8.; int i=int(k); float f=0.;
+  for(int j=0;j<8;j++){ float d=abs(k-float(j)-.5); f=max(f,uF[j]*exp(-d*d*1.5)); }
+  return f;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=fc/iResolution.xy; float asp=iResolution.x/iResolution.y;
+  vec2 p=vec2(uv.x*asp,uv.y);
+  float t=iTime;
+  float hgt=.35+uAtt*.45+flareAt(uv.x)*.6;
+  vec2 q=vec2(p.x*3.,p.y*2.-t*(1.6+uAtt*1.5));
+  float w=fbm(q+vec2(fbm(q*1.3+t*.3),0.)*1.2);
+  float crackle=n2(vec2(p.x*40.,p.y*30.-t*12.))*iHigh;
+  float shape=(1.-uv.y/hgt)+w*.75-.35+crackle*.15;
+  shape+=(1.-iPhase)*(1.-iPhase)*.06*(1.-uv.y);
+  float f=clamp(shape*uHeat,0.,1.5);
+  vec3 col=vec3(1.5,.5,.08)*f + vec3(1.,.85,.3)*pow(f,3.)*1.4 + vec3(.15,.02,.0)*smoothstep(.0,.3,f);
+  // embers
+  vec2 ep=vec2(p.x*24.,p.y*14.-t*(2.+iHigh*3.));
+  vec2 ei=floor(ep); vec2 ef=fract(ep)-.5;
+  float eh=h1(ei); vec2 off=vec2(h1(ei+3.)-.5,h1(ei+7.)-.5)*.6;
+  float ember=step(.93-iHigh*.08-uAtt*.04,eh)*(1.-smoothstep(0.,.12,length(ef-off)))*(1.-smoothstep(.2,1.,uv.y));
+  col+=vec3(1.,.6,.2)*ember*1.6;
+  col*=(1.-smoothstep(.4,1.05,uv.y))*.3+.7;
+  o=vec4(col,1.);
+}`, { uniforms: 'uniform float uAtt,uHeat;uniform float uF[8];' })
+kit.loop(a => {
+  if (a.onset) attack = Math.max(attack, 0.4 + a.onsetStrength * 0.6)
+  for (const h of a.hits) attack = Math.max(attack, h.vel * 0.5)
+  attack *= Math.exp(-a.dt * 2.5)
+  for (let i = 0; i < 8; i++) flares[i] *= Math.exp(-a.dt * 2)
+  sh.draw(a, { uAtt: attack + a.high * 0.3, uHeat: heat.value * (1 + a.level * 0.3), uF: flares })
+})
+</script></body></html>

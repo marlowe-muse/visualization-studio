@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pattern Wall · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Pattern Wall — Eco original (2026-11-05), MIT, sellable. A wall of bold woven-textile geometry for the dance
+   floor: big tiles, three or four strong colours, readable across a room. The pattern STEPS on every beat
+   (the rows shift one tile, alternately left and right, like a loom) and the motif changes every 4 bars;
+   the bass flips the colours to their contrast on the kick, the highs thin the outlines. Motifs are generic
+   geometric forms (stripes, chevrons, diamonds, zigzags, stepped pyramids, checks, crosses, circles in
+   squares), not copies of any particular culture's textiles. Pads 1–8 choose the motif, 9–16 the palette. */
+const meta = { try: 'A wall of bold geometric textile patterns for across the room: rows step one tile on every beat like a loom, the kick flips colours, the motif changes every 4 bars. Pads A–K pick the motif (chevron, diamond, zigzag, stepped, check, cross, circle-square, stripes), Q–Y the palette.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PAL = [['#1a0f0a', '#e8b33a', '#c8402b', '#f2e6cf'], ['#0d1b2a', '#e0a526', '#2a9d8f', '#f4f1de'], ['#2b0b3f', '#ff6f59', '#fcd581', '#3ec1d3'], ['#111', '#f5f5f5', '#e63946', '#f1c40f'], ['#0b3d2e', '#f4a259', '#bc4b51', '#f4e285'], ['#1d1d3b', '#ff9f1c', '#2ec4b6', '#cbf3f0'], ['#300', '#ffb703', '#fb8500', '#8ecae6'], ['#101820', '#fee715', '#e94b3c', '#ffffff']]
+let motif = 0, pal = 0, userMotif = -1, flip = 0, step = 0
+const kit = VizKit.create({ slug: 'tribal-pattern-wall', title: 'Pattern Wall', info: meta,
+  onHit(i) { if (i < 8) { motif = i; userMotif = i } else pal = i - 8 },
+  onBeat(n) { step++; if (n % 16 === 0 && userMotif < 0) motif = (motif + 1) % 8 } })
+const tiles = kit.param({ id: 'tiles', label: 'Tile count', min: 3, max: 10, step: 1, value: 5 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+function tile(m, x, y, s, A, B, C, k) {
+  g.fillStyle = A; g.fillRect(x, y, s, s)
+  g.fillStyle = B; g.beginPath()
+  switch (m) {
+    case 0: for (let q = 0; q < 2; q++) { const o = q * s / 2; g.moveTo(x, y + o + s * 0.25); g.lineTo(x + s / 2, y + o); g.lineTo(x + s, y + o + s * 0.25); g.lineTo(x + s, y + o + s * 0.45); g.lineTo(x + s / 2, y + o + s * 0.2); g.lineTo(x, y + o + s * 0.45) } break
+    case 1: g.moveTo(x + s / 2, y + s * 0.05); g.lineTo(x + s * 0.95, y + s / 2); g.lineTo(x + s / 2, y + s * 0.95); g.lineTo(x + s * 0.05, y + s / 2); g.closePath(); g.fill(); g.fillStyle = C; g.beginPath(); g.moveTo(x + s / 2, y + s * 0.3); g.lineTo(x + s * 0.7, y + s / 2); g.lineTo(x + s / 2, y + s * 0.7); g.lineTo(x + s * 0.3, y + s / 2); break
+    case 2: g.moveTo(x, y + s * 0.6); for (let q = 0; q <= 4; q++) g.lineTo(x + q * s / 4, y + (q % 2 ? s * 0.25 : s * 0.6)); g.lineTo(x + s, y + s * 0.8); for (let q = 4; q >= 0; q--) g.lineTo(x + q * s / 4, y + (q % 2 ? s * 0.45 : s * 0.8)); break
+    case 3: for (let q = 0; q < 4; q++) g.rect(x + q * s / 8, y + s - (q + 1) * s / 4, s - q * s / 4, s / 4 * 0.8); break
+    case 4: g.rect(x, y, s / 2, s / 2); g.rect(x + s / 2, y + s / 2, s / 2, s / 2); break
+    case 5: g.rect(x + s * 0.38, y + s * 0.1, s * 0.24, s * 0.8); g.rect(x + s * 0.1, y + s * 0.38, s * 0.8, s * 0.24); break
+    case 6: g.rect(x + s * 0.12, y + s * 0.12, s * 0.76, s * 0.76); g.fill(); g.fillStyle = C; g.beginPath(); g.arc(x + s / 2, y + s / 2, s * 0.28, 0, 6.283); break
+    default: for (let q = 0; q < 3; q++) g.rect(x + q * s / 3 + s * 0.05, y, s / 6, s)
+  }
+  g.fill()
+  if (k) { g.fillStyle = C; g.beginPath(); g.arc(x + s / 2, y + s / 2, s * 0.07, 0, 6.283); g.fill() }
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  if (a.onset && a.bass > 0.6) flip = 1; flip *= Math.exp(-a.dt * 6)
+  const P = PAL[pal], n = tiles.value | 0, s = Math.ceil(Math.max(W, H) / n), rows = Math.ceil(H / s) + 1, cols = Math.ceil(W / s) + 2
+  const swap = flip > 0.5
+  const slide = Math.pow(Math.min(1, a.phase * 4), 0.5)       // a quick slide into the new step
+  for (let r = 0; r < rows; r++) {
+    const dir = r % 2 ? 1 : -1, off = ((step - 1 + slide) * dir * s) % (s * 2)
+    for (let q = -3; q < cols + 2; q++) {
+      const x = q * s + off - s, y = r * s - (s * rows - H) / 2, alt = (q + r + step) % 2 === 0
+      let A = P[0], B = alt ? P[1] : P[2], C = P[3]
+      if (swap) { const t = A; A = B; B = t }
+      tile(motif, x, y, s, A, B, C, alt && a.high > 0.4)
+    }
+  }
+  // seams between rows, thin with the highs
+  g.fillStyle = P[3]; for (let r = 0; r <= rows; r++) g.fillRect(0, r * s - (s * rows - H) / 2 - 2, W, Math.max(1, 6 - a.high * 4))
+})
+</script></body></html>

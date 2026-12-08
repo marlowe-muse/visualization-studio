@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lantern Festival · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Lantern Festival (2026-11-06) — a still lake at night under the stars: paper sky lanterns are released from the
+   shore one per onset and rise slowly into the dark, drifting on the breeze, each glowing warm with a flickering
+   flame and mirrored in the water; every beat their flames brighten together, the bass lifts them a little faster.
+   Over a song the sky fills. Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'Paper lanterns rise over a night lake, one per onset, mirrored in the water; every beat their flames brighten together. Pads A–K release a cluster, L ; Q lantern colours (amber, rose, many), W breeze, E–Y let go of twenty.', origin: 'Sky-lantern festival (Yi Peng / Pingxi spirit) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[[1.0, 0.6, 0.25]], [[1.0, 0.45, 0.45], [1.0, 0.6, 0.7]], [[1.0, 0.6, 0.25], [1.0, 0.4, 0.5], [0.6, 0.8, 1.0], [0.8, 1.0, 0.5], [1.0, 0.85, 0.4]]]
+let palI = 0, breeze = 0.3, beatK = 0
+const kit = VizKit.create({ slug: 'lantern-festival', title: 'Lantern Festival', info: meta,
+  onHit(i, v) {
+    if (i < 8) for (let k = 0; k < 4; k++) release((i / 7 - 0.5) * 30)
+    else if (i < 11) palI = i - 8
+    else if (i === 11) { breeze = breeze > 0.5 ? 0.1 : breeze + 0.4; kit.notice('Breeze ' + breeze.toFixed(1)) }
+    else for (let k = 0; k < 20; k++) release()
+  },
+  onBeat() { beatK = 1 } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+const dpr = Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(dpr)
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.1, 600)
+// sky + stars
+const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `varying vec3 vD; float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.71))) * 43758.5453); }
+  void main(){ vec3 d = normalize(vD); float y = abs(d.y); vec3 c = mix(vec3(.06, .05, .12), vec3(.008, .01, .03), pow(y, .4)); vec3 cell = floor(d * 300.); c += step(.997, h(cell)) * (.3 + .7 * h(cell + 1.)) * .8 * step(0., d.y); if (d.y < 0.) c *= .5; gl_FragColor = vec4(c, 1.); }` }))
+scene.add(sky)
+// hills silhouette
+const hillPts = []; for (let i = 0; i <= 80; i++) { const x = (i / 80 - 0.5) * 700; hillPts.push(new THREE.Vector2(x, 14 + Math.sin(i * 0.37) * 9 + Math.sin(i * 0.11) * 14)) }
+const hillShape = new THREE.Shape([new THREE.Vector2(-350, -2), ...hillPts, new THREE.Vector2(350, -2)])
+const hills = new THREE.Mesh(new THREE.ShapeGeometry(hillShape), new THREE.MeshBasicMaterial({ color: 0x030308 })); hills.position.z = -260; scene.add(hills)
+const hillsM = hills.clone(); hillsM.scale.y = -1; scene.add(hillsM)
+// lanterns: instanced, real + mirrored
+const MAX = 360
+const lgeo = new THREE.CylinderGeometry(0.5, 0.36, 1.1, 10, 1, true)
+const aL = new Float32Array(MAX * 4); lgeo.setAttribute('aL', new THREE.InstancedBufferAttribute(aL, 4))   // r g b, flicker seed
+const LU = { uT: { value: 0 }, uBeat: { value: 0 }, uMirror: { value: 0 } }
+const lanternMat = (mirror) => new THREE.ShaderMaterial({ uniforms: { ...LU, uMirror: { value: mirror } }, side: THREE.DoubleSide, transparent: !!mirror, depthWrite: !mirror,
+  vertexShader: `attribute vec4 aL; varying vec3 vC; varying float vY; varying float vF; uniform float uT;
+  void main(){ vC = aL.rgb; vY = position.y; vF = aL.w; vec4 lp = vec4(position, 1.);
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp;
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * lp; }`,
+  fragmentShader: `uniform float uT, uBeat, uMirror; varying vec3 vC; varying float vY; varying float vF;
+  void main(){ float flick = .8 + .2 * sin(uT * 13. + vF * 50.) * sin(uT * 7. + vF * 20.);
+    float glow = smoothstep(.55, -.55, vY) * .6 + .5; vec3 c = vC * glow * flick * (1. + uBeat * .5) * 1.3 + vec3(1., .9, .7) * smoothstep(-.3, -.55, vY) * .6;
+    gl_FragColor = vec4(c * (1. - uMirror * .55), 1. - uMirror * .5); }` })
+const lanterns = new THREE.InstancedMesh(lgeo, lanternMat(0), MAX), mirrored = new THREE.InstancedMesh(lgeo, lanternMat(1), MAX)
+lanterns.frustumCulled = mirrored.frustumCulled = false; lanterns.count = mirrored.count = 0; scene.add(lanterns, mirrored)
+// halo sprites (points) for the glow, real + mirrored
+const hpos = new Float32Array(MAX * 2 * 3), hcol = new Float32Array(MAX * 2 * 3), hg = new THREE.BufferGeometry()
+hg.setAttribute('position', new THREE.BufferAttribute(hpos, 3).setUsage(THREE.DynamicDrawUsage)); hg.setAttribute('color', new THREE.BufferAttribute(hcol, 3).setUsage(THREE.DynamicDrawUsage))
+const halos = new THREE.Points(hg, new THREE.ShaderMaterial({ uniforms: { uPx: { value: dpr } }, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'uniform float uPx; varying vec3 vC; void main(){ vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = uPx * 90. / -mv.z; }',
+  fragmentShader: 'varying vec3 vC; void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(vC * exp(-d * 7.) * .7, 1.); }' }))
+halos.frustumCulled = false; scene.add(halos)
+// water: dark, faint ripple lines over the mirror
+const water = new THREE.Mesh(new THREE.PlaneGeometry(800, 600), new THREE.ShaderMaterial({ uniforms: LU, transparent: true, depthWrite: false,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: 'uniform float uT; varying vec3 vW; void main(){ float r = pow(.5 + .5 * sin(vW.z * 1.3 + sin(vW.x * .2 + uT * .5) * 2. + uT), 12.) * .08 * smoothstep(-200., -5., vW.z); gl_FragColor = vec4(vec3(.02, .03, .06) + r, .55 - r); }' }))
+water.rotation.x = -Math.PI / 2; water.renderOrder = 2; scene.add(water)
+const L = []
+const col = new THREE.Color()
+function release(x) {
+  if (L.length >= MAX) L.shift()
+  const P = PALS[palI], c = P[Math.floor(Math.random() * P.length)]
+  L.push({ x: x !== undefined ? x + (Math.random() - 0.5) * 3 : (Math.random() - 0.5) * 40, y: 0.8, z: -8 - Math.random() * 25, vy: 0.9 + Math.random() * 0.5, ph: Math.random() * 6.28, c, seed: Math.random(), s: 0.8 + Math.random() * 0.4 })
+}
+for (let i = 0; i < 70; i++) { release(); const l = L[L.length - 1]; l.y = 1 + Math.random() * 60; l.z -= Math.random() * 60; l.x *= 1 + l.y / 30 }
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3()
+let w = 0, h = 0, lastOn = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 75 : 55; camera.updateProjectionMatrix() }
+  if (a.onset && a.t - lastOn > 0.25) { release(); lastOn = a.t }
+  beatK *= Math.exp(-a.dt * 4)
+  LU.uT.value = a.t; LU.uBeat.value = beatK
+  lanterns.material.uniforms.uBeat.value = beatK; mirrored.material.uniforms.uBeat.value = beatK; lanterns.material.uniforms.uT.value = a.t; mirrored.material.uniforms.uT.value = a.t
+  for (let i = L.length - 1; i >= 0; i--) { const l = L[i]; l.y += l.vy * a.dt * (0.6 + a.bass * 0.6); l.x += (breeze + Math.sin(a.t * 0.3 + l.ph) * 0.2) * a.dt; l.z -= a.dt * 0.4; if (l.y > 140) L.splice(i, 1) }
+  for (let i = 0; i < L.length; i++) {
+    const l = L[i]; q.setFromEuler(e3.set(Math.sin(a.t * 0.8 + l.ph) * 0.08, l.ph, Math.cos(a.t * 0.7 + l.ph) * 0.08))
+    m4.compose(p3.set(l.x, l.y, l.z), q, s3.set(l.s, l.s, l.s)); lanterns.setMatrixAt(i, m4)
+    m4.compose(p3.set(l.x, -l.y, l.z), q, s3.set(l.s, -l.s, l.s)); mirrored.setMatrixAt(i, m4)
+    aL.set([l.c[0], l.c[1], l.c[2], l.seed], i * 4)
+    const fl = (0.7 + 0.3 * Math.sin(a.t * 11 + l.seed * 40)) * (1 + beatK * 0.6)
+    hpos.set([l.x, l.y - 0.1, l.z], i * 6); hpos.set([l.x, -l.y + 0.1, l.z], i * 6 + 3)
+    hcol.set([l.c[0] * fl, l.c[1] * fl * 0.8, l.c[2] * fl * 0.6], i * 6); hcol.set([l.c[0] * fl * 0.4, l.c[1] * fl * 0.3, l.c[2] * fl * 0.25], i * 6 + 3)
+  }
+  lanterns.count = mirrored.count = L.length; hg.setDrawRange(0, L.length * 2)
+  lanterns.instanceMatrix.needsUpdate = true; mirrored.instanceMatrix.needsUpdate = true; lgeo.attributes.aL.needsUpdate = true
+  hg.attributes.position.needsUpdate = true; hg.attributes.color.needsUpdate = true
+  camera.position.set(Math.sin(a.t * 0.04) * 4, 3, 12); camera.lookAt(Math.sin(a.t * 0.03) * 5, 14 + Math.sin(a.t * 0.05) * 4, -40)
+  sky.position.copy(camera.position)
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

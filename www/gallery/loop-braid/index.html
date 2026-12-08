@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Loop Braid · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Loop Braid — Eco original (2026-11-05), MIT, sellable. Discovers the song's repeating pattern and draws it as
+   a growing braid round a torus. Every beat gets a fingerprint (16 spectral bands averaged over the beat);
+   the page compares the last 64 beats with themselves shifted by 1…16 beats and picks the loop length that
+   repeats best (2 beats, a bar, 2 bars, 4 bars…), with a confidence. Each beat then becomes a knot point:
+   its place around the ring = its position in the loop, and each new pass round the loop lays a new strand
+   beside the last. Where a beat matches the same beat one loop ago, the strand lies tight on the braid;
+   where the music varies, it swings wide. A steady groove weaves a neat thick cable; a song with changes
+   frays it. Pads tug the current strand out (an accent) and A–K force the loop length (1–8 bars… A = 2 beats). */
+const meta = { try: 'It finds the music\'s loop length on its own (shown bottom-left) and braids each pass round a torus: a steady groove weaves a tight cable, variations swing the strand wide, a new section frays it. Pads tug the strand; A–K force the loop length (A 2 beats, S 1 bar, D 2 bars, F 4 bars …), Q–Y return to auto.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NB = 16, HIST = 64
+const beats = []            // {v: Float32Array, dev, idx, L}
+let accV = new Float32Array(NB), accN = 0, L = 4, conf = 0, force = 0, tug = 0, rotA = 0, idx = 0
+const FORCE = [2, 4, 8, 16, 3, 6, 12, 5]
+const kit = VizKit.create({ slug: 'loop-braid', title: 'Loop Braid', info: meta,
+  onHit(i, v) { tug = Math.max(tug, v); if (i < 8) { force = FORCE[i]; L = force; kit.notice('loop: ' + force + ' beats') } else if (force) { force = 0; kit.notice('loop: auto') } },
+  onBeat() { closeBeat() } })
+// a faint starter braid (8-beat pattern) so the screen is never empty; real beats take over the history
+for (let k = 0; k < 96; k++) { const v = new Float32Array(NB); for (let b = 0; b < NB; b++) v[b] = 0.3 + 0.3 * Math.sin(b * 0.7 + (k % 8)); beats.push({ v, dev: 0.08 + Math.random() * 0.12, idx: idx++, L: 8 }) }
+L = 8
+const c = document.getElementById('c'), g = c.getContext('2d')
+const cos = (A, B) => { let d = 0, na = 0, nb = 0; for (let b = 0; b < NB; b++) { d += A[b] * B[b]; na += A[b] * A[b]; nb += B[b] * B[b] } return d / Math.sqrt(na * nb + 1e-9) }
+function closeBeat() {
+  if (!accN) return
+  const v = accV.map(x => x / accN); accV = new Float32Array(NB); accN = 0
+  // find the loop length by self-similarity over the history
+  const H = beats.slice(-HIST)
+  if (!force && H.length >= 24) {
+    let best = 4, bs = -1, second = -1
+    for (let lag = 2; lag <= 16; lag++) { let s = 0, n = 0; for (let k = lag; k < H.length; k++) { s += cos(H[k].v, H[k - lag].v); n++ } s = n ? s / n : 0; s += lag % 4 === 0 ? 0.004 : 0; if (s > bs + 1e-4) { second = bs; bs = s; best = lag } else if (s > second) second = s }
+    conf += ((bs - second) * 25 - conf) * 0.2; conf = Math.max(0, Math.min(1, conf))
+    if (best !== L) L = best
+  }
+  const prev = beats.length >= L ? beats[beats.length - L] : null
+  const dev = prev ? Math.max(0, 1 - cos(v, prev.v)) * 6 : 0.3
+  beats.push({ v, dev: Math.min(1, dev + tug * 0.8), idx: idx++, L })
+  tug = 0
+  if (beats.length > 400) beats.shift()
+}
+function P3(bt, extra) {
+  const Lb = bt.L, n = Math.floor(bt.idx / Lb), ph = (bt.idx % Lb) / Lb
+  const phi = ph * Math.PI * 2 + n * 0.09, psi = ph * Math.PI * 2 * 3 + n * 0.55, r = 0.18 + bt.dev * 0.35 + (extra || 0)
+  const R = 0.62
+  return [(R + r * Math.cos(psi)) * Math.cos(phi), (R + r * Math.cos(psi)) * Math.sin(phi), r * Math.sin(psi) * 1.2]
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, n = a.freq.length
+  for (let b = 0; b < NB; b++) { const i0 = Math.floor(Math.pow(b / NB, 2) * n * 0.7) + 1, i1 = Math.floor(Math.pow((b + 1) / NB, 2) * n * 0.7) + 2; let s = 0; for (let i = i0; i < i1; i++) s += a.freq[i]; accV[b] += s / (i1 - i0) / 255 }
+  accN++
+  rotA += a.dt * 0.12
+  g.fillStyle = 'rgba(6,5,10,0.9)'; g.fillRect(0, 0, W, H)
+  const tilt = 0.9 + Math.sin(a.t * 0.1) * 0.2, cr = Math.cos(rotA), sr = Math.sin(rotA), ct = Math.cos(tilt), st = Math.sin(tilt)
+  const proj = p => { const x = p[0] * cr - p[1] * sr, y0 = p[0] * sr + p[1] * cr, y = y0 * ct - p[2] * st, z = y0 * st + p[2] * ct, f = 1 / (1.8 - z * 0.5); return [W / 2 + x * M * 0.55 * f, H * 0.47 + y * M * 0.55 * f, z] }
+  g.lineCap = 'round'; g.globalCompositeOperation = 'lighter'
+  const N = beats.length, showFrom = Math.max(1, N - 200)
+  for (let k = showFrom; k < N; k++) {
+    const A = proj(P3(beats[k - 1])), B = proj(P3(beats[k])), age = (N - k) / 200, bt = beats[k]
+    const loopN = Math.floor(bt.idx / bt.L), hue = (loopN * 37 + (bt.idx % bt.L) / bt.L * 60) % 360
+    const depth = 0.5 + 0.5 * (B[2] + 1) / 2
+    g.strokeStyle = 'hsla(' + hue + ',' + (60 + (1 - bt.dev) * 30) + '%,' + (45 + depth * 25) + '%,' + (1 - age) * (0.35 + depth * 0.5) + ')'
+    g.lineWidth = (2 + (1 - bt.dev) * 3 + (k === N - 1 ? 2 : 0)) * u * depth
+    g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.stroke()
+  }
+  // the live head, sliding toward the next beat point
+  if (N) {
+    const last = beats[N - 1], nextB = { idx: last.idx + 1, L, dev: Math.min(1, tug + 0.1) }
+    const A = proj(P3(last)), B = proj(P3(nextB)), t = a.phase, x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t
+    g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 3 * u; g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(x, y); g.stroke()
+    const gr = g.createRadialGradient(x, y, 0, x, y, (14 + a.bass * 12) * u); gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(1, 'rgba(255,220,180,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, (14 + a.bass * 12) * u, 0, 6.283); g.fill()
+  }
+  g.globalCompositeOperation = 'source-over'
+  // loop-length readout + the loop as a ring of beat cells
+  const cx = W * 0.12, cy = H * 0.86, rr = M * 0.06
+  for (let q = 0; q < L; q++) { const A = -Math.PI / 2 + q / L * Math.PI * 2, on = q === (idx % L); g.fillStyle = on ? 'rgba(255,240,200,0.95)' : 'rgba(255,255,255,0.25)'; g.beginPath(); g.arc(cx + Math.cos(A) * rr, cy + Math.sin(A) * rr, (on ? 5 : 3) * u, 0, 6.283); g.fill() }
+  g.fillStyle = 'rgba(255,255,255,0.65)'; g.font = Math.round(M * 0.026) + 'px system-ui'; g.textAlign = 'left'
+  const bars = L % 4 === 0 ? (L / 4) + (L === 4 ? ' bar' : ' bars') : L + ' beats'
+  g.fillText('loop: ' + bars + (force ? ' (yours)' : beats.length < 24 ? ' (listening…)' : ' · ' + Math.round(conf * 100) + '% sure'), cx + rr * 1.6, cy + 6 * u)
+})
+</script></body></html>

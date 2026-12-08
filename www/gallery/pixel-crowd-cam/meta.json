@@ -1,0 +1,17 @@
+{
+ "name": "Pixel Crowd Cam",
+ "category": "original",
+ "origin": "Eco original (in the spirit of ASCII-art cameras)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 📷 and dance: you are redrawn as a crowd of glyphs sized by brightness, swelling with the bass and rippling on each beat, coloured by a spectrum wash. No camera: the synthetic dancer. Pads 1–8 glyph sets (dots, ASCII, stars, hearts, squares, faces, blocks, notes), 9–16 palettes.",
+ "tags": [
+  "camera",
+  "ascii",
+  "glyphs",
+  "mosaic",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

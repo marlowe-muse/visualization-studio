@@ -1,0 +1,56 @@
+{
+ "name": "Ferro P2 \u00b7 from round-2 plan 2 (Claude Fable 5.2, text only from I + F)",
+ "seconds": 10,
+ "fps": 30,
+ "preRoll": 2,
+ "ferroPreset": "P2",
+ "state": {
+  "ferro.trigger": "hits"
+ },
+ "events": [
+  {
+   "t": 0,
+   "pulse": 1,
+   "hold": 0.75
+  },
+  {
+   "t": 3,
+   "pulse": 1,
+   "hold": 0.75
+  },
+  {
+   "t": 6,
+   "pulse": 1,
+   "hold": 2.0
+  },
+  {
+   "t": 9,
+   "pulse": 1,
+   "hold": 0.75
+  },
+  {
+   "t": 2.25,
+   "pulse": 0.35,
+   "accent": true,
+   "x": 0,
+   "y": 0.6,
+   "hold": 0.3
+  },
+  {
+   "t": 5.25,
+   "pulse": 0.35,
+   "accent": true,
+   "x": 0,
+   "y": 0.6,
+   "hold": 0.3
+  },
+  {
+   "t": 8.25,
+   "pulse": 0.35,
+   "accent": true,
+   "x": 0,
+   "y": 0.6,
+   "hold": 0.3
+  }
+ ]
+}

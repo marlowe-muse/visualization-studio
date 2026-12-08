@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Moiré Beat · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05, MIT): two sets of concentric rings whose centres orbit each other; their
+   interference makes huge moving moiré fringes. The beat swings the centres apart, the bass thickens the lines,
+   pads switch between rings / lines / spirals / hexagons. Hypnotic at 120 BPM. */
+const meta = { try: 'Stare at the fringes and let the beat swing them. Pads 1–4 = rings, lines, spirals, hex; others flip the colours.', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+let mode = 0, flip = 0
+const kit = VizKit.create({ slug: 'moire-beat', title: 'Moiré Beat', info: meta, onHit(i) { if (i < 4) mode = i; else flip = 1 - flip } })
+const freq = kit.param({ id: 'freq', label: 'Line density', min: 20, max: 160, value: 70 })
+const sh = VizKit.util.shader(document.getElementById('c'), `
+float pat(vec2 p, float m, float f){
+  if(m<.5) return sin(length(p)*f);
+  if(m<1.5) return sin(p.x*f);
+  if(m<2.5) return sin(length(p)*f+atan(p.y,p.x)*6.);
+  vec2 h=vec2(dot(p,vec2(1,0)),dot(p,vec2(.5,.866)));float k=max(abs(h.x),max(abs(h.y),abs(h.x-h.y)));return sin(k*f);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float sw=.12+.18*smoothstep(0.,1.,1.-iPhase)*.6+iBass*.08;
+  vec2 c1=vec2(cos(iTime*.3),sin(iTime*.37))*sw, c2=-c1.yx*vec2(1.,-1.);
+  float th=.15+iBass*.5;
+  float a=smoothstep(th,-th,pat(uv-c1,uMode,uF)), b=smoothstep(th,-th,pat((uv-c2)*mat2(cos(.1*iMid),sin(.1*iMid),-sin(.1*iMid),cos(.1*iMid)),uMode,uF*(1.+.03*iHigh)));
+  float m=a*b+(1.-a)*(1.-b);
+  vec3 c1c=.5+.5*cos(vec3(0,2,4)+iTime*.3), c2c=.5+.5*cos(vec3(3,1,5)+iTime*.2);
+  vec3 col=mix(c2c*.15,c1c,m);
+  col=mix(col,1.-col,uFlip)+iHit*.25;
+  o=vec4(col*(1.-.4*length(uv)),1.);
+}`, { uniforms: 'uniform float uMode,uF,uFlip;' })
+kit.loop(a => sh.draw(a, { uMode: mode, uF: freq.value, uFlip: flip }))
+</script></body></html>

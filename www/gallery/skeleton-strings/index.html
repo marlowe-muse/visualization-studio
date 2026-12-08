@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Skeleton Strings · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Skeleton Strings — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) turns your body into a string
+   instrument: glowing strings are stretched between your hands, elbows, feet and head, and each string
+   vibrates with the live waveform, its amplitude from one band of the spectrum (long strings = bass,
+   short strings = highs). Spread your arms and the strings get longer and lower; every beat plucks them
+   all. No camera → the synthetic dancer plays. Pads 1–8 pluck one string, 9–12 string sets, 13–16 colours. */
+const meta = { try: 'Press 🕺 Body and spread your arms: strings stretch between your hands, feet and head and vibrate with the music; long strings take the bass. Pads 1–8 pluck a string, 9–12 string sets, 13–16 colours.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const SETS = [
+  [[15, 16], [15, 27], [16, 28], [27, 28], [0, 15], [0, 16], [15, 28], [16, 27]],
+  [[15, 16], [13, 14], [11, 12], [23, 24], [25, 26], [27, 28], [0, 27], [0, 28]],
+  [[0, 15], [0, 16], [0, 13], [0, 14], [0, 27], [0, 28], [0, 25], [0, 26]],
+  [[15, 16], [15, 14], [16, 13], [15, 26], [16, 25], [27, 16], [28, 15], [13, 14]],
+]
+const pluck = new Float32Array(8)
+let set = 0, hueOff = 0
+const kit = VizKit.create({ slug: 'skeleton-strings', title: 'Skeleton Strings', info: meta,
+  onHit(i, v) { if (i < 8) pluck[i] = 1.5 * v; else if (i < 12) set = i - 8; else hueOff = (i - 12) * 80 },
+  onBeat() { for (let k = 0; k < 8; k++) pluck[k] = Math.max(pluck[k], 0.6) } })
+const amp = kit.param({ id: 'amp', label: 'Vibration', min: 0.2, max: 3, value: 1.2 })
+const glow = kit.param({ id: 'glow', label: 'Glow', min: 0, max: 1, value: 0.6 })
+const trail = kit.param({ id: 'trail', label: 'Trail', min: 0.1, max: 0.9, value: 0.35 })
+const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back and spread your arms' })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const SEG = 64
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+  cam.update(a)
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(3,3,9,' + trail.value + ')'; g.fillRect(0, 0, W, H)
+  const P = cam.pose; if (!P) return
+  // joints as small lit beads
+  g.globalCompositeOperation = 'lighter'
+  const strings = SETS[set], lens = strings.map(([p, q]) => Math.hypot(M.X(P[p]) - M.X(P[q]), M.Y(P[p]) - M.Y(P[q])))
+  const maxL = Math.max(1, ...lens)
+  strings.forEach(([p, q], k) => {
+    pluck[k] *= Math.exp(-a.dt * 3)
+    const x0 = M.X(P[p]), y0 = M.Y(P[p]), x1 = M.X(P[q]), y1 = M.Y(P[q]), L = lens[k]
+    if (L < 4) return
+    const nx = -(y1 - y0) / L, ny = (x1 - x0) / L
+    const rel = L / maxL                                             // long → bass, short → highs
+    const bin = Math.floor(Math.pow(1 - rel, 1.5) * 260) + 3, band = a.freqF[bin] || 0
+    const A = (band * 0.08 + pluck[k] * 0.06) * L * amp.value
+    const hue = hueOff + (1 - rel) * 220 + a.t * 6
+    const off = (k * 211) % 1500, step = Math.max(1, Math.round(4 + rel * 8))
+    const draw = (w, al, l) => {
+      g.strokeStyle = 'hsla(' + hue + ',95%,' + l + '%,' + al + ')'; g.lineWidth = w
+      g.beginPath()
+      for (let i = 0; i <= SEG; i++) {
+        const f = i / SEG, env = Math.sin(f * Math.PI)                // fixed ends
+        const wv = a.wave[(off + i * step) % a.wave.length] || 0
+        const s = env * (wv * A * 3 + Math.sin(f * Math.PI * (2 + k % 3) + a.t * 30 * (1 - rel + 0.3)) * pluck[k] * L * 0.05)
+        const x = x0 + (x1 - x0) * f + nx * s, y = y0 + (y1 - y0) * f + ny * s
+        if (i) g.lineTo(x, y); else g.moveTo(x, y)
+      }
+      g.stroke()
+    }
+    if (glow.value > 0.01) draw((10 + band * 14) * u, 0.08 * glow.value + pluck[k] * 0.08, 55)
+    draw((1.5 + band * 2.5) * u, 0.85, 60 + band * 25)
+  })
+  for (const j of [0, 13, 14, 15, 16, 25, 26, 27, 28]) {
+    g.fillStyle = 'hsla(' + (hueOff + a.t * 20 + j * 9) + ',100%,80%,' + (0.5 + a.bass * 0.5) + ')'
+    g.beginPath(); g.arc(M.X(P[j]), M.Y(P[j]), (4 + a.bass * 6) * u, 0, 6.283); g.fill()
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

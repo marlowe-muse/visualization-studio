@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Onset Map · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Onset Map (original, 2026-11-05) — a live drum transcription: six frequency bands (kick … air) each run their own
+   spectral-flux onset detector with an adaptive threshold; detected hits are plotted as dots on a scrolling beat grid
+   locked to the lab BPM, and the right panel folds the last 4 bars into a 16-step pattern, i.e. what a drum machine
+   would need to play it back. Eco original, MIT. */
+const meta = { try: 'Watch the roll turn into a drum chart: dots = detected hits per band on the beat grid; the 16-step panel learns the pattern. Pads A S D F sensitivity, G = quantize ghosts on/off, H J K L zoom (1/2/4/8 bars), ; clear, Q–Y mark.', origin: 'Eco original (multi-band spectral-flux onset detection)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const BANDS = [['KICK', 30, 120, '#ff5e78'], ['LOW', 120, 300, '#ff9f43'], ['SNARE', 300, 1500, '#ffd166'], ['MID', 1500, 4000, '#06d6a0'], ['HAT', 4000, 10000, '#4cc9f0'], ['AIR', 10000, 18000, '#b388ff']]
+let sens = 1.5, ghosts = true, bars = 2, marks = []
+const kit = VizKit.create({ slug: 'onset-map', title: 'Onset Map', info: meta,
+  onHit(i, v) { if (i < 4) { sens = [2.2, 1.8, 1.5, 1.2][i]; kit.notice('Sensitivity ' + (i + 1) + '/4') } else if (i === 4) ghosts = !ghosts; else if (i < 9) bars = [1, 2, 4, 8][i - 5]; else if (i === 9) { hits.length = 0; pat.forEach(r => r.fill(0)) } else marks.push(nowBeat) },
+  onBeat() {} })
+const hits = [], prevE = new Float32Array(BANDS.length), fluxHist = BANDS.map(() => []), lastHit = new Float32Array(BANDS.length), flashB = new Float32Array(BANDS.length)
+const pat = BANDS.map(() => new Float32Array(16))
+let nowBeat = 0
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  const dpr = Math.min(1.5, window.devicePixelRatio || 1); VizKit.util.fit(c, 1.5)
+  const W = c.width / dpr, H = c.height / dpr
+  nowBeat = a.beatCount + a.phase
+  // detect
+  BANDS.forEach((b, k) => {
+    const i0 = a.binOf(b[1]), i1 = Math.max(i0 + 1, a.binOf(b[2])); let e = 0; for (let i = i0; i < i1; i++) e += a.freqF[i]; e /= (i1 - i0)
+    const flux = Math.max(0, e - prevE[k]); prevE[k] = e
+    const h = fluxHist[k]; h.push(flux); if (h.length > 60) h.shift()
+    let m = 0, s = 0; for (const v of h) m += v; m /= h.length; for (const v of h) s += (v - m) * (v - m); s = Math.sqrt(s / h.length)
+    if (flux > m + sens * s + 0.012 && a.t - lastHit[k] > 0.09 && e > 0.05) { lastHit[k] = a.t; const st = Math.min(1, (flux - m) / (s * 4 + 0.02)); hits.push({ b: nowBeat, k, s: st }); flashB[k] = 1; const step = Math.round(nowBeat * 4) % 16; pat[k][(step + 16) % 16] += st }
+    flashB[k] *= Math.exp(-a.dt * 8)
+  })
+  while (hits.length && hits[0].b < nowBeat - 34) hits.shift()
+  pat.forEach(r => { for (let i = 0; i < 16; i++) r[i] *= Math.exp(-a.dt * 0.12) })
+  // draw
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#07080d'; g.fillRect(0, 0, W, H)
+  const narrow = W < 700, padW = narrow ? 0 : Math.min(320, W * 0.3), top = 64, left = 64, rollW = W - left - padW - 24, rowH = Math.min(70, (H - top - (narrow ? 200 : 30)) / BANDS.length)
+  const span = bars * 4, xOf = beat => left + rollW * (0.85 + (beat - nowBeat) / span * 0.85)
+  // grid
+  for (let bt = Math.floor(nowBeat - span); bt <= nowBeat + span * 0.2; bt++) {
+    const x = xOf(bt); if (x < left || x > left + rollW) continue
+    g.fillStyle = bt % 4 === 0 ? 'rgba(245,192,74,0.35)' : 'rgba(255,255,255,0.09)'; g.fillRect(x, top, bt % 4 === 0 ? 1.5 : 1, rowH * BANDS.length)
+    if (bars <= 2) for (let q = 1; q < 4; q++) { const xq = xOf(bt + q / 4); if (xq > left && xq < left + rollW) { g.fillStyle = 'rgba(255,255,255,0.035)'; g.fillRect(xq, top, 1, rowH * BANDS.length) } }
+    if (bt % 4 === 0) { g.fillStyle = 'rgba(245,192,74,0.6)'; g.font = '10px system-ui'; g.fillText('bar ' + (bt / 4 + 1), x + 3, top - 6) }
+  }
+  BANDS.forEach((b, k) => {
+    const y0 = top + k * rowH
+    g.fillStyle = k % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.045)'; g.fillRect(left, y0, rollW, rowH)
+    g.fillStyle = b[3]; g.globalAlpha = 0.4 + flashB[k] * 0.6; g.font = '600 11px system-ui'; g.textAlign = 'right'; g.fillText(b[0], left - 8, y0 + rowH / 2 + 4); g.globalAlpha = 1
+  })
+  const ph = xOf(nowBeat); g.fillStyle = '#ffffff55'; g.fillRect(ph, top - 4, 1.5, rowH * BANDS.length + 8)
+  for (const m of marks) { const x = xOf(m); if (x > left) { g.fillStyle = '#ffffff30'; g.fillRect(x, top, 3, rowH * BANDS.length) } }
+  g.textAlign = 'left'
+  for (const h of hits) {
+    const x = xOf(h.b); if (x < left) continue
+    const y = top + h.k * rowH + rowH / 2, r = 3 + h.s * rowH * 0.3, col = BANDS[h.k][3]
+    if (ghosts) { const xq = xOf(Math.round(h.b * 4) / 4); g.strokeStyle = col + '55'; g.strokeRect(xq - r, y - r, r * 2, r * 2) }
+    const gr = g.createRadialGradient(x, y, 0, x, y, r * 2.2); gr.addColorStop(0, col); gr.addColorStop(0.4, col + 'aa'); gr.addColorStop(1, col + '00'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * 2.2, 0, 6.283); g.fill()
+  }
+  // learned 16-step pattern
+  const px = narrow ? left : W - padW - 6, py = narrow ? top + rowH * BANDS.length + 40 : top, pw = narrow ? rollW : padW, cell = Math.min(pw / 16, narrow ? (H - py - 20) / BANDS.length : rowH)
+  g.fillStyle = '#9aa3b5'; g.font = '600 11px system-ui'; g.fillText('LEARNED 16-STEP PATTERN', px, py - 8)
+  const cur = Math.floor((nowBeat * 4) % 16)
+  BANDS.forEach((b, k) => { let mx = 0.6; for (const v of pat[k]) mx = Math.max(mx, v); for (let s = 0; s < 16; s++) { const v = pat[k][s] / mx, x = px + s * pw / 16, y = py + k * cell; g.fillStyle = s % 4 === 0 ? '#1a1d27' : '#12141c'; g.fillRect(x + 1, y + 1, pw / 16 - 2, cell - 2); if (v > 0.15) { g.fillStyle = b[3]; g.globalAlpha = Math.min(1, v); g.fillRect(x + 2, y + 2, pw / 16 - 4, cell - 4); g.globalAlpha = 1 } if (s === cur) { g.strokeStyle = '#ffffff88'; g.strokeRect(x + 1, y + 1, pw / 16 - 2, cell - 2) } } })
+})
+</script></body></html>

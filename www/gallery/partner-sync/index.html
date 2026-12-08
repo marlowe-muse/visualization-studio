@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Partner Sync · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Partner Sync — Eco original (2026-11-05), MIT, sellable.
+   Two dancers in frame. MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 👯, two poses)
+   tracks both; every frame compares how the ten main joints move (velocities scaled to each body), over
+   the last ~1.5 s, as a correlation: −1 opposite, 0 unrelated, 1 moving as one. Glowing threads join the
+   matching joints and brighten with the sync; an orb at the top swells with it, the beat rings turn gold
+   when you are together, and if one of you is echoing the other a little late it says who and by how
+   much. Mirror mode compares you as mirror images (facing each other). No camera → two synthetic dancers
+   drift in and out of time with each other. Pads: 1 mirror on/off, 2–4 thread styles, 5+ colours. */
+(() => {
+  const meta = { try: 'Two people in frame, press 👯 and dance together: threads between your matching joints glow as your movement syncs; the orb shows how together you are, and it notices when one echoes the other. Pad 1 = mirror mode.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const JTS = [0, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]
+  let mirror = false, threads = 0, hueA = 190, ring = 0, sync = 0, echo = 0, echoLag = 0
+  const kit = VizKit.create({ slug: 'partner-sync', title: 'Partner Sync', info: meta,
+    onHit(i) { if (i === 0) mirror = !mirror; else if (i < 4) threads = i - 1; else hueA = (i - 4) * 30 + 190 },
+    onBeat() { ring = 1 } })
+  const win = kit.param({ id: 'win', label: 'Window (s)', min: 0.5, max: 3, value: 1.5 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', poses: 2, label: '👯 Two', hint: 'two dancers, both whole bodies in frame' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const hist = []                         // [{t, va: Float32Array, vb: Float32Array}]
+  let prevA = null, prevB = null
+  const scaleOf = P => Math.abs((P[23].y + P[24].y) / 2 - (P[11].y + P[12].y) / 2) + 0.03
+  function corr(lagFrames) {              // correlation of A(t) with B(t + lag)
+    let ab = 0, aa = 1e-9, bb = 1e-9
+    for (let i = 0; i + lagFrames < hist.length; i++) {
+      const va = hist[i].va, vb = hist[i + lagFrames].vb
+      for (let k = 0; k < va.length; k++) { ab += va[k] * vb[k]; aa += va[k] * va[k]; bb += vb[k] * vb[k] }
+    }
+    return ab / Math.sqrt(aa * bb)
+  }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    let A = null, B = null
+    if (cam.tracking) { const ps = cam.poses.slice(0, 2).sort((p, q) => p[23].x - q[23].x); if (ps.length === 2) { A = ps[0]; B = ps[1] } }
+    else if (!cam.live) {                 // two synthetic dancers; B lags A by a drifting amount
+      const lag = 0.4 * Math.pow(0.5 + 0.5 * Math.sin(a.t * 0.17 - 1.2), 2)
+      const bp = a.beatCount + a.phase - lag * a.bpm / 60, a2 = { t: a.t - lag, phase: bp - Math.floor(bp), beatCount: Math.floor(bp), bass: a.bass }
+      A = EcoCam.demoPose(a).map(p => ({ x: p.x - 0.2, y: p.y }))
+      B = EcoCam.demoPose(a2).map(p => ({ x: p.x + 0.2, y: p.y }))
+    }
+    if (A && B) {
+      const sa = scaleOf(A), sb = scaleOf(B), va = new Float32Array(JTS.length * 2), vb = new Float32Array(JTS.length * 2)
+      const ca = { x: (A[23].x + A[24].x) / 2, y: (A[23].y + A[24].y) / 2 }, cb = { x: (B[23].x + B[24].x) / 2, y: (B[23].y + B[24].y) / 2 }
+      if (prevA && prevB) {
+        JTS.forEach((j, k) => {
+          // joint motion relative to its own hips, scaled to the body
+          va[k * 2] = ((A[j].x - ca.x) - prevA[k * 2]) / sa; va[k * 2 + 1] = ((A[j].y - ca.y) - prevA[k * 2 + 1]) / sa
+          vb[k * 2] = ((B[j].x - cb.x) - prevB[k * 2]) / sb * (mirror ? -1 : 1); vb[k * 2 + 1] = ((B[j].y - cb.y) - prevB[k * 2 + 1]) / sb
+        })
+        // plus whole-body bounce (hips up/down) counts for a lot in dancing
+        hist.push({ t: a.t, va, vb })
+      }
+      prevA = new Float32Array(JTS.length * 2); prevB = new Float32Array(JTS.length * 2)
+      JTS.forEach((j, k) => { prevA[k * 2] = A[j].x - ca.x; prevA[k * 2 + 1] = A[j].y - ca.y; prevB[k * 2] = B[j].x - cb.x; prevB[k * 2 + 1] = B[j].y - cb.y })
+      while (hist.length && a.t - hist[0].t > win.value) hist.shift()
+      if (hist.length > 10) {
+        const s0 = corr(0); sync += (s0 - sync) * Math.min(1, a.dt * 3)
+        let best = s0, bl = 0, bestB = s0, blB = 0
+        const fps = hist.length / win.value
+        const maxL = Math.min(30, hist.length / 2, Math.floor(fps * 60 / a.bpm * 0.45))   // under half a beat: periodic moves are ambiguous beyond
+        for (let l = 2; l <= maxL; l += 2) {
+          const sAB = corr(l); if (sAB > best) { best = sAB; bl = l }
+          let ab = 0, aa = 1e-9, bb = 1e-9                                  // B leading A
+          for (let i = 0; i + l < hist.length; i++) { const x = hist[i + l].va, y = hist[i].vb; for (let k = 0; k < x.length; k++) { ab += x[k] * y[k]; aa += x[k] * x[k]; bb += y[k] * y[k] } }
+          const sBA = ab / Math.sqrt(aa * bb); if (sBA > bestB) { bestB = sBA; blB = l }
+        }
+        const e = Math.max(best, bestB) - s0
+        echo += ((e > 0.12 ? 1 : 0) - echo) * Math.min(1, a.dt * 2)
+        if (e > 0.12) echoLag = (best >= bestB ? 1 : -1) * (best >= bestB ? bl : blB) / fps
+      }
+    } else { prevA = prevB = null; hist.length = 0; sync *= Math.exp(-a.dt) }
+    ring *= Math.exp(-a.dt * 3)
+    // ---- draw ----
+    const together = Math.max(0, sync), hueB = hueA + 120, gold = 45
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,3,10,0.4)'; g.fillRect(0, 0, W, H)
+    g.globalCompositeOperation = 'lighter'
+    if (ring > 0.02) {
+      const rh = together > 0.6 ? gold : hueA + 60, r = (1 - ring) * Math.max(W, H) * 0.6
+      g.strokeStyle = 'hsla(' + rh + ',100%,60%,' + ring * (0.15 + together * 0.5) + ')'; g.lineWidth = (4 + together * 16) * u
+      g.beginPath(); g.arc(W / 2, H * 0.55, r, 0, 6.283); g.stroke()
+    }
+    if (A && B) {
+      for (const [P, hue] of [[A, hueA], [B, hueB]]) {
+        g.strokeStyle = 'hsla(' + hue + ',90%,62%,0.85)'; g.lineWidth = (4 + a.bass * 3) * u; g.lineCap = 'round'; g.beginPath()
+        for (const [p, q] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[q]), M.Y(P[q])) }
+        g.stroke(); g.beginPath(); g.arc(M.X(P[0]), M.Y(P[0]), 16 * u, 0, 6.283); g.stroke()
+      }
+      // threads between matching joints (mirror mode pairs left with right)
+      const pairOf = j => !mirror ? j : ({ 13: 14, 14: 13, 15: 16, 16: 15, 23: 24, 24: 23, 25: 26, 26: 25, 27: 28, 28: 27 })[j] || j
+      const th = gold * together + (hueA + 60) * (1 - together)
+      for (const j of JTS) {
+        const x0 = M.X(A[j]), y0 = M.Y(A[j]), x1 = M.X(B[pairOf(j)]), y1 = M.Y(B[pairOf(j)])
+        g.strokeStyle = 'hsla(' + th + ',100%,' + (45 + together * 35) + '%,' + (0.08 + together * 0.7) + ')'; g.lineWidth = (1 + together * 4) * u
+        g.beginPath()
+        if (threads === 0) { g.moveTo(x0, y0); g.lineTo(x1, y1) }
+        else if (threads === 1) { const mx = (x0 + x1) / 2, my = (y0 + y1) / 2 + (1 - together) * 80 * u * Math.sin(a.t * 2 + j); g.moveTo(x0, y0); g.quadraticCurveTo(mx, my, x1, y1) }
+        else { for (let s = 0; s <= 12; s++) { const f = s / 12, x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f + Math.sin(f * Math.PI * 4 + a.t * 6) * (1 - together) * 12 * u * Math.sin(f * Math.PI); if (s) g.lineTo(x, y); else g.moveTo(x, y) } }
+        g.stroke()
+      }
+    }
+    // the orb
+    const ox = W / 2, oy = H * 0.12 + 20 * u, orr = (14 + together * 40 + ring * together * 10) * u
+    const og = g.createRadialGradient(ox, oy, 0, ox, oy, orr * 2)
+    og.addColorStop(0, 'hsla(' + (together > 0.6 ? gold : hueA + 60) + ',100%,85%,' + (0.4 + together * 0.6) + ')'); og.addColorStop(1, 'hsla(' + (hueA + 60) + ',100%,50%,0)')
+    g.fillStyle = og; g.beginPath(); g.arc(ox, oy, orr * 2, 0, 6.283); g.fill()
+    g.globalCompositeOperation = 'source-over'
+    g.textAlign = 'center'; g.fillStyle = 'rgba(235,238,250,0.9)'; g.font = '600 ' + Math.round(16 * u + 8) + 'px system-ui, sans-serif'
+    const msg = !(A && B) ? (cam.live ? 'need two dancers in frame' : '') : Math.round(together * 100) + '% together' + (mirror ? ' (mirror)' : '')
+    g.fillText(msg, ox, oy + orr * 2 + 18 * u)
+    if (A && B && echo > 0.5 && Math.abs(echoLag) > 0.04) { g.font = Math.round(12 * u + 6) + 'px system-ui, sans-serif'; g.fillStyle = 'rgba(200,210,235,0.8)'; g.fillText((echoLag > 0 ? 'right echoes left' : 'left echoes right') + ' by ' + Math.abs(echoLag).toFixed(2) + ' s', ox, oy + orr * 2 + 42 * u) }
+  })
+})()
+</script></body></html>

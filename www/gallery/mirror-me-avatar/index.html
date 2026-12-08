@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mirror-Me Avatar · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Mirror-Me Avatar — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) drives a stylised avatar that copies
+   your moves like a mirror, on a light-up dance floor whose tiles flash with the beat and whose spotlights
+   swing with the bass. Each pad dresses it in a different outfit: neon tubes, robot, marshmallow, skeleton,
+   cosmic (a star field in a body), flame spirit. Bass makes it glow, beats make the robot blink and the
+   marshmallow squash. No camera → it copies the synthetic dancer. Pads 1–6 outfits, 7 auto-change every
+   4 bars, 8–16 colours. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: an avatar on a light-up floor copies you like a mirror. Pads 1–6 change its outfit (neon, robot, marshmallow, skeleton, cosmic, flame), 7 auto-changes every 4 bars.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const OUTFITS = ['neon', 'robot', 'marshmallow', 'skeleton', 'cosmic', 'flame']
+  let outfit = 0, auto = true, hue = 300, blink = 0, squash = 0, lastBar = -1
+  const embers = [], stars = []
+  for (let i = 0; i < 160; i++) stars.push({ b: Math.floor(Math.random() * 14), t: Math.random(), o: (Math.random() - 0.5), tw: Math.random() * 6 })
+  const kit = VizKit.create({ slug: 'mirror-me-avatar', title: 'Mirror-Me Avatar', info: meta,
+    onHit(i) { if (i < 6) { outfit = i; auto = false } else if (i === 6) auto = !auto; else hue = (i - 7) * 40 },
+    onBeat() { blink = 1; squash = 1 } })
+  const scaleP = kit.param({ id: 'scale', label: 'Avatar size', min: 0.6, max: 1.4, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back: the avatar copies you' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const B = EcoCam.BONES
+  function line(x0, y0, x1, y1) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke() }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, u = Math.min(W, H) / 700
+    if (auto && a.bar !== lastBar) { if (lastBar >= 0 && a.bar % 4 === 0) outfit = (outfit + 1) % OUTFITS.length; lastBar = a.bar }
+    const M = EcoCam.cover(W, H, 0.75 / scaleP.value)
+    cam.update(a)
+    blink *= Math.exp(-a.dt * 8); squash *= Math.exp(-a.dt * 6)
+    // stage: back wall gradient, spotlights, tiled floor
+    g.globalCompositeOperation = 'source-over'
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, 'hsl(' + (hue + 200) + ',40%,7%)'); bg.addColorStop(1, 'hsl(' + (hue + 240) + ',40%,12%)')
+    g.fillStyle = bg; g.fillRect(0, 0, W, H)
+    const fy = H * 0.78
+    g.globalCompositeOperation = 'lighter'
+    for (let s = 0; s < 3; s++) {
+      const sx = W * (0.2 + s * 0.3), an = Math.sin(a.t * (0.5 + s * 0.2) + s) * 0.5 + (a.bass - 0.5) * 0.3, len = H * 1.1
+      g.fillStyle = 'hsla(' + (hue + s * 60) + ',90%,60%,' + (0.05 + a.bass * 0.08) + ')'
+      g.beginPath(); g.moveTo(sx, 0); g.lineTo(sx + Math.sin(an - 0.15) * len, Math.cos(an - 0.15) * len); g.lineTo(sx + Math.sin(an + 0.15) * len, Math.cos(an + 0.15) * len); g.fill()
+    }
+    const cols = 10, tw = W / cols
+    for (let r = 0; r < 4; r++) for (let k = 0; k < cols; k++) {
+      const on = ((k + r + a.beatCount) % 3 === 0), y0 = fy + (H - fy) * (r / 4), y1 = fy + (H - fy) * ((r + 1) / 4)
+      const sh = (k - cols / 2) * tw, sp0 = 0.7 + r * 0.1, sp1 = 0.7 + (r + 1) * 0.1
+      g.fillStyle = 'hsla(' + (hue + k * 25 + r * 40) + ',90%,' + (on ? 45 + blink * 15 : 10) + '%,' + (on ? 0.5 : 0.25) + ')'
+      g.beginPath(); g.moveTo(W / 2 + sh * sp0 + 2, y0 + 2); g.lineTo(W / 2 + (sh + tw) * sp0 - 2, y0 + 2); g.lineTo(W / 2 + (sh + tw) * sp1 - 2, y1 - 2); g.lineTo(W / 2 + sh * sp1 + 2, y1 - 2); g.fill()
+    }
+    g.globalCompositeOperation = 'source-over'
+    const P = cam.pose; if (!P) return
+    const X = i => M.X(P[i]), Y = i => M.Y(P[i]) + (outfit === 2 ? squash * 6 * u * (P[i].y - 0.3) * 10 : 0)
+    const head = Math.hypot(X(11) - X(12), Y(11) - Y(12)) * 0.55 + 10 * u
+    const o = OUTFITS[outfit]
+    // floor shadow
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.ellipse((X(27) + X(28)) / 2, Math.max(Y(27), Y(28)) + 6 * u, Math.abs(X(27) - X(28)) / 2 + 30 * u, 10 * u, 0, 0, 6.283); g.fill()
+    g.lineCap = 'round'; g.lineJoin = 'round'
+    if (o === 'neon') {
+      g.globalCompositeOperation = 'lighter'
+      for (const [w, al] of [[26, 0.1], [12, 0.3], [4, 1]]) { g.strokeStyle = 'hsla(' + hue + ',100%,' + (w < 5 ? 85 : 60) + '%,' + al * (0.6 + a.bass * 0.5) + ')'; g.lineWidth = w * u; for (const [p, q] of B) line(X(p), Y(p), X(q), Y(q)); g.beginPath(); g.arc(X(0), Y(0), head, 0, 6.283); g.stroke() }
+    } else if (o === 'robot') {
+      g.fillStyle = '#9aa4b8'; g.strokeStyle = '#4b5366'; g.lineWidth = 2 * u
+      g.beginPath(); g.moveTo(X(11), Y(11)); g.lineTo(X(12), Y(12)); g.lineTo(X(24), Y(24)); g.lineTo(X(23), Y(23)); g.closePath(); g.fill(); g.stroke()
+      for (const [p, q] of B) { const L = Math.hypot(X(q) - X(p), Y(q) - Y(p)), an = Math.atan2(Y(q) - Y(p), X(q) - X(p)); g.save(); g.translate(X(p), Y(p)); g.rotate(an); g.fillRect(0, -9 * u, L, 18 * u); g.strokeRect(0, -9 * u, L, 18 * u); g.restore(); g.fillStyle = 'hsl(' + hue + ',80%,55%)'; g.beginPath(); g.arc(X(p), Y(p), 7 * u, 0, 6.283); g.fill(); g.fillStyle = '#9aa4b8' }
+      g.fillRect(X(0) - head, Y(0) - head, head * 2, head * 2); g.strokeRect(X(0) - head, Y(0) - head, head * 2, head * 2)
+      g.strokeStyle = '#4b5366'; line(X(0), Y(0) - head, X(0), Y(0) - head * 1.6); g.fillStyle = 'hsl(' + hue + ',100%,' + (50 + a.high * 40) + '%)'; g.beginPath(); g.arc(X(0), Y(0) - head * 1.6, 5 * u, 0, 6.283); g.fill()
+      const eh = Math.max(1, (1 - blink) * head * 0.3); g.fillStyle = 'hsl(' + (hue + 180) + ',100%,70%)'; g.fillRect(X(0) - head * 0.6, Y(0) - head * 0.3, head * 0.4, eh); g.fillRect(X(0) + head * 0.2, Y(0) - head * 0.3, head * 0.4, eh)
+    } else if (o === 'marshmallow') {
+      g.strokeStyle = 'hsl(' + (hue + 20) + ',70%,86%)'; g.lineWidth = 34 * u * (1 + squash * 0.15)
+      for (const [p, q] of B) line(X(p), Y(p), X(q), Y(q))
+      g.fillStyle = 'hsl(' + (hue + 20) + ',70%,86%)'; g.beginPath(); g.moveTo(X(11), Y(11)); g.lineTo(X(12), Y(12)); g.lineTo(X(24), Y(24)); g.lineTo(X(23), Y(23)); g.closePath(); g.fill(); g.stroke()
+      g.beginPath(); g.ellipse(X(0), Y(0), head * 1.15 * (1 + squash * 0.1), head * (1 - squash * 0.1), 0, 0, 6.283); g.fill()
+      g.fillStyle = '#332'; for (const s of [-1, 1]) { g.beginPath(); g.arc(X(0) + s * head * 0.35, Y(0) - head * 0.1, head * 0.1, 0, 6.283); g.fill() }
+      g.strokeStyle = '#332'; g.lineWidth = 3 * u; g.beginPath(); g.arc(X(0), Y(0) + head * 0.15, head * 0.25 * (0.5 + a.bass), 0.2, Math.PI - 0.2); g.stroke()
+      g.fillStyle = 'hsla(' + (hue - 20) + ',90%,70%,0.6)'; for (const s of [-1, 1]) { g.beginPath(); g.arc(X(0) + s * head * 0.6, Y(0) + head * 0.15, head * 0.15, 0, 6.283); g.fill() }
+    } else if (o === 'skeleton') {
+      g.strokeStyle = '#eee8dc'; g.lineWidth = 7 * u
+      for (const [p, q] of B) { line(X(p), Y(p), X(q), Y(q)); for (const i of [p, q]) { g.fillStyle = '#eee8dc'; g.beginPath(); g.arc(X(i), Y(i), 6 * u, 0, 6.283); g.fill() } }
+      for (let r = 0; r < 4; r++) { const f = 0.15 + r * 0.18, lx = X(11) + (X(23) - X(11)) * f, ly = Y(11) + (Y(23) - Y(11)) * f, rx = X(12) + (X(24) - X(12)) * f, ry = Y(12) + (Y(24) - Y(12)) * f; g.lineWidth = 4 * u; line(lx, ly, rx, ry) }
+      g.fillStyle = '#eee8dc'; g.beginPath(); g.arc(X(0), Y(0), head, 0, 6.283); g.fill()
+      g.fillStyle = 'hsl(' + hue + ',100%,' + (10 + a.bass * 50) + '%)'; for (const s of [-1, 1]) { g.beginPath(); g.arc(X(0) + s * head * 0.38, Y(0) - head * 0.05, head * 0.22, 0, 6.283); g.fill() }
+    } else if (o === 'cosmic') {
+      g.strokeStyle = '#0a0820'; g.lineWidth = 30 * u; for (const [p, q] of B) line(X(p), Y(p), X(q), Y(q))
+      g.fillStyle = '#0a0820'; g.beginPath(); g.moveTo(X(11), Y(11)); g.lineTo(X(12), Y(12)); g.lineTo(X(24), Y(24)); g.lineTo(X(23), Y(23)); g.closePath(); g.fill(); g.beginPath(); g.arc(X(0), Y(0), head, 0, 6.283); g.fill()
+      g.globalCompositeOperation = 'lighter'
+      g.strokeStyle = 'hsla(' + hue + ',90%,60%,' + (0.25 + a.bass * 0.4) + ')'; g.lineWidth = 34 * u; g.globalAlpha = 0.25; for (const [p, q] of B) line(X(p), Y(p), X(q), Y(q)); g.globalAlpha = 1
+      for (const s of stars) { const [p, q] = B[s.b], x = X(p) + (X(q) - X(p)) * s.t, y = Y(p) + (Y(q) - Y(p)) * s.t, tw = 0.5 + 0.5 * Math.sin(a.t * 3 + s.tw); g.fillStyle = 'hsla(' + (hue + s.tw * 30) + ',60%,85%,' + tw + ')'; g.fillRect(x + s.o * 20 * u, y + s.o * 12 * u, 2.5 * u * (1 + a.high), 2.5 * u * (1 + a.high)) }
+    } else {                                                        // flame spirit
+      g.globalCompositeOperation = 'lighter'
+      for (const [p, q] of B) for (let k = 0; k < 2; k++) if (embers.length < 900) { const t = Math.random(); embers.push({ x: X(p) + (X(q) - X(p)) * t + (Math.random() - 0.5) * 14 * u, y: Y(p) + (Y(q) - Y(p)) * t, vy: -(40 + Math.random() * 120 * (0.5 + a.bass)) * u, life: 1 }) }
+      for (let i = 0; i < 6; i++) embers.push({ x: X(0) + (Math.random() - 0.5) * head * 2, y: Y(0), vy: -(80 + Math.random() * 160) * u, life: 1 })
+      g.strokeStyle = 'hsla(' + (hue + 60) + ',100%,60%,0.5)'; g.lineWidth = 10 * u; for (const [p, q] of B) line(X(p), Y(p), X(q), Y(q))
+    }
+    for (let i = embers.length - 1; i >= 0; i--) {
+      const e = embers[i]; e.life -= a.dt * 1.6; if (e.life <= 0 || o !== 'flame') { embers.splice(i, 1); continue }
+      e.y += e.vy * a.dt; e.x += Math.sin(e.y * 0.05 + a.t * 3) * 0.6 * u
+      g.fillStyle = 'hsla(' + (hue + 60 - (1 - e.life) * 50) + ',100%,' + (40 + e.life * 30) + '%,' + e.life * 0.7 + ')'; g.fillRect(e.x - 3 * u, e.y - 3 * u, 6 * u * e.life + 1, 6 * u * e.life + 1)
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

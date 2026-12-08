@@ -1,0 +1,19 @@
+{
+ "name": "Skeleton Strings",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body, step back and spread your arms: glowing strings stretch between your hands, feet and head and vibrate with the live waveform, long strings on the bass, short on the highs; every beat plucks them. No camera: the synthetic dancer plays. Pads 1–8 pluck a string, 9–12 string sets, 13–16 colours.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "strings",
+  "waveform",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Audio Blob · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Audio Blob — Eco original, 2026-11-05, MIT.
+   A raymarched (64 steps) living blob: bass inflates it, the spectrum ripples its skin by latitude, the beat
+   squashes it, highs sharpen the rim light. Pads 1–4 palettes, 5–8 bodies (blob / spikes / gyroid skin /
+   metaball trio), 9–16 spin kicks and squash punches. */
+const info = { try: 'Watch it breathe with the kick: bass inflates, the spectrum ripples the skin, beats squash it. A S D F colour, G H J K body (blob, spikes, gyroid, trio), the rest spin and punch it.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, 1], [.8, .9, .3]], [[.5, .5, .5], [.6, .4, .2]], [[1, 1, 0], [.5, .2, .25]]]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, mode = 0, modeS = 0, kick = 0, punch = 0, spin = 0, spinV = 0
+const kit = VizKit.create({ slug: 'audio-blob', title: 'Audio Blob', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else if (i < 12) spinV += (i % 2 ? -3 : 3) * v; else punch = Math.min(1.5, punch + v)
+} })
+const amp = kit.param({ id: 'amp', label: 'Skin ripple', min: 0, max: 2, value: 1 })
+const UNI = 'uniform float uKick,uPunch,uSpin,uMode;uniform vec3 uPc,uPd;uniform float uAmp;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+float spec(float x){return texture2D(iSpectrum,vec2(clamp(x,0.,1.)*.7+.01,.25)).r;}
+float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
+float map(vec3 p){
+  p.xz*=rot(uSpin+iTime*.2); p.xy*=rot(iTime*.13);
+  float sq=uKick*.25+uPunch*.3;
+  p.y*=1.+sq; p.xz*=1.-sq*.4;
+  float R=.9+iBass*.35;
+  float lat=acos(clamp(normalize(p).y,-1.,1.))/3.14159;
+  float lon=atan(p.z,p.x)/6.28318+.5;
+  float d;
+  if(uMode<.5){
+    d=length(p)-R-uAmp*.18*spec(lat)*sin(lon*18.+iTime*2.)-.05*sin(p.x*5.+iTime)*sin(p.y*4.)*sin(p.z*6.);
+  } else if(uMode<1.5){
+    float s=spec(abs(lat-.5)*2.);
+    float sp=pow(abs(sin(lon*3.14159*10.)*sin(lat*3.14159*8.)),6.);
+    d=length(p)-R-uAmp*sp*(.15+.6*s);
+  } else if(uMode<2.5){
+    float g=abs(dot(sin(p*6.+iTime),cos(p.yzx*6.)))/6.-.02-.04*iMid;
+    d=max(length(p)-R-.1*uAmp*spec(lat),-g+.03);
+    d=min(d,length(p)-R*.55);
+  } else {
+    float t=iTime*.8;
+    vec3 a=vec3(sin(t),cos(t*1.3),sin(t*.7))*(.6+iMid*.4),b=vec3(cos(t*.9),sin(t*1.1),cos(t*1.4))*.7,c=-a-b;
+    d=smin(smin(length(p-a)-.45-iBass*.2,length(p-b)-.4-spec(.3)*.3*uAmp,.4),length(p-c)-.4-spec(.6)*.3*uAmp,.4);
+  }
+  return d*.6;
+}
+vec3 nrm(vec3 p){vec2 e=vec2(.002,-.002);return normalize(e.xyy*map(p+e.xyy)+e.yyx*map(p+e.yyx)+e.yxy*map(p+e.yxy)+e.xxx*map(p+e.xxx));}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec3 ro=vec3(0,0,3.4-iBass*.3), rd=normalize(vec3(uv,-1.4));
+  float t=0.,d=1.,glow=0.;
+  for(int i=0;i<64;i++){vec3 p=ro+rd*t;d=map(p);glow+=.02/(.05+abs(d));if(d<.001||t>7.)break;t+=d;}
+  float bg=spec(length(uv)*.8);
+  vec3 col=pal(length(uv)*.3+iTime*.02)*.08+pal(.5+bg)*bg*.12*(1.-iPhase);
+  if(d<.01){
+    vec3 p=ro+rd*t,n=nrm(p);
+    vec3 l=normalize(vec3(.6,.8,.5));
+    float dif=max(dot(n,l),0.),fr=pow(1.-max(dot(n,-rd),0.),3.);
+    float sp=pow(max(dot(reflect(rd,n),l),0.),24.+iHigh*60.);
+    vec3 base=pal(dot(n,vec3(.3,.5,.2))+length(p)*.5+iTime*.05);
+    col=base*(.15+dif*.8)+sp*(.6+iHigh)+pal(.6+fr)*fr*(.8+iHigh*1.5);
+    col*=1.+uKick*.35;
+  }
+  col+=pal(.2)*glow*.012*(1.+iBass);
+  col+=vec3(1.)*iHit*.12;
+  o=vec4(pow(col,vec3(.9)),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 4), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  if (a.beat) kick = 1; kick *= Math.exp(-a.dt * 7); punch *= Math.exp(-a.dt * 5)
+  spinV *= Math.exp(-a.dt * 2); spin += spinV * a.dt
+  sh.draw(a, { uKick: kick, uPunch: punch, uSpin: spin, uMode: mode, uPc: pc, uPd: pd, uAmp: amp.value })
+})
+</script></body></html>

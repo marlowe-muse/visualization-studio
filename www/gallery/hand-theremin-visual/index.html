@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hand Theremin Visual · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Hand Theremin Visual — Eco original (2026-11-05), MIT, sellable.
+   A theremin you see rather than hear. MediaPipe Hands (vendored in the lab, Apache-2.0, on demand via ✋)
+   finds both hands; a glowing oscillator wave is strung between your index fingertips. The higher your
+   LEFT hand, the higher the "pitch" (more cycles on the wire, snapped to a pentatonic scale if you like);
+   the higher your RIGHT hand, the louder (taller) the wave. Pulling your hands apart stretches it. The live
+   music rides on top of the wave as its timbre, and every beat sends a bright pulse along the wire.
+   No camera → two synthetic hands play it. Pads 1–4 wave shapes, 5 scale snap on/off, 6–16 colours. */
+(() => {
+  const meta = { try: 'Press ✋ Hands and hold both hands up: a glowing wave is strung between your index fingers. Left hand high = higher pitch, right hand high = louder; the music rides on it. Pads 1–4 wave shapes, 5 snaps to a scale.', origin: 'Eco original (hand tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const NOTES = ['C', 'D', 'E', 'G', 'A'], SHAPES = ['sine', 'square', 'saw', 'music']
+  let shape = 0, snap = true, hue0 = 180, pulse = 0
+  const kit = VizKit.create({ slug: 'hand-theremin-visual', title: 'Hand Theremin Visual', info: meta,
+    onHit(i, v) { if (i < 4) shape = i; else if (i === 4) snap = !snap; else hue0 = (i - 5) * 33; pulse = Math.max(pulse, v) },
+    onBeat() { pulse = 1 } })
+  const music = kit.param({ id: 'music', label: 'Music on the wire', min: 0, max: 2, value: 0.8 })
+  const trail = kit.param({ id: 'trail', label: 'Afterglow', min: 0.05, max: 0.6, value: 0.2 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'hand', label: '✋ Hands', hint: 'hold both hands up, left = pitch, right = volume' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  let cyc = 4, amp = 0.5, pulsePos = 0
+  function osc(ph) {
+    const f = ph - Math.floor(ph)
+    if (shape === 1) return f < 0.5 ? 1 : -1
+    if (shape === 2) return f * 2 - 1
+    return Math.sin(ph * 6.283)
+  }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    const hs = cam.hands.slice(0, 2).sort((p, q) => p[0].x - q[0].x)          // screen-left hand first
+    let A, B, pitchY = 0.5, volY = 0.5
+    if (hs.length === 2) { A = hs[0][8]; B = hs[1][8]; pitchY = hs[0][0].y; volY = hs[1][0].y }
+    else if (hs.length === 1) { A = hs[0][8]; B = { x: A.x < 0.5 ? 0.98 : 0.02, y: 0.5 }; pitchY = volY = hs[0][0].y }
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,3,10,' + trail.value + ')'; g.fillRect(0, 0, W, H)
+    // pitch rail on the left, volume rail on the right
+    const pitch = Math.max(0, Math.min(1, 1 - pitchY)), vol = Math.max(0, Math.min(1, 1.15 - volY * 1.2))
+    let step = pitch * 14, label = ''
+    if (snap) { step = Math.round(step); label = NOTES[step % 5] + (3 + Math.floor(step / 5)) }
+    cyc += (1 + step * 1.1 - cyc) * Math.min(1, a.dt * (snap ? 14 : 6))
+    amp += (vol - amp) * Math.min(1, a.dt * 8)
+    g.fillStyle = 'hsla(' + hue0 + ',80%,60%,0.25)'
+    for (let i = 0; i < 15; i++) { const y = H * (0.92 - i / 14 * 0.84); g.fillRect(8 * u, y, (i === Math.round(step) ? 34 : 14) * u, 2 * u) }
+    g.fillRect(W - 14 * u, H * (0.92 - amp * 0.84), 8 * u, amp * H * 0.84)
+    pulse *= Math.exp(-a.dt * 3); pulsePos = 1 - pulse
+    if (A && B) {
+      const x0 = M.X(A), y0 = M.Y(A), x1 = M.X(B), y1 = M.Y(B), L = Math.hypot(x1 - x0, y1 - y0) + 1e-3
+      const nx = -(y1 - y0) / L, ny = (x1 - x0) / L, N = 220, Amp = (8 + amp * 110) * u * (1 + a.bass * 0.4)
+      const pts = new Float32Array((N + 1) * 2)
+      for (let i = 0; i <= N; i++) {
+        const f = i / N, env = Math.pow(Math.sin(f * Math.PI), 0.6)
+        const mw = a.wave[Math.floor(f * 1024)] || 0
+        const v = shape === 3 ? mw * 4 : osc(f * cyc - a.t * (1 + cyc * 0.15)) + mw * music.value * 2
+        const s = env * v * Amp, pk = Math.exp(-Math.pow((f - pulsePos) * 12, 2)) * pulse
+        pts[i * 2] = x0 + (x1 - x0) * f + nx * s * (1 + pk); pts[i * 2 + 1] = y0 + (y1 - y0) * f + ny * s * (1 + pk)
+      }
+      const hue = hue0 + pitch * 160
+      g.globalCompositeOperation = 'lighter'; g.lineJoin = 'round'; g.lineCap = 'round'
+      for (const [w, al, l] of [[22, 0.07, 55], [9, 0.2, 60], [2.5, 0.95, 75]]) {
+        g.strokeStyle = 'hsla(' + hue + ',100%,' + l + '%,' + al * (0.6 + amp * 0.6) + ')'; g.lineWidth = w * u * (0.7 + amp * 0.6)
+        g.beginPath(); for (let i = 0; i <= N; i++) { if (i) g.lineTo(pts[i * 2], pts[i * 2 + 1]); else g.moveTo(pts[0], pts[1]) } g.stroke()
+      }
+      if (pulse > 0.05) { const i = Math.min(N, Math.round(pulsePos * N)); g.fillStyle = 'hsla(' + (hue + 40) + ',100%,85%,' + pulse + ')'; g.beginPath(); g.arc(pts[i * 2], pts[i * 2 + 1], (6 + pulse * 14) * u, 0, 6.283); g.fill() }
+      for (const [x, y] of [[x0, y0], [x1, y1]]) {
+        const rg = g.createRadialGradient(x, y, 0, x, y, 40 * u); rg.addColorStop(0, 'hsla(' + hue + ',100%,85%,0.9)'); rg.addColorStop(1, 'hsla(' + hue + ',100%,50%,0)')
+        g.fillStyle = rg; g.beginPath(); g.arc(x, y, 40 * u, 0, 6.283); g.fill()
+      }
+      // faint hand skeletons
+      g.strokeStyle = 'hsla(' + hue + ',60%,70%,0.25)'; g.lineWidth = 2 * u
+      for (const P of hs) { g.beginPath(); for (let f = 0; f < 5; f++) { g.moveTo(M.X(P[0]), M.Y(P[0])); for (let j = 1; j <= 4; j++) g.lineTo(M.X(P[f * 4 + j]), M.Y(P[f * 4 + j])) } g.stroke() }
+      g.globalCompositeOperation = 'source-over'
+    }
+    if (label) { g.fillStyle = 'hsla(' + hue0 + ',80%,80%,0.8)'; g.font = '600 ' + Math.round(22 * u + 8) + 'px system-ui, sans-serif'; g.textAlign = 'left'; g.fillText(label, 50 * u, H - 30 * u) }
+  })
+})()
+</script></body></html>

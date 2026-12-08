@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pixel Crowd Cam · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Pixel Crowd Cam — Eco original (2026-11-05), MIT, sellable.
+   The camera (optional, 📷) rebuilt from a crowd of glyphs: dots, ASCII, stars, hearts, squares, faces,
+   shade blocks, music notes. Each cell's glyph grows with the brightness under it, the bass swells them
+   all, a ripple runs out from the centre on every beat, and the colour washes across the screen from the
+   spectrum (low frequencies on the left). Pads 1–8 swap the glyph set; 9–16 the palette.
+   No camera → the synthetic dancer under stage lights is drawn in glyphs. */
+const meta = { try: 'Press 📷 and dance: you appear as a crowd of glyphs that swell with the bass and ripple on the beat. Pads 1–8 swap the glyphs (dots, ASCII, stars, hearts, squares, faces, blocks, notes), 9–16 palettes.', origin: 'Eco original (in the spirit of ASCII-art cameras)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const SETS = [
+  { g: ['●'], sized: true }, { g: [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'], sized: false }, { g: ['✦'], sized: true }, { g: ['♥'], sized: true },
+  { g: ['■'], sized: true }, { g: ['☺', '☻'], sized: true }, { g: [' ', '░', '▒', '▓', '█'], sized: false }, { g: ['♪', '♫', '♩', '♬'], sized: true },
+]
+let set = 0, pal = 0, ripple = 0, flash = 0
+const kit = VizKit.create({ slug: 'pixel-crowd-cam', title: 'Pixel Crowd Cam', info: meta,
+  onHit(i, v) { if (i < 8) set = i; else pal = i - 8; flash = v },
+  onBeat() { ripple = 1 } })
+const cell = kit.param({ id: 'cell', label: 'Cell size', min: 8, max: 40, step: 1, value: 16 })
+const gamma = kit.param({ id: 'gamma', label: 'Gamma', min: 0.4, max: 2.5, value: 1.1 })
+const auto = kit.param({ id: 'auto', label: 'Auto swap', options: ['off', 'every 4 bars', 'every bar'], value: 1 })
+const cam = EcoCam.create(kit, { w: 160, h: 120, hint: 'step back: the crowd draws you' })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const tiny = document.createElement('canvas'), tg = tiny.getContext('2d', { willReadFrequently: true })
+const T = 64, atlas = SETS.map(s => s.g.map(ch => {
+  const t = document.createElement('canvas'); t.width = t.height = T; const x = t.getContext('2d')
+  x.fillStyle = '#fff'; x.font = '700 ' + (s.sized ? 56 : 48) + 'px system-ui, "DejaVu Sans", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ch, T / 2, T / 2 + 3)
+  return t
+}))
+const PALS = [[200, 120], [300, 100], [20, 60], [160, 140], [260, 200], [0, 360], [40, 20], [100, 160]]
+let lastBar = -1
+
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = EcoCam.cover(W, H), dpr = Math.min(1.5, devicePixelRatio || 1)
+  cam.update(a)
+  if (auto.value && a.bar !== lastBar) { if (lastBar >= 0 && (auto.value === 2 || a.bar % 4 === 0)) set = (set + 1) % SETS.length; lastBar = a.bar }
+  const cs = cell.value * dpr, cols = Math.ceil(W / cs), rows = Math.ceil(H / cs)
+  if (tiny.width !== cols || tiny.height !== rows) { tiny.width = cols; tiny.height = rows }
+  // the camera, cover-fitted at cell resolution
+  tg.drawImage(cam.canvas, M.ox / cs, M.oy / cs, M.fw / cs, M.fh / cs)
+  const d = tg.getImageData(0, 0, cols, rows).data
+  ripple *= Math.exp(-a.dt * 2.5); flash *= Math.exp(-a.dt * 5)
+  const S = SETS[set], A = atlas[set], rad = (1 - ripple) * Math.hypot(cols, rows) * 0.6
+  g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, W, H)
+  const swell = 0.75 + a.bass * 0.45 + flash * 0.3
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const j = (y * cols + x) * 4, l = Math.pow((d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11) / 255, gamma.value)
+    const dist = Math.hypot(x - cols / 2, y - rows / 2), rp = ripple * Math.max(0, 1 - Math.abs(dist - rad) / 3)
+    let tile, sz
+    if (S.sized) { sz = cs * Math.min(1.6, l * swell * 1.25 + rp * 0.6); tile = A[(x * 7 + y * 13) % A.length] }
+    else { tile = A[Math.min(A.length - 1, Math.floor((l + rp * 0.3) * A.length))]; sz = cs * (1 + rp * 0.5) }
+    if (sz < 1.2) continue
+    g.drawImage(tile, x * cs + (cs - sz) / 2, y * cs + (cs - sz) / 2, sz, sz)
+  }
+  // colour: a spectrum wash over the glyphs only
+  const [h0, hs] = PALS[pal], gr = g.createLinearGradient(0, 0, W, H * 0.3)
+  for (let i = 0; i <= 12; i++) { const band = a.freqF[Math.floor(Math.pow(i / 12, 1.7) * 380) + 2] || 0; gr.addColorStop(i / 12, 'hsl(' + (h0 + i / 12 * hs + a.t * 10) + ',90%,' + (38 + band * 45) + '%)') }
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = gr; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#05050b'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

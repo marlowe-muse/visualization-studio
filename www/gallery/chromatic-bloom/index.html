@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chromatic Bloom · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Chromatic Bloom — Eco original, 2026-11-06, MIT.
+   A huge soft flower that opens over each bar and folds closed at the bar line: layered translucent petals with
+   chromatic (RGB-split) edges, a glowing heart, pollen sparks on the highs. Bass fattens the petals, each beat
+   ripples them, the spectrum colours each petal ring. Pads 1–4 palette, 5–8 petal count (5 / 8 / 13 / 3),
+   9–12 open/close now (bloom / close / half / flutter), 13–16 heart flash. */
+const info = { try: 'A huge soft flower opens across each bar and folds at the bar line; beats ripple the petals. A S D F colour, G H J K petal count, L ; Q W bloom / close / half / flutter, E R T Y heart flash.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, 1, 1], [0, .33, .67]], [[1, 1, .5], [.8, .9, .3]], [[2, 1, 0], [.5, .2, .25]], [[1, .7, .4], [.9, .1, .3]]]
+const PET = [5, 8, 13, 3]
+let pc = [1, 1, 1], pd = [0, .33, .67], palI = 0, pet = 5, petF = 5, open = .3, override = -1, ovT = 0, ripple = 0, heart = 0
+const kit = VizKit.create({ slug: 'chromatic-bloom', title: 'Chromatic Bloom', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) pet = PET[i - 4]; else if (i < 12) { override = i - 8; ovT = 2 } else heart = 1
+}, onBeat() { ripple = 1 } })
+const UNI = 'uniform vec3 uPc,uPd;uniform float uPet,uOpen,uRip,uHeart,uRot;'
+const FRAG = `
+vec3 pal(float t){return .5+.5*cos(6.28318*(uPc*t+uPd));}
+float petals(vec2 uv,float k,float open,float layer){
+  float r=length(uv), a=atan(uv.y,uv.x)+uRot*(1.+layer*.3)+layer*3.14159/k;
+  float shape=pow(abs(cos(a*k*.5)),.6+layer*.3);
+  float R=(.15+.75*open)*(1.-layer*.2)*(1.+iBass*.12)*(1.+.04*sin(r*30.-iTime*6.)*uRip);
+  float edge=R*shape;
+  return smoothstep(edge+.04,edge-.06,r)*smoothstep(0.,.08,r+.02);
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float k=floor(uPet+.5);
+  vec3 col=pal(.6)*.05*(1.-length(uv));
+  for(int l=3;l>=0;l--){
+    float L=float(l);
+    float spec=texture2D(iSpectrum,vec2(.04+L*.12,.25)).r;
+    float op=clamp(uOpen*(1.-L*.12)+spec*.08,0.,1.);
+    float rr=petals(uv*1.01,k,op,L), gg=petals(uv,k,op,L), bb=petals(uv*.99,k,op,L);   // chromatic edge split
+    vec3 pcol=pal(L*.18+spec*.3+iTime*.02);
+    vec3 m=vec3(rr,gg,bb);
+    float vein=.85+.15*sin(atan(uv.y,uv.x)*k*6.)*smoothstep(0.,.5,length(uv));
+    col=mix(col,pcol*vein*(.55+.45*length(uv)/(.2+op)),m*.75);
+  }
+  float r=length(uv);
+  col+=pal(.95)*exp(-r*r*60.)*(.6+iBass*.8+uHeart*1.5);
+  // pollen sparks
+  vec2 g=floor(uv*40.); float h=fract(sin(dot(g,vec2(12.9,78.2)))*43758.5);
+  col+=pal(.1)*step(1.-iHigh*.03,fract(h+iTime*.3))*smoothstep(.7,.2,r);
+  col=1.-exp(-col*1.5);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+let rot = 0
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { pc[j] += (P[0][j] - pc[j]) * k; pd[j] += (P[1][j] - pd[j]) * k }
+  petF += (pet - petF) * k
+  // open across the bar, fold at the bar line
+  let target = .25 + .75 * Math.sin(Math.min(1, a.barPhase * 1.15) * Math.PI * .5)
+  if (a.barPhase > .9) target *= 1 - (a.barPhase - .9) * 6
+  ovT -= a.dt; if (ovT > 0) target = override === 0 ? 1 : override === 1 ? .15 : override === 2 ? .55 : .5 + .3 * Math.sin(a.t * 14)
+  open += (target - open) * Math.min(1, a.dt * 5)
+  ripple *= Math.exp(-a.dt * 3); heart *= Math.exp(-a.dt * 3); rot += a.dt * (.05 + a.mid * .15)
+  sh.draw(a, { uPc: pc, uPd: pd, uPet: pet, uOpen: open, uRip: ripple, uHeart: heart, uRot: rot })
+})
+</script></body></html>

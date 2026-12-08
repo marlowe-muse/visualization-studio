@@ -1,0 +1,21 @@
+{
+ "name": "Ferro Sim · the reference's 10 s, driven only by its own audio (🎤 bass → magnet 1, smaller hits → magnet 2)",
+ "seconds": 10,
+ "fps": 30,
+ "preRoll": 2,
+ "state": {
+  "fsim.on": true,
+  "metronome.bpm": 80,
+  "ferro.trigger": "audio",
+  "ferro.every": 4,
+  "ferro.accentAmt": 0.7,
+  "ferro.magnetX": -0.5,
+  "ferro.magnetY": 0.8,
+  "fsim.holdTime": 0.5,
+  "fsim.m2Strength": 260,
+  "fsim.m2X": 0,
+  "fsim.m2Y": -0.45,
+  "fsim.fluid": 0.15
+ },
+ "events": []
+}

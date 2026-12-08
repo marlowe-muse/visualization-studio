@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ocean of Bodies · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Ocean of Bodies — Eco original (2026-11-05), MIT, sellable.
+   A dance floor seen as a sea: thousands of points of light, each one a body, in perspective to the horizon.
+   The bars are the waves: once per bar a crest rolls from the back of the room to the front (or the other
+   way), lifting every body it passes; each beat sends a smaller swell; the bass raises the whole sea and the
+   highs make the crest foam with sparkle. Pads drop a stone somewhere in the crowd: a ring of raised hands
+   spreads out from it. */
+const meta = { try: 'Each bar rolls one big wave through a sea of light-bodies, each beat a smaller swell; bass lifts the whole sea, highs foam the crest. Pads drop a stone in the crowd and a ring of raised hands spreads out from it.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const stones = []
+const kit = VizKit.create({ slug: 'ocean-of-bodies', title: 'Ocean of Bodies', info: meta,
+  onHit(i, v) { stones.push({ x: ((i % 8) + 0.5) / 8, z: i < 8 ? 0.25 : 0.7, r: 0, v }) } })
+const dirP = kit.param({ id: 'dir', label: 'Wave direction', options: ['Back → front', 'Front → back', 'Side to side'], value: 0 })
+const dens = kit.param({ id: 'dens', label: 'Bodies', min: 24, max: 80, step: 1, value: 46, onChange: () => { grid = null } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let grid = null
+function build() { const n = dens.value | 0, rows = Math.round(n * 0.55); grid = []; for (let r = 0; r < rows; r++) for (let k = 0; k < n; k++) grid.push({ x: (k + Math.random() * 0.8) / n, z: (r + Math.random() * 0.8) / rows, ph: Math.random() * 6.283, h: Math.random() }) }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  if (!grid) build()
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700
+  const horizon = H * 0.3
+  g.globalCompositeOperation = 'source-over'
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#02030c'); bg.addColorStop(0.3, 'hsl(' + (230 + a.high * 40) + ',60%,' + (10 + a.bass * 6) + '%)'); bg.addColorStop(1, '#02020a')
+  g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  for (const s of stones) s.r += a.dt * 0.35
+  while (stones.length && stones[0].r > 1.2) stones.shift()
+  g.globalCompositeOperation = 'lighter'
+  const bp = a.barPhase, beatP = a.phase, mode = dirP.value
+  for (const b of grid) {
+    // z: 0 = front, 1 = horizon
+    const along = mode === 0 ? 1 - b.z : mode === 1 ? b.z : b.x
+    const dBar = ((along - bp) % 1 + 1) % 1, crest = Math.exp(-Math.pow(Math.min(dBar, 1 - dBar) * 7, 2))
+    const swell = 0.35 * Math.exp(-Math.pow((((along * 2 - beatP) % 1 + 1) % 1 - 0.5) * 4, 2))
+    let stone = 0; for (const s of stones) { const d = Math.hypot(b.x - s.x, (b.z - s.z) * 1.5); stone += Math.exp(-Math.pow((d - s.r) * 12, 2)) * s.v * (1 - s.r / 1.2) }
+    const lift = crest * (0.6 + a.bass * 0.8) + swell * a.level + stone + Math.sin(a.t * 1.5 + b.ph) * 0.05 + a.bass * 0.1
+    const persp = 1 / (0.35 + b.z * 2.2)
+    const x = W / 2 + (b.x - 0.5) * W * 1.6 * persp
+    if (x < -10 || x > W + 10) continue
+    const yb = horizon + (H * 0.95 - horizon) * persp / (1 / 0.35)
+    const hgt = (8 + lift * 46) * u * persp
+    const y = yb - hgt
+    const hue = 200 + b.z * 80 + crest * 40 - a.bass * 30 + b.h * 30
+    const light = 35 + lift * 40 + (crest > 0.6 ? a.high * 30 : 0)
+    g.strokeStyle = 'hsla(' + hue + ',85%,' + Math.min(90, light) + '%,' + (0.25 + lift * 0.5) * (1 - b.z * 0.5) + ')'
+    g.lineWidth = Math.max(1, 2.2 * u * persp)
+    g.beginPath(); g.moveTo(x, yb); g.lineTo(x, y); g.stroke()
+    g.fillStyle = 'hsla(' + hue + ',90%,' + Math.min(95, light + 15) + '%,' + Math.min(1, 0.4 + lift) + ')'
+    const r = (1.5 + lift * 2) * u * persp; g.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

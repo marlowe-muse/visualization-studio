@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Voxel Equalizer · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Voxel Equalizer (2026-11-05) — a blocky voxel island whose terrain is the music: columns of whole blocks rise to
+   the level of the spectrum (bass in the middle valley, highs on the outer hills), the land steps forward one row
+   every sixteenth note so the last bars stretch away as hills, with grass, dirt, stone and snow layers, pixel-noise
+   block faces and a lake that fills the low ground. Own code by Eco (MIT) using three.js r187 (MIT). */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'A voxel island built from the music, stepping forward every 16th note: loud bands pile up into snowy peaks, quiet ones sink under the lake. Pads A S D F camera, G–L block themes, ; Q lake level, W–Y quake.', origin: 'Voxel terrain (Minecraft-style) from spectrum history — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const G = 44, N = G * G, MAXH = 16
+const CAMS = [[30, 26, 30], [0, 34, 4], [40, 9, 0], [18, 12, -28]]
+let camI = 0, quake = 0, lake = 2.5
+const kit = VizKit.create({ slug: 'voxel-equalizer', title: 'Voxel Equalizer', info: meta,
+  onHit(i, v) {
+    if (i < 4) camI = i
+    else if (i < 9) U.uTheme.value = i - 4
+    else if (i < 11) { lake = i === 9 ? (lake > 2 ? 1 : 4) : 2.5 }
+    else quake = Math.max(quake, v)
+  },
+  onBeat(n) { flash = n % 4 === 0 ? 1 : 0.5 } })
+let flash = 0
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.1, 300)
+const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0)
+const U = { uTheme: { value: 0 }, uFlash: { value: 0 }, uSun: { value: new THREE.Vector3(0.5, 0.8, 0.3).normalize() } }
+const mat = new THREE.ShaderMaterial({ uniforms: U,
+  vertexShader: `varying vec3 vW; varying vec3 vN; varying float vTop;
+  void main(){ vec4 lp = vec4(position, 1.);
+    #ifdef USE_INSTANCING
+    lp = instanceMatrix * lp; vTop = instanceMatrix[1].y;
+    #endif
+    vN = normal; vec4 w = modelMatrix * lp; vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform float uTheme, uFlash; uniform vec3 uSun; varying vec3 vW; varying vec3 vN; varying float vTop;
+  float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
+  void main(){
+    vec3 n = normalize(vN);
+    float layer = floor(vW.y + 1e-3 - .001 * n.y), fromTop = vTop - layer - 1.;
+    vec3 face = n.y > .5 ? vec3(vW.x, 0., vW.z) : abs(n.x) > .5 ? vec3(0., vW.y, vW.z) : vec3(vW.x, vW.y, 0.);
+    vec3 px = floor(face * 8.); float nz = h(px) * .25 + .75;
+    vec3 grass = vec3(.3, .62, .2), dirt = vec3(.45, .3, .18), stone = vec3(.5, .5, .52), snow = vec3(.95, .97, 1.), sand = vec3(.85, .78, .5);
+    if (uTheme > .5 && uTheme < 1.5) { grass = vec3(.9, .3, .6); dirt = vec3(.3, .1, .4); stone = vec3(.15, .1, .3); snow = vec3(.5, 1., 1.); }
+    if (uTheme > 1.5 && uTheme < 2.5) { grass = vec3(.85, .7, .35); dirt = vec3(.75, .5, .25); stone = vec3(.6, .35, .2); snow = vec3(1., .9, .6); sand = vec3(.9, .8, .5); }
+    if (uTheme > 2.5 && uTheme < 3.5) { grass = vec3(.2, .9, 1.); dirt = vec3(.05, .2, .4); stone = vec3(.05, .07, .15); snow = vec3(1.); }
+    if (uTheme > 3.5) { grass = vec3(.15); dirt = vec3(.08); stone = vec3(.04); snow = vec3(1., .2, .2); }
+    vec3 c = layer > 10. ? snow : layer > 6. ? stone : layer < 3. ? sand : (fromTop < .5 ? (n.y > .5 ? grass : mix(grass, dirt, step(.3, fract(vW.y)))) : dirt);
+    if (layer > 10. && n.y < .5 && fromTop > 1.) c = stone;
+    c *= nz;
+    float lam = .45 + .55 * max(dot(n, uSun), 0.);
+    vec3 g = abs(fract(face) - .5); float edge = smoothstep(.47, .5, max(max(g.x * step(.5, abs(n.y) + abs(n.z)), g.y * step(.5, abs(n.x) + abs(n.z))), g.z * step(.5, abs(n.x) + abs(n.y))));
+    c = c * lam * (1. - edge * .35) + uFlash * .06;
+    float d = length(vW - cameraPosition); c = mix(c, vec3(.55, .7, .9), smoothstep(40., 90., d));
+    gl_FragColor = vec4(c, 1.); }` })
+const cols = new THREE.InstancedMesh(box, mat, N); cols.instanceMatrix.setUsage(THREE.DynamicDrawUsage); cols.frustumCulled = false; scene.add(cols)
+const water = new THREE.Mesh(new THREE.PlaneGeometry(G + 0.2, G + 0.2), new THREE.MeshBasicMaterial({ color: 0x2a70c8, transparent: true, opacity: 0.6, depthWrite: false }))
+water.rotation.x = -Math.PI / 2; scene.add(water)
+const hist = new Float32Array(N), Hgt = new Float32Array(N), m4 = new THREE.Matrix4()
+// seed with gentle hills so the first frame is already an island
+for (let z = 0; z < G; z++) for (let x = 0; x < G; x++) hist[z * G + x] = 0.25 + 0.2 * Math.sin(x * 0.3) * Math.cos(z * 0.25)
+let w = 0, h = 0, lastStep = -1, lakeNow = 2.5
+const camP = new THREE.Vector3(...CAMS[0])
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 65 : 45; camera.updateProjectionMatrix() }
+  const step16 = Math.floor((a.beatCount + a.phase) * 4)
+  if (step16 !== lastStep) {
+    lastStep = step16; hist.copyWithin(G, 0, N - G)
+    const nb = a.freq.length
+    for (let x = 0; x < G; x++) { const k = Math.abs(x - (G - 1) / 2) / (G / 2), f0 = Math.floor(Math.pow(k, 1.7) * nb * 0.5) + 1, f1 = Math.max(f0 + 1, Math.floor(Math.pow(k + 2 / G, 1.7) * nb * 0.5) + 1); let s = 0; for (let j = f0; j < f1 && j < nb; j++) s = Math.max(s, a.freq[j]); hist[x] = s / 255 }
+  }
+  quake *= Math.exp(-a.dt * 2.5); flash *= Math.exp(-a.dt * 5)
+  for (let z = 0; z < G; z++) for (let x = 0; x < G; x++) {
+    const i = z * G + x
+    // light 3×3 smoothing gives rolling hills instead of single spikes
+    let s = hist[i] * 2, c = 2
+    if (x > 0) { s += hist[i - 1]; c++ } if (x < G - 1) { s += hist[i + 1]; c++ } if (z > 0) { s += hist[i - G]; c++ } if (z < G - 1) { s += hist[i + G]; c++ }
+    const edge = Math.max(Math.abs(x - G / 2), Math.abs(z - G / 2)) / (G / 2)
+    let hv = Math.round(1 + Math.pow(s / c, 1.4) * MAXH * (1 - edge * edge * 0.6) + (quake > 0.05 ? Math.sin(x * 1.3 + z + a.t * 20) * quake * 2 : 0))
+    hv = Math.max(1, Math.min(MAXH + 2, hv))
+    if (hv !== Hgt[i] || quake > 0.05) { Hgt[i] = hv; m4.makeScale(1, hv, 1); m4.setPosition(x - (G - 1) / 2, 0, z - (G - 1) / 2); cols.setMatrixAt(i, m4) }
+  }
+  cols.instanceMatrix.needsUpdate = true
+  lakeNow += (lake + a.bass * 0.6 - lakeNow) * Math.min(1, a.dt * 2); water.position.y = lakeNow + 0.02
+  U.uFlash.value = flash
+  camP.lerp(new THREE.Vector3(...CAMS[camI]), Math.min(1, a.dt * 1.5))
+  const o = a.t * 0.06, co = Math.cos(o), so = Math.sin(o)
+  camera.position.set(camP.x * co - camP.z * so, camP.y, camP.x * so + camP.z * co); camera.lookAt(0, 3, 0)
+  renderer.setClearColor(new THREE.Color(0.55, 0.7, 0.9).multiplyScalar(0.85 + flash * 0.1)); renderer.render(scene, camera)
+})
+</script></body></html>

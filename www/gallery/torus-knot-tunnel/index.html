@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Torus Knot Tunnel · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Torus Knot Tunnel (2026-11-05) — flying forever inside the tube of a (p, q) torus knot, so the tunnel keeps
+   banking and corkscrewing but never ends. The spectrum runs along the walls as glowing lanes (angle around the
+   tube = frequency), every beat sends a ring of light racing ahead of you, the speed follows the bass.
+   Pads swap the knot. Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const KNOTS = [[2, 3], [3, 5], [2, 5], [3, 7], [4, 9], [5, 8]]
+const meta = { try: 'Fly inside a torus-knot tube that never ends: the spectrum runs along the walls, every beat races a ring of light ahead. Pads A–H pick the knot, J K L palettes, ; wire/solid, Q–Y boost.', origin: 'Torus-knot tunnel (demoscene tunnel idea on a closed knot) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const PALS = [[0.0, 0.33, 0.67], [0.8, 0.9, 0.1], [0.5, 0.55, 0.7]]
+let boost = 0, ringI = 0, tNow = 0
+const kit = VizKit.create({ slug: 'torus-knot-tunnel', title: 'Torus Knot Tunnel', info: meta,
+  onHit(i, v) {
+    if (i < 6) build(KNOTS[i])
+    else if (i < 9) U.uPal.value.set(...PALS[i - 6])
+    else if (i === 9) U.uWire.value = 1 - U.uWire.value
+    else boost = Math.max(boost, v)
+  },
+  onBeat(n) { ringI = (ringI + 1) % 4; U.uRing.value[ringI].set(u, tNow, n % 4 === 0 ? 1 : 0.6, 0) } })
+const speedP = kit.param({ id: 'speed', label: 'Speed', min: 0.2, max: 3, value: 1 })
+class Knot extends THREE.Curve {
+  constructor(p, q) { super(); this.p = p; this.q = q }
+  getPoint(t, target = new THREE.Vector3()) { const f = t * Math.PI * 2, R = 14, r = 6, c = Math.cos(this.q * f); return target.set((R + r * c) * Math.cos(this.p * f), r * Math.sin(this.q * f), (R + r * c) * Math.sin(this.p * f)) }
+}
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(75, 1, 0.05, 200)
+const specData = new Uint8Array(128), specTex = new THREE.DataTexture(specData, 128, 1, THREE.RedFormat)
+specTex.magFilter = specTex.minFilter = THREE.LinearFilter; specTex.needsUpdate = true
+const U = { uSpec: { value: specTex }, uT: { value: 0 }, uU: { value: 0 }, uPal: { value: new THREE.Vector3(...PALS[0]) }, uWire: { value: 0 }, uBass: { value: 0 }, uLen: { value: 1 },
+  uRing: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, -99, 0, 0)) } }
+const mat = new THREE.ShaderMaterial({ uniforms: U, side: THREE.BackSide,
+  vertexShader: 'varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform sampler2D uSpec; uniform float uT, uU, uWire, uBass, uLen; uniform vec3 uPal; uniform vec4 uRing[4]; varying vec2 vUv; varying vec3 vW;
+  void main(){
+    float along = vUv.x * uLen, ar = abs(fract(vUv.y + .25) * 2. - 1.);   // ar: 0 = floor .. 1 = ceiling, mirrored
+    float s = texture2D(uSpec, vec2(ar * .9 + .05, .5)).r;
+    vec3 pc = .5 + .5 * cos(6.2831 * (uPal + ar * .5 + along * .002 - uT * .03));
+    float lanes = pow(abs(sin(vUv.y * 3.14159 * 24.)), 8.);
+    float rings = smoothstep(.92, 1., abs(sin(along * 1.2)));
+    vec3 c = pc * (lanes * (.08 + s * s * 1.6) + rings * (.12 + uBass * .4)) * (1. - uWire * .5);
+    if (uWire > .5) { vec2 g = abs(fract(vec2(along * .8, vUv.y * 24.)) - .5); c += pc * smoothstep(.45, .5, max(g.x, g.y)) * .8; }
+    for (int j = 0; j < 4; j++) { float ahead = (fract(vUv.x - uRing[j].x + .5) - .5) * uLen, front = (uT - uRing[j].y) * 40.;
+      c += vec3(1.) * mix(pc, vec3(1.), .4) * uRing[j].z * exp(-abs(ahead - front) * 1.5) * exp(-(uT - uRing[j].y) * 1.2); }
+    float d = length(vW - cameraPosition); c *= exp(-d * .035);
+    gl_FragColor = vec4(c, 1.); }` })
+let tube = null, curve = null, normals = null, SEG = 1400
+function build(k) {
+  if (tube) { scene.remove(tube); tube.geometry.dispose() }
+  curve = new Knot(k[0], k[1]); const g = new THREE.TubeGeometry(curve, SEG, 1.6, 24, true)
+  normals = g.normals; tube = new THREE.Mesh(g, mat); tube.frustumCulled = false; scene.add(tube)
+  U.uLen.value = curve.getLength(); kit.notice('Knot ' + k[0] + ',' + k[1])
+}
+build(KNOTS[0])
+let w = 0, h = 0, u = 0
+const P = new THREE.Vector3(), L = new THREE.Vector3(), N = new THREE.Vector3()
+kit.loop(a => {
+  tNow = a.t
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 90 : 75; camera.updateProjectionMatrix() }
+  const nb = a.freq.length
+  for (let i = 0; i < 128; i++) specData[i] = a.freq[Math.min(nb - 1, Math.floor(Math.pow(i / 128, 2) * nb * 0.6) + 1)]
+  specTex.needsUpdate = true
+  boost *= Math.exp(-a.dt * 1.5)
+  u = (u + a.dt * speedP.value * (9 + a.bass * 6) * (1 + boost * 2) / U.uLen.value) % 1
+  curve.getPointAt(u, P); curve.getPointAt((u + 0.004) % 1, L)
+  const ni = Math.floor(u * SEG) % SEG; N.copy(normals[ni]).lerp(normals[(ni + 1) % SEG], u * SEG - Math.floor(u * SEG)).normalize()
+  camera.position.copy(P); camera.up.copy(N); camera.lookAt(L)
+  U.uT.value = a.t; U.uU.value = u; U.uBass.value = a.bass
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

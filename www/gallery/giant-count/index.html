@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Giant Count · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Giant Count — Eco original (2026-11-05), MIT, sellable. Built for the dance floor with the phone propped up
+   3 m away: one HUGE count, 1-2-3-4, punching in on every beat at the BPM, so you can stay on the beat with
+   your eyes half shut. The colour is the bar's energy (deep blue when calm → violet → hot red when it is
+   loud), "1" is always the brightest, and four big dots underneath show where you are in the bar; a thin
+   ring counts the 8-bar phrase. Pads 1–4 say "this beat is 1 / 2 / 3 / 4" (shift the count to the music's
+   downbeat); the other pads flash the screen. */
+const meta = { try: 'Prop the phone up and dance: a huge 1-2-3-4 punches in on every beat (colour = the bar\'s energy, 1 brightest), dots show the bar, a ring counts 8-bar phrases. If the 1 is off, hit A/S/D/F on the beat that should be 1/2/3/4.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+let offset = 0, flash = 0, curBeat = 0, energy = 0.4
+const kit = VizKit.create({ slug: 'giant-count', title: 'Giant Count', info: meta,
+  onHit(i, v) { if (i < 4) { const nearest = curBeatPos < 0.5 ? curBeatN : curBeatN + 1; offset = ((i - nearest) % 4 + 4) % 4; kit.notice('this is ' + (i + 1)) } else flash = Math.max(flash, v) } })
+let curBeatN = 0, curBeatPos = 0
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H)
+  curBeatN = a.beatCount; curBeatPos = a.phase
+  const n = ((a.beatCount + offset) % 4 + 4) % 4
+  energy += (a.level - energy) * Math.min(1, a.dt / 2)
+  flash *= Math.exp(-a.dt * 5)
+  const hue = 230 - energy * 230 * 1.0 + (energy > 0.8 ? -10 : 0), punch = Math.pow(1 - a.phase, 3)
+  const L = 6 + punch * (n === 0 ? 14 : 8) + flash * 30
+  g.fillStyle = 'hsl(' + hue + ',70%,' + L + '%)'; g.fillRect(0, 0, W, H)
+  // the number
+  const size = M * (0.62 + punch * 0.12) * (n === 0 ? 1.1 : 1)
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 ' + Math.round(size) + 'px system-ui, -apple-system, sans-serif'
+  g.fillStyle = 'hsla(' + (hue + 20) + ',100%,' + (n === 0 ? 92 : 80) + '%,' + (0.55 + punch * 0.45) + ')'
+  g.shadowColor = 'hsla(' + hue + ',100%,60%,0.9)'; g.shadowBlur = M * 0.05 * punch
+  g.fillText(String(n + 1), W / 2, H * 0.44)
+  g.shadowBlur = 0
+  // bar dots
+  for (let k = 0; k < 4; k++) { const x = W / 2 + (k - 1.5) * M * 0.17, y = H * 0.84, on = k === n; g.fillStyle = on ? 'hsla(' + hue + ',100%,85%,1)' : k < n ? 'hsla(' + hue + ',60%,60%,0.6)' : 'rgba(255,255,255,0.18)'; g.beginPath(); g.arc(x, y, M * (on ? 0.045 : 0.028), 0, 6.283); g.fill() }
+  // 8-bar phrase ring
+  const bar8 = (((a.bar + Math.floor((a.beatCount % 4 + offset) / 4)) % 8) + 8) % 8, prog = (bar8 + (n + a.phase) / 4) / 8
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = M * 0.012; g.beginPath(); g.arc(W / 2, H * 0.44, M * 0.46, 0, 6.283); g.stroke()
+  g.strokeStyle = 'hsla(' + hue + ',100%,80%,0.7)'; g.beginPath(); g.arc(W / 2, H * 0.44, M * 0.46, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); g.stroke()
+})
+</script></body></html>

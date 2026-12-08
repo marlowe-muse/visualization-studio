@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Duet Mirror · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Duet Mirror — Eco original (2026-11-05), MIT, sellable.
+   Two dancers of light, rose and teal, facing each other across a seam. The leader improvises a new phrase
+   every bar (a move vocabulary seeded per bar, bigger with the bass, sharper with onsets); the partner
+   answers in one of four relationships: MIRROR (in sync, mirror image), ECHO (the same move one beat
+   later), ANSWER (they take turns, a bar each, call and response) and UNISON (same side, same move).
+   Their hands leave light trails; where the trails cross between them the seam glows.
+   Pads 1–4 choose the relationship, 5 swaps who leads, the rest make both leap. */
+const meta = { try: 'Two dancers of light answering each other on the beat. Pads A mirror, S echo (one beat late), D answer (take turns by the bar), F unison; G swaps the leader; the rest make both leap.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const MODES = ['mirror', 'echo', 'answer', 'unison']
+let mode = 0, lead = 0, leap = 0
+const kit = VizKit.create({ slug: 'duet-mirror', title: 'Duet Mirror', info: meta,
+  onHit(i, v) { if (i < 4) { mode = i; kit.notice(MODES[i]) } else if (i === 4) { lead = 1 - lead; kit.notice((lead ? 'teal' : 'rose') + ' leads') } else leap = Math.max(leap, v) },
+  onBeat(n) { if (n % 32 === 31 && !touched) mode = (mode + 1) % 4 } })
+let touched = false
+const c = document.getElementById('c'), g = c.getContext('2d')
+const hist = []                                     // leader poses by time, for the echo
+const trails = [[[], []], [[], []]]
+function rnd(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s) }
+// a pose: angles from straight down for upper/lower arms + legs, hip sway, lift; seeded by the bar
+function pose(b, E, sharp) {
+  const bar = Math.floor(b / 4), ph = b % 4, beat = ph % 1
+  const r = k => rnd(bar * 13 + k)
+  const curve = sharp > 0.5 ? (beat < 0.25 ? beat * 4 : 1) : 0.5 - 0.5 * Math.cos(beat * Math.PI)
+  const s = Math.sin((ph + beat * 0) * Math.PI / 2 + r(1) * 6)
+  const k1 = Math.floor(ph) % 2 ? curve : 1 - curve
+  return {
+    aU: 0.4 + (r(2) * 2.4 * k1 + r(3) * 0.6) * E, aL: (r(4) - 0.3) * 2 * k1,
+    bU: 0.4 + (r(5) * 2.4 * (1 - k1) + r(6) * 0.6) * E, bL: (r(7) - 0.3) * 2 * (1 - k1),
+    sway: s * 0.2 * E, lift: Math.pow(1 - beat, 2) * 0.05 * E, step: (Math.floor(ph) % 2 ? 1 : -1) * 0.25 * r(8) * E
+  }
+}
+function draw(P, cx, base, S, face, hue, k, a) {
+  const hip = [cx + P.sway * S * 0.6, base - S * (0.48 + P.lift)], sh = [hip[0] + P.sway * S * 0.3, hip[1] - S * 0.42]
+  const limb = (o, u1, l1, side, L) => { const e = [o[0] + side * Math.sin(u1) * L, o[1] + Math.cos(u1) * L]; const f = [e[0] + side * Math.sin(u1 + l1) * L, e[1] + Math.cos(u1 + l1) * L]; return [e, f] }
+  const [ea, ha] = limb(sh, P.aU, P.aL, -face, S * 0.24), [eb, hb] = limb(sh, P.bU, P.bL, face, S * 0.24)
+  const [ka, fa] = limb(hip, 0.15 + P.step, -0.2, -face, S * 0.25), [kb, fb] = limb(hip, 0.15 - P.step, -0.2, face, S * 0.25)
+  g.strokeStyle = 'hsla(' + hue + ',85%,' + (55 + a.level * 20) + '%,1)'; g.lineWidth = S * 0.06; g.lineCap = 'round'; g.lineJoin = 'round'
+  g.beginPath(); g.moveTo(hip[0], hip[1]); g.lineTo(sh[0], sh[1])
+  for (const [o, e, f] of [[sh, ea, ha], [sh, eb, hb], [hip, ka, fa], [hip, kb, fb]]) { g.moveTo(o[0], o[1]); g.lineTo(e[0], e[1]); g.lineTo(f[0], f[1]) }
+  g.stroke(); g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(sh[0] + P.sway * S * 0.1, sh[1] - S * 0.11, S * 0.08, 0, 6.283); g.fill()
+  return [ha, hb]
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  if (a.hits.some(h => h.i < 4)) touched = true
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700
+  leap *= Math.exp(-a.dt * 3)
+  const b = a.beatCount + a.phase, E = 0.45 + a.bass * 0.8, sharp = a.onsetStrength
+  const Pl = pose(b, E, sharp); Pl.lift += leap * 0.25
+  hist.push({ b, P: Pl }); while (hist.length && hist[0].b < b - 1.2) hist.shift()
+  let Pf
+  if (mode === 1) { const t = hist.find(h => h.b >= b - 1) || hist[0]; Pf = t.P }
+  else if (mode === 2) { const bar = Math.floor(b / 4); Pf = bar % 2 ? Pl : pose(b - 4, E * 0.4, 0); if (bar % 2) { Pl.aU *= 0.3; Pl.bU *= 0.3; Pl.sway *= 0.3 } }
+  else Pf = Pl
+  Pf = { ...Pf, lift: (Pf.lift || 0) + (Pf === Pl ? 0 : leap * 0.25) }   // copy: never mutate a stored echo pose
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(5,3,10,0.28)'; g.fillRect(0, 0, W, H)
+  // floor + seam
+  const base = H * 0.82, S = Math.min(H * 0.55, W * 0.32)
+  g.globalCompositeOperation = 'lighter'
+  const seam = g.createLinearGradient(W / 2 - 30 * u, 0, W / 2 + 30 * u, 0)
+  seam.addColorStop(0, 'rgba(0,0,0,0)'); seam.addColorStop(0.5, 'rgba(255,240,250,' + (0.04 + Math.pow(1 - a.phase, 3) * 0.12) + ')'); seam.addColorStop(1, 'rgba(0,0,0,0)')
+  g.fillStyle = seam; g.fillRect(W / 2 - 30 * u, 0, 60 * u, H)
+  const hues = [335, 175], xs = [W * 0.32, W * 0.68]
+  const P = lead === 0 ? [Pl, Pf] : [Pf, Pl]
+  for (let k = 0; k < 2; k++) {
+    // mirror: the right dancer faces left (face = -1); unison: both face the same way
+    const face = mode === 3 ? 1 : (k ? -1 : 1)
+    const hands = draw(P[k], xs[k], base, S, face, hues[k], k, a)
+    for (let h = 0; h < 2; h++) { const tr = trails[k][h]; tr.push(hands[h]); if (tr.length > 40) tr.shift(); g.strokeStyle = 'hsla(' + hues[k] + ',100%,70%,0.35)'; g.lineWidth = 3 * u; g.beginPath(); tr.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke() }
+  }
+  g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(W * 0.1, base + 2 * u, W * 0.8, 2 * u)
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = Math.round(12 * u + 6) + 'px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(MODES[mode], W / 2, base + 26 * u)
+})
+</script></body></html>

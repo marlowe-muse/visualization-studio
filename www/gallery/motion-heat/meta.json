@@ -1,0 +1,17 @@
+{
+ "name": "Motion Heat",
+ "category": "original",
+ "origin": "Eco original",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 📷 and dance: a thermal-camera look where movement is heat; moving pixels glow hot in an ironbow palette and slowly cool, bass turns the heat up, beats warm what is hot, a crosshair HUD hunts your hottest move. No camera: the synthetic dancer heats the frame. Pads 1–4 palettes, 5 freeze, 6 HUD, 7–8 cooling.",
+ "tags": [
+  "camera",
+  "thermal",
+  "motion",
+  "frame-difference",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

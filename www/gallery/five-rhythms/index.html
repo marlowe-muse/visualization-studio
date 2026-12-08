@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Five Rhythms · Visualizer Lab Gallery</title>
+<style>
+#rh { position: fixed; left: 12px; top: calc(env(safe-area-inset-top) + 54px); z-index: 10; font: 600 12px/1.4 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #fffa; pointer-events: none; }
+#rh small { display: block; letter-spacing: .05em; text-transform: none; font-weight: 400; color: #fff6; }
+body.vk-full #rh, body.vk-shot #rh { display: none; }
+</style></head>
+<body><canvas id="c"></canvas><div id="rh"><span id="rhName">flowing</span><small id="rhWhy"></small></div>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Five Rhythms — Eco original (2026-11-05), MIT, sellable. Inspired by the shape of Gabrielle Roth's
+   5Rhythms wave (flowing → staccato → chaos → lyrical → stillness); no code or material from 5Rhythms.
+   The page listens to the music's character live — onset density, spectral flux, spectral centroid, raw
+   loudness — scores each rhythm, and cross-fades between five visual languages:
+   flowing = long silk curves circling · staccato = hard-edged shapes snapping on onsets · chaos = a
+   flung, shaking swarm · lyrical = light petals rising and looping · stillness = one breathing light.
+   Pads 1–5 hold a rhythm for 8 bars; the rest throw a burst in the current language. */
+const meta = { try: 'Dance a wave and watch it read the music: smooth music flows, punchy beats go staccato, dense loud passages go to chaos, light airy music turns lyrical, quiet goes still (label top-left). Pads A–G hold a rhythm for 8 bars.', origin: 'Eco original (inspired by the 5Rhythms wave of Gabrielle Roth)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const RH = ['flowing', 'staccato', 'chaos', 'lyrical', 'stillness']
+const w = [1, 0, 0, 0, 0]
+let hold = -1, holdBars = 0, lastBar = -1, cur = 0, curT = 0, burst = 0
+const kit = VizKit.create({ slug: 'five-rhythms', title: 'Five Rhythms', info: meta,
+  onHit(i, v) { if (i < 5) { hold = i; holdBars = 8; kit.notice(RH[i] + ' · 8 bars') } else burst = Math.max(burst, v) } })
+const sens = kit.param({ id: 'sens', label: 'Change speed', min: 0.3, max: 3, value: 1 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const nameEl = document.getElementById('rhName'), whyEl = document.getElementById('rhWhy')
+const P = []; for (let i = 0; i < 260; i++) P.push({ x: Math.random(), y: Math.random(), vx: 0, vy: 0, h: Math.random(), s: Math.random() })
+const shapes = []
+let dens = 0, flux = 0, cent = 0.3, loud = 0.5, peakRef = 0.05, sharp = 0
+const prevF = new Float32Array(1024)
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, dt = a.dt
+  // ---- features ----
+  let s = 0; for (let i = 0; i < a.wave.length; i += 4) s += a.wave[i] * a.wave[i]
+  const rms = Math.sqrt(s / (a.wave.length / 4)); peakRef = Math.max(rms, peakRef * Math.exp(-dt / 120), 0.02)
+  let fx = 0, cs = 0, cm = 0
+  for (let i = 1; i < 600; i++) { const v = a.freq[i] / 255; const d = v - prevF[i]; if (d > 0) fx += d; prevF[i] = v; cs += v * i; cm += v }
+  const k4 = Math.min(1, dt / 3)
+  dens += ((a.onset ? 1 / dt : 0) - dens) * Math.min(1, dt / 4)
+  flux += (fx / 40 - flux) * k4
+  cent += ((cm ? cs / cm / 250 : 0.3) - cent) * k4
+  loud += (rms / peakRef - loud) * k4
+  if (a.onset) sharp += (a.onsetStrength - sharp) * 0.2
+  // ---- scores ----
+  const sc = [
+    (1 - Math.min(1, dens / 3)) * (1 - Math.min(1, cent * 1.2)) * (0.3 + loud),                  // flowing
+    Math.min(1, dens / 3) * Math.min(1, sharp * 1.4) * (1 - Math.min(1, flux)) * 1.4,             // staccato
+    Math.min(1, dens / 5) * Math.min(1, flux * 1.2) * loud * 1.6,                                 // chaos
+    (1 - Math.min(1, dens / 4)) * Math.min(1, cent * 1.4) * (0.4 + loud * 0.6) * 1.1,             // lyrical
+    loud < 0.2 || a.source === 'none' ? 2 : 0.05]                                                 // stillness
+  if (a.bar !== lastBar) { lastBar = a.bar; if (holdBars > 0 && --holdBars === 0) hold = -1 }
+  let best = 0; for (let i = 1; i < 5; i++) if (sc[i] > sc[best]) best = i
+  curT += dt
+  if (hold >= 0) cur = hold
+  else if (best !== cur && curT > 4 / sens.value && sc[best] > sc[cur] * 1.15) { cur = best; curT = 0 }
+  for (let i = 0; i < 5; i++) w[i] += ((i === cur ? 1 : 0) - w[i]) * Math.min(1, dt * 0.8 * sens.value)
+  nameEl.textContent = RH[cur] + (hold >= 0 ? ' · held' : '')
+  whyEl.textContent = 'onsets ' + dens.toFixed(1) + '/s · flux ' + flux.toFixed(2) + ' · bright ' + cent.toFixed(2) + ' · loud ' + loud.toFixed(2)
+  burst *= Math.exp(-dt * 3)
+  // ---- draw ----
+  const bgL = 3 + w[2] * 4 + w[1] * 2
+  g.globalCompositeOperation = 'source-over'
+  g.fillStyle = 'rgba(' + (4 + w[2] * 14 | 0) + ',' + (bgL | 0) + ',' + (10 + w[0] * 8 | 0) + ',' + (0.12 + w[1] * 0.5 + w[2] * 0.25) + ')'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  const cx = W / 2, cy = H / 2, T = a.t
+  // flowing: silk curves circling
+  if (w[0] > 0.02) {
+    g.lineWidth = 2 * u; g.lineCap = 'round'
+    for (let k = 0; k < 7; k++) {
+      g.strokeStyle = 'hsla(' + (190 + k * 12 + a.mid * 40) + ',80%,60%,' + w[0] * 0.35 + ')'; g.beginPath()
+      for (let j = 0; j <= 80; j++) {
+        const t = j / 80, an = t * 6.283 + T * 0.3 + k * 0.4, r = M * (0.18 + k * 0.035) * (1 + 0.25 * Math.sin(t * 6.283 * 3 + T * 0.7 + k) * (0.5 + a.bass))
+        const x = cx + Math.cos(an) * r * 1.3, y = cy + Math.sin(an) * r; j ? g.lineTo(x, y) : g.moveTo(x, y)
+      }
+      g.stroke()
+    }
+  }
+  // staccato: shapes snap in on onsets
+  if (a.onset || a.beat || burst > 0.5) if (shapes.length < 40) shapes.push({ x: Math.round(Math.random() * 8) / 8, y: Math.round(Math.random() * 6) / 6, s: 0.04 + Math.random() * 0.1, k: (Math.random() * 3) | 0, life: 1, h: Math.random() * 60 })
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const S = shapes[i]; S.life -= dt * 3; if (S.life <= 0) { shapes.splice(i, 1); continue }
+    if (w[1] < 0.02) continue
+    const x = S.x * W, y = S.y * H, r = S.s * M * (S.life > 0.8 ? 1.2 : 1)
+    g.fillStyle = 'hsla(' + (S.h + 20) + ',100%,' + (50 + S.life * 30) + '%,' + w[1] * S.life * 0.8 + ')'
+    g.beginPath()
+    if (S.k === 0) g.rect(x - r, y - r, r * 2, r * 2); else if (S.k === 1) { g.moveTo(x, y - r); g.lineTo(x + r, y + r); g.lineTo(x - r, y + r) } else g.rect(x - r * 2, y - r * 0.15, r * 4, r * 0.3)
+    g.fill()
+  }
+  // chaos + lyrical + stillness share the particles
+  const shake = w[2] * (6 + a.bass * 20) * u
+  for (const p of P) {
+    // chaos: flung swarm; lyrical: rising loops; stillness: drift to a slow orbit
+    const ax = (Math.random() - 0.5) * 3 * w[2] * (1 + a.bass * 2) + Math.cos(T * 2 + p.s * 9) * 0.15 * w[3] - (p.x - 0.5) * 0.4 * w[4]
+    const ay = (Math.random() - 0.5) * 3 * w[2] * (1 + a.bass * 2) - 0.35 * w[3] * (0.5 + a.high) - (p.y - 0.5) * 0.4 * w[4]
+    p.vx = (p.vx + ax * dt) * Math.pow(0.4, dt); p.vy = (p.vy + ay * dt) * Math.pow(0.4, dt)
+    if (burst > 0.3) { p.vx += (p.x - 0.5) * burst * 0.08; p.vy += (p.y - 0.5) * burst * 0.08 }
+    p.x += p.vx * dt; p.y += p.vy * dt
+    if (p.x < -0.05) p.x += 1.1; if (p.x > 1.05) p.x -= 1.1; if (p.y < -0.05) p.y += 1.1; if (p.y > 1.05) p.y -= 1.1
+    const x = p.x * W + (Math.random() - 0.5) * shake, y = p.y * H + (Math.random() - 0.5) * shake
+    if (w[2] > 0.02) { g.fillStyle = 'hsla(' + (p.h * 360 + T * 200) % 360 + ',100%,60%,' + w[2] * 0.8 + ')'; g.fillRect(x, y, 3 * u, 3 * u) }
+    if (w[3] > 0.02) { g.fillStyle = 'hsla(' + (300 + p.h * 80) + ',80%,75%,' + w[3] * 0.5 + ')'; g.beginPath(); g.ellipse(x, y, 5 * u * (0.5 + p.s), 2 * u, T * 2 + p.s * 6, 0, 6.283); g.fill() }
+  }
+  if (w[4] > 0.02) {
+    const br = 0.5 + 0.5 * Math.sin(T * 6.283 / 8)
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, M * (0.12 + br * 0.1))
+    gr.addColorStop(0, 'rgba(255,240,220,' + w[4] * 0.6 + ')'); gr.addColorStop(1, 'rgba(255,200,160,0)')
+    g.fillStyle = gr; g.fillRect(0, 0, W, H)
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Liquid Chrome · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Liquid Chrome — Eco original, 2026-11-05, MIT.
+   A sheet of liquid metal: the surface is a warped sum of waves that the bass deepens, every beat drops a ring
+   ripple from the centre, the spectrum is reflected in the studio lights above, highs add fine chop.
+   Pads 1–4 metals (chrome / gold / oil-slick / neon), 5–8 surfaces (waves / ripples / swirl / mercury drops),
+   9–16 drop ripples where the pad points. */
+const info = { try: 'Liquid metal that ripples on the kick: each beat drops a ring, the reflected lights are the spectrum. A S D F metal, G H J K surface, the rest drop ripples.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const METALS = [[[.9, .92, 1], [.2, .25, .35], [0, 0, 0]], [[1, .8, .35], [.35, .2, .05], [0, 0, 0]], [[.8, .8, .9], [.1, .1, .15], [1, 0, 0]], [[.3, 1, .9], [.4, .05, .5], [0, 1, 0]]]
+let m = METALS[0].map(c => c.slice()), palI = 0, mode = 0, kick = 0, beatT = 9, drop = [0, 0, -9], tt = 0
+const kit = VizKit.create({ slug: 'liquid-chrome', title: 'Liquid Chrome', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else { const a = (i - 8) / 8 * 6.2832; drop = [Math.cos(a) * 0.5, Math.sin(a) * 0.35, nowT] }
+} })
+let nowT = 0
+const depth = kit.param({ id: 'depth', label: 'Wave depth', min: 0, max: 2, value: 1 })
+const UNI = 'uniform float uKick,uBeatT,uMode,uT,uNow,uDepth;uniform vec3 uHi,uLo,uFx,uDrop;'
+const FRAG = `
+float spec(float x){return texture2D(iSpectrum,vec2(clamp(x,0.,1.)*.7+.01,.25)).r;}
+float H(vec2 p){
+  float t=uT, h=0.;
+  if(uMode<.5){
+    vec2 q=p+.3*vec2(sin(p.y*2.+t),cos(p.x*2.-t*.8));
+    h=sin(q.x*3.+t)*.5+sin(q.y*4.-t*1.2)*.35+sin((q.x+q.y)*6.+t*1.7)*.15;
+  } else if(uMode<1.5){
+    float r=length(p); h=sin(r*14.-t*4.)*.4/(1.+r*2.)+sin(p.x*5.+t)*.15;
+  } else if(uMode<2.5){
+    float r=length(p),a=atan(p.y,p.x); h=sin(a*5.+r*8.-t*2.)*.4*smoothstep(0.,.4,r)+sin(r*3.-t)*.2;
+  } else {
+    h=0.; for(int i=0;i<5;i++){ float fi=float(i); vec2 c=.6*vec2(sin(t*.5+fi*2.1),cos(t*.37+fi*1.3)); h+=.12/(dot(p-c,p-c)+.08);} h=min(h,2.)*.5;
+  }
+  h*=.6+iBass*.8*uDepth;
+  float r0=length(p); h+=sin(r0*20.-uBeatT*14.)*exp(-uBeatT*2.5)*exp(-r0*1.5)*.35*(1.+iBass);
+  float d1=length(p-uDrop.xy),e=uNow-uDrop.z; h+=sin(d1*24.-e*16.)*exp(-e*2.)*exp(-d1*2.)*.4;
+  h+=iHigh*.04*sin(p.x*40.+t*5.)*sin(p.y*37.-t*4.);
+  return h;
+}
+vec3 env(vec3 r){
+  // a ceiling of studio light strips seen in the mirror: c = where the reflected ray hits the ceiling
+  vec2 c=r.xy/max(r.z,.05);
+  vec3 col=mix(uLo,uHi*.6,smoothstep(1.5,-.5,length(c)));
+  float s=spec(fract(abs(c.x)*.6));
+  float strip=smoothstep(.08+s*.12,0.,abs(fract(c.y*2.2+uT*.05)-.5))*(.3+s*2.);
+  col+=uHi*strip;
+  col+=vec3(1.)*exp(-dot(c,c)*6.)*(.6+uKick*1.5);
+  return col;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec2 p=uv*1.6;
+  float e=.01, h=H(p);
+  vec3 n=normalize(vec3(-(H(p+vec2(e,0))-h)/e*.25,-(H(p+vec2(0,e))-h)/e*.25,1.));
+  vec3 rd=normalize(vec3(uv*.5,-1.));
+  vec3 r=reflect(rd,n);
+  vec3 col=env(r);
+  float fr=pow(1.-n.z,2.);
+  if(uFx.x>.5) col*=.6+.6*cos(6.28318*(h*1.5+fr*3.+vec3(0,.33,.67)));
+  if(uFx.y>.5) col=mix(col,col*col*3.,.5);
+  col+=uHi*fr*.5;
+  col*=.9+uKick*.25;
+  col+=iHit*.08;
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  nowT = a.t
+  const k = Math.min(1, a.dt * 3), P = METALS[palI]
+  for (let q = 0; q < 2; q++) for (let j = 0; j < 3; j++) m[q][j] += (P[q][j] - m[q][j]) * k
+  if (a.beat) { kick = 1; beatT = 0 } kick *= Math.exp(-a.dt * 5); beatT += a.dt
+  tt += a.dt * (0.6 + a.mid * 0.8)
+  sh.draw(a, { uKick: kick, uBeatT: beatT, uMode: mode, uT: tt, uNow: a.t, uDepth: depth.value, uHi: m[0], uLo: m[1], uFx: P[2], uDrop: drop })
+})
+</script></body></html>

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Onset Lightning · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Onset Lightning — Eco original, 2026-11-05, MIT.
+   A storm that strikes on the music: every detected onset (a sudden jump in the spectrum — kicks, snares, claps)
+   throws a forked bolt whose brightness is the onset strength; the clouds glow from inside with the bass and
+   flash with each strike. Pads 1–4 palettes (white / violet / toxic / red), 5–8 scenes (storm / plasma ball /
+   neon rain / mirror), 9–16 strike where the pad points. */
+const info = { try: 'Every onset in the music (kick, snare, clap) throws a lightning bolt; the clouds glow with the bass. A S D F colour, G H J K scene (storm, plasma ball, neon, mirror), L ; Q W E R T Y strike on demand.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[.75, .85, 1], [.75, .45, 1], [.45, 1, .5], [1, .35, .3]]
+let col = PALS[0].slice(), palI = 0, mode = 0, flash = 0, tt = 0
+const B = new Float32Array(16), N = 4; let bi = 0; for (let i = 0; i < N; i++) B[i * 4 + 3] = 99
+function strike(x, power) { const j = bi++ % N; B[j * 4] = x; B[j * 4 + 1] = x + (Math.random() - 0.5) * 0.6; B[j * 4 + 2] = Math.random() * 100; B[j * 4 + 3] = 0; flash = Math.min(1.5, flash + power) }
+const kit = VizKit.create({ slug: 'onset-lightning', title: 'Onset Lightning', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mode = i - 4
+  else strike(((i - 8) / 7 - 0.5) * 1.4, v)
+} })
+const sens = kit.param({ id: 'sens', label: 'Strike on', options: ['Every onset', 'Strong onsets', 'Beats only'], value: 0 })
+const UNI = 'uniform float uB[16];uniform float uFlash,uMode,uT;uniform vec3 uCol;'
+const FRAG = `
+float hash(float n){return fract(sin(n)*43758.5453);}
+float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(hash(i),hash(i+1.),f)*2.-1.;}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash2(i),hash2(i+vec2(1,0)),f.x),mix(hash2(i+vec2(0,1)),hash2(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*vn(p);p*=2.1;a*=.5;}return s;}
+float jag(float s,float seed){return n1(s*6.+seed)*.6+n1(s*17.+seed*2.)*.3+n1(s*45.+seed*3.)*.12;}
+float bolt(vec2 uv,float x0,float x1,float seed,float age){
+  if(age>1.5) return 0.;
+  float s=clamp((.62-uv.y)/1.25,0.,1.);
+  float cx=mix(x0,x1,s)+jag(s,seed)*.12*s;
+  float d=abs(uv.x-cx);
+  float bs=clamp((s-.35)/.65,0.,1.);
+  float bx=cx+bs*bs*(.35*(hash(seed)-.5)*2.)+jag(s,seed+7.)*.06*bs;
+  float db=abs(uv.x-bx)+ (bs<=0.?1.:0.);
+  float lim=smoothstep(1.,.95,s)*step(-.65,uv.y);
+  float I=exp(-age*5.)*(.6+.4*step(.5,hash(floor(age*40.)+seed)));
+  return I*lim*(.0025/(d+.0025)+.0012/(db+.002)*.6*smoothstep(.0,.2,bs)*(1.-bs*.5));
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  if(uMode>2.5) uv.x=abs(uv.x);
+  vec2 bu=uv;
+  if(uMode>.5&&uMode<1.5){ float r=length(uv),a=atan(uv.y,uv.x); bu=vec2(a*.2,.62-r*1.6); }
+  float L=0.;
+  for(int i=0;i<4;i++) L+=bolt(bu,uB[i*4],uB[i*4+1],uB[i*4+2],uB[i*4+3]);
+  vec3 c;
+  if(uMode>1.5&&uMode<2.5){
+    float rain=step(.97,hash2(floor(vec2(uv.x*80.,uv.y*6.+uT*8.+hash(floor(uv.x*80.))*10.))));
+    c=uCol*rain*(.15+iHigh*.5)+uCol*.04;
+  } else {
+    float cl=fbm(uv*2.5+vec2(uT*.1,0.));
+    float cl2=fbm(uv*5.-vec2(uT*.07,uT*.03));
+    c=vec3(.05,.06,.09)*cl+uCol*pow(cl*cl2,2.)*(.25+iBass*.9+uFlash*2.5);
+    if(uMode>.5&&uMode<1.5){ float r=length(uv); c=c*.3+uCol*exp(-r*6.)*(.4+iBass)+uCol*smoothstep(.012,0.,abs(r-.62))*.6; }
+  }
+  c+=uCol*L*1.4+vec3(1.)*L*L*.4;
+  c+=uCol*uFlash*.18;
+  c+=iHit*.03;
+  o=vec4(1.-exp(-c*1.5),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 4), P = PALS[palI]
+  for (let j = 0; j < 3; j++) col[j] += (P[j] - col[j]) * k
+  const s = sens.value
+  if ((s === 0 && a.onset) || (s === 1 && a.onset && a.onsetStrength > 0.8) || (s === 2 && a.beat)) strike((Math.random() - 0.5) * 1.3, 0.4 + Math.min(1, a.onsetStrength * 0.5))
+  for (let i = 0; i < N; i++) B[i * 4 + 3] += a.dt
+  flash *= Math.exp(-a.dt * 7)
+  tt += a.dt * (0.4 + a.mid)
+  sh.draw(a, { uB: B, uFlash: flash, uMode: mode, uT: tt, uCol: col })
+})
+</script></body></html>

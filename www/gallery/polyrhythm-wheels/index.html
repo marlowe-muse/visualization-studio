@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Polyrhythm Wheels · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05, MIT): concentric wheels that each divide one bar at the lab BPM into a different
+   number of pulses (2, 3, 4, 5, 6, 7, 8 …). A dot runs round every wheel; each time it crosses one of its
+   pulse marks the mark flashes, and when several wheels hit together (a convergence) a ring of light goes out.
+   The room's onsets flash the wheel whose grid they fall closest to — so you can see whether the music is in
+   threes or fours. Pads 1–16 switch a wheel of 1…16 pulses on/off; dance a 3-against-4. */
+const meta = { try: 'Each wheel splits the bar into N pulses; when they line up a ring flies out. Pads toggle the 1–16 pulse wheels — try 3 against 4 (D + F).', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+const on = new Set([3, 4, 5, 7]), flash = new Float32Array(17), rings = []
+const kit = VizKit.create({ slug: 'polyrhythm-wheels', title: 'Polyrhythm Wheels', info: meta, onHit(i) { const n = i + 1; if (on.has(n)) on.delete(n); else on.add(n) } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let lastPos = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5); const W = c.width, H = c.height, S = Math.min(W, H)
+  g.fillStyle = 'rgba(3,3,9,.32)'; g.fillRect(0, 0, W, H)
+  const pos = a.barPhase, ws = [...on].sort((x, y) => x - y), R0 = S * 0.08, R1 = S * 0.46
+  let hits = 0
+  ws.forEach((n, k) => {
+    const prev = Math.floor(lastPos * n), now = Math.floor(pos * n)
+    if (now !== prev || (pos < lastPos)) { flash[n] = 1; hits++ }
+    if (a.onset) { const d = Math.abs(pos * n - Math.round(pos * n)); if (d < 0.12) flash[n] = Math.max(flash[n], 0.6 + a.onsetStrength * 0.2) }
+  })
+  if (hits >= 2) rings.push({ r: R0, a: Math.min(1, hits / 3), hue: (a.bar * 47) % 360 })
+  lastPos = pos
+  g.save(); g.translate(W / 2, H / 2); g.rotate(-Math.PI / 2)
+  ws.forEach((n, k) => {
+    const r = R0 + (R1 - R0) * (k + 0.5) / ws.length, hue = n * 37 % 360
+    flash[n] *= Math.exp(-a.dt * 6)
+    g.strokeStyle = 'hsla(' + hue + ',70%,50%,.35)'; g.lineWidth = S * 0.003; g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke()
+    for (let j = 0; j < n; j++) { const an = j / n * Math.PI * 2, lit = j === Math.floor(pos * n) ? flash[n] : 0; g.fillStyle = 'hsla(' + hue + ',95%,' + (40 + lit * 50) + '%,' + (0.5 + lit * 0.5) + ')'; g.beginPath(); g.arc(Math.cos(an) * r, Math.sin(an) * r, S * (0.008 + lit * 0.02 + a.bass * 0.004), 0, 7); g.fill() }
+    const an = pos * Math.PI * 2; g.fillStyle = '#fff'; g.beginPath(); g.arc(Math.cos(an) * r, Math.sin(an) * r, S * 0.006, 0, 7); g.fill()
+    g.fillStyle = 'hsla(' + hue + ',90%,70%,.8)'; g.font = Math.round(S * 0.022) + 'px system-ui'; g.save(); g.rotate(Math.PI / 2); g.fillText(String(n), -S * 0.01, -r - S * 0.012); g.restore()
+  })
+  for (let j = rings.length - 1; j >= 0; j--) { const q = rings[j]; q.r += a.dt * S * 0.5; q.a *= Math.exp(-a.dt * 1.5); if (q.a < 0.02 || q.r > S) { rings.splice(j, 1); continue } g.strokeStyle = 'hsla(' + q.hue + ',100%,70%,' + q.a + ')'; g.lineWidth = S * 0.006 * q.a + 1; g.beginPath(); g.arc(0, 0, q.r, 0, 7); g.stroke() }
+  g.fillStyle = 'hsla(' + (a.t * 30) + ',90%,60%,' + (0.3 + a.bass * 0.6) + ')'; g.beginPath(); g.arc(0, 0, R0 * (0.5 + a.bass * 0.5), 0, 7); g.fill()
+  g.restore()
+})
+</script></body></html>

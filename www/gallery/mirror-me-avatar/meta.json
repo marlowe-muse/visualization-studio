@@ -1,0 +1,19 @@
+{
+ "name": "Mirror-Me Avatar",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance: an avatar on a light-up dance floor copies you like a mirror. Pads 1–6 outfits (neon tubes, robot, marshmallow, skeleton, cosmic, flame spirit), 7 auto-change every 4 bars, 8–16 colours. No camera: it copies the synthetic dancer.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "avatar",
+  "character",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

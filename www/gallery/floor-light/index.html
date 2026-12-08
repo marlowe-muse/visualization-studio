@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Floor Light · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Floor Light — Eco original (2026-11-05), MIT, sellable.
+   A disco dance floor seen in perspective: a grid of glass tiles that light in grooves locked to the bar.
+   Each pad is a step pattern (checker, chase, box step, footsteps, grapevine, spiral, rain, X, scan,
+   pinwheel, heart-beat centre, snake…) stepping on 16ths; tiles glow and fade, colour follows the row and the
+   highs, the bass lifts the glow and the floor's light haze. Hitting a pad also stamps a flash where the
+   pattern is. Turns into a new pattern by itself every 8 bars unless you are playing. */
+const meta = { try: 'Each pad is a dance-floor step pattern locked to the bar (A checker, S chase, D box step, F footsteps, G grapevine, H spiral…). Hit pads on the beat to switch grooves; it wanders by itself when you stop.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const N = 10
+const NAMES = ['checker', 'chase', 'box step', 'footsteps', 'grapevine', 'spiral', 'rain', 'X', 'scan', 'pinwheel', 'heart', 'snake', 'rings', 'sparkle', 'columns', 'all-on pulse']
+const tiles = new Float32Array(N * N), hues = new Float32Array(N * N)
+let pat = 0, lastStep = -1, lastHitBar = -99, stamp = 0
+const kit = VizKit.create({ slug: 'floor-light', title: 'Floor Light', info: meta,
+  onHit(i, v) { pat = i; stamp = v; lastHitBar = curBar; kit.notice(NAMES[i]) },
+  onBeat(n) { if (n % 32 === 0 && curBar - lastHitBar > 8) pat = (pat + 1 + ((Math.random() * 5) | 0)) % 16 } })
+let curBar = 0
+const tilt = kit.param({ id: 'tilt', label: 'Tilt', min: 0, max: 1, value: 0.6 })
+const decay = kit.param({ id: 'decay', label: 'Afterglow', min: 1, max: 14, value: 3 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const SPIRAL = []; { let x = 0, y = 0, dx = 1, dy = 0, seen = new Set(); for (let k = 0; k < N * N; k++) { SPIRAL.push([x, y]); seen.add(x + ',' + y); const nx = x + dx, ny = y + dy; if (nx < 0 || nx >= N || ny < 0 || ny >= N || seen.has(nx + ',' + ny)) { const t = dx; dx = -dy; dy = t } x += dx; y += dy } }
+const HEART = ['..........', '.XX...XX..', 'XXXX.XXXX.', 'XXXXXXXXX.', 'XXXXXXXXX.', '.XXXXXXX..', '..XXXXX...', '...XXX....', '....X.....', '..........']
+function light(x, y, v = 1) { if (x >= 0 && x < N && y >= 0 && y < N) { const k = y * N + x; tiles[k] = Math.max(tiles[k], v) } }
+function step(s, b) {         // s = 16th within the bar (0..15), b = bar
+  const q = s >> 2, s64 = b * 16 + s
+  switch (pat) {
+    case 0: if (s % 4 === 0) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if ((x + y + q) % 2 === 0) light(x, y); break
+    case 1: { const per = (N - 1) * 4, k = (s64 % per); let x, y; if (k < N - 1) { x = k; y = 0 } else if (k < 2 * (N - 1)) { x = N - 1; y = k - (N - 1) } else if (k < 3 * (N - 1)) { x = N - 1 - (k - 2 * (N - 1)); y = N - 1 } else { x = 0; y = N - 1 - (k - 3 * (N - 1)) } light(x, y); light(N - 1 - x, N - 1 - y); break }
+    case 2: if (s % 4 === 0) { const o = [[3, 3], [5, 3], [5, 5], [3, 5]][q]; for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) light(o[0] + dx, o[1] + dy) } break
+    case 3: if (s % 2 === 0) { const k = (s64 >> 1) % N, foot = (s64 >> 1) % 2; light(foot ? 6 : 3, N - 1 - k); light(foot ? 6 : 3, N - 2 - k, 0.5) } break
+    case 4: if (s % 2 === 0) { const k = (s64 >> 1) % 8, xs = [2, 3, 4, 3, 4, 5, 6, 5][k] + ((b % 2) ? 0 : 0); const yy = (s64 >> 4) % 2 ? 6 : 3; light(xs, yy); light(xs, yy + 1, 0.6) } break
+    case 5: { const k = (s64 * 2) % (N * N); light(SPIRAL[k][0], SPIRAL[k][1]); light(SPIRAL[k + 1 < N * N ? k + 1 : 0][0], SPIRAL[k + 1 < N * N ? k + 1 : 0][1]); break }
+    case 6: for (let x = 0; x < N; x++) if (((x * 7 + b * 3) % 5) === s % 5) light(x, (s + x * 3) % N); break
+    case 7: if (s % 2 === 0) { const k = (s >> 1) % N; light(k, k); light(N - 1 - k, k) } break
+    case 8: { const y = s % N; for (let x = 0; x < N; x++) light(x, b % 2 ? N - 1 - y : y, 0.9); break }
+    case 9: { const ang = s / 16 * Math.PI * 2; for (let r = 0; r < N / 2; r++) for (let arm = 0; arm < 4; arm++) { const A = ang + arm * Math.PI / 2; light(Math.round(4.5 + Math.cos(A) * r), Math.round(4.5 + Math.sin(A) * r), 0.8) } break }
+    case 10: if (s === 0 || s === 3) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (HEART[y][x] === 'X') light(x, y, s ? 0.6 : 1); break
+    case 11: { const k = s64 % (N * N), y = Math.floor(k / N), x = y % 2 ? N - 1 - k % N : k % N; light(x, y); break }
+    case 12: if (s % 4 === 0) { const r = q + 0.5; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const d = Math.max(Math.abs(x - 4.5), Math.abs(y - 4.5)); if (Math.abs(d - r) < 0.6) light(x, y) } } break
+    case 13: for (let k = 0; k < 4; k++) light((Math.random() * N) | 0, (Math.random() * N) | 0, 0.5 + Math.random() * 0.5); break
+    case 14: if (s % 2 === 0) { const x = (s >> 1) % N; for (let y = 0; y < N; y++) light(b % 2 ? N - 1 - x : x, y, 0.4 + 0.6 * (y / N)) } break
+    default: if (s % 4 === 0) for (let k = 0; k < N * N; k++) tiles[k] = Math.max(tiles[k], s === 0 ? 1 : 0.5)
+  }
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height
+  curBar = a.bar
+  const s16 = Math.floor(a.barPhase * 16), stepId = a.bar * 16 + s16
+  if (stepId !== lastStep) { lastStep = stepId; step(s16, a.bar) }
+  if (stamp > 0) { step(s16, a.bar); for (let k = 0; k < N * N; k++) tiles[k] = Math.min(1.6, tiles[k] * (1 + stamp)); stamp = 0 }
+  const dec = Math.exp(-a.dt * decay.value)
+  g.fillStyle = '#030208'; g.fillRect(0, 0, W, H)
+  // perspective: floor plane z from near (1) to far (1+depth)
+  const tl = tilt.value, depth = 0.3 + tl * 1.5, cx = W / 2, horizon = H * (0.1 + (1 - tl) * 0.1)
+  const size = Math.min(W * 1.05, H * 2.1), bob = Math.pow(1 - a.phase, 3) * a.bass * 6
+  const P = (gx, gy) => { const z = 1 + (1 - gy / N) * depth; return [cx + (gx / N - 0.5) * size / z, horizon + (H * 0.97 - horizon) / z + bob / z] }
+  // light haze over the floor
+  const hz = g.createLinearGradient(0, horizon, 0, H)
+  hz.addColorStop(0, 'rgba(0,0,0,0)'); hz.addColorStop(1, 'hsla(' + (280 + a.high * 80) + ',80%,30%,' + (0.15 + a.bass * 0.25) + ')')
+  g.fillStyle = hz; g.fillRect(0, horizon, W, H - horizon)
+  const gap = 0.06
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const k = y * N + x
+    tiles[k] *= dec
+    const v = tiles[k]
+    hues[k] = 200 + y * 14 + x * 4 + a.high * 90 + a.t * 5
+    const A = P(x + gap, y + gap), B = P(x + 1 - gap, y + gap), C = P(x + 1 - gap, y + 1 - gap), D = P(x + gap, y + 1 - gap)
+    g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.lineTo(C[0], C[1]); g.lineTo(D[0], D[1]); g.closePath()
+    // ambient: every tile glows a little with the beat and the bass, so the floor always reads
+    const amb = 0.16 + a.level * 0.12 + Math.pow(1 - a.phase, 3) * a.bass * 0.18 * ((x + y) % 2 ? 1 : 0.6)
+    g.fillStyle = 'hsla(' + hues[k] + ',' + (75 + Math.min(1, v) * 25) + '%,' + (8 + amb * 40 + Math.min(1, v) * (48 + a.bass * 18)) + '%,1)'
+    g.fill()
+    if (v > 0.15) { g.strokeStyle = 'hsla(' + hues[k] + ',100%,85%,' + Math.min(1, v - 0.3) + ')'; g.lineWidth = 1.5; g.stroke() }
+  }
+  // beams of light rising from the brightest tiles
+  g.globalCompositeOperation = 'lighter'
+  for (let k = 0; k < N * N; k++) {
+    const v = tiles[k]; if (v < 0.35) continue
+    const x = k % N, y = (k / N) | 0, base = P(x + 0.5, y + 0.5), top = P(x + 0.5, y + 0.5)
+    const hgt = (H * 0.45) * Math.min(1, v - 0.3) * (1 + a.bass) / (1 + (1 - y / N) * depth)
+    const w = size / N / (1 + (1 - y / N) * depth) * 0.35
+    const gr = g.createLinearGradient(0, base[1], 0, base[1] - hgt)
+    gr.addColorStop(0, 'hsla(' + hues[k] + ',100%,72%,' + Math.min(0.75, (v - 0.3) * 0.9) + ')'); gr.addColorStop(1, 'hsla(' + hues[k] + ',100%,70%,0)')
+    g.fillStyle = gr; g.fillRect(top[0] - w, base[1] - hgt, w * 2, hgt)
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

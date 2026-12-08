@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Breath of the Crowd · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Breath of the Crowd — Eco original (2026-11-05), MIT, sellable.
+   Hundreds of little glowing dancers on a floor seen from the back of the room, all dancing to the beat:
+   bass is the crowd's energy (bigger bounces, higher arms), highs make hands shimmer, and stage beams swing
+   on the bar. Each dancer is a little off the grid in timing and style, so it breathes like a real crowd.
+   Pads 1–8 change the move everyone does (bounce, sway, arms up, jump, clap, the stadium wave, spin,
+   freestyle); pads 9–16 throw a "hands up!" ripple from a spot in the crowd. */
+const meta = { try: 'Pads A–K change the crowd\'s move (bounce, sway, arms up, jump, clap, stadium wave, spin, freestyle); Q–Y throw a hands-up ripple through the room. Bass = how hard they dance.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const MOVES = ['bounce', 'sway', 'arms up', 'jump', 'clap', 'stadium wave', 'spin', 'freestyle']
+const ripples = []
+let move = 0, moveBlend = 0
+const kit = VizKit.create({ slug: 'breath-of-the-crowd', title: 'Breath of the Crowd', info: meta,
+  onHit(i, v) { if (i < 8) { move = i; kit.notice(MOVES[i]) } else ripples.push({ x: (i - 8 + 0.5) / 8, r: 0, v }) },
+  onBeat(n) { if (n % 64 === 63 && !userMoved) move = (move + 1) % 8 } })
+let userMoved = false
+const count = kit.param({ id: 'count', label: 'Crowd size', min: 60, max: 420, step: 10, value: 240, onChange: () => { people.length = 0 } })
+const stage = kit.param({ id: 'stage', label: 'Stage lights', min: 0, max: 1, value: 0.7 })
+
+const c = document.getElementById('c'), g = c.getContext('2d')
+const people = []
+function populate() {
+  people.length = 0
+  const n = count.value | 0
+  for (let k = 0; k < n; k++) {
+    const d = Math.pow(Math.random(), 0.7)                 // 0 = front, 1 = back
+    people.push({ x: Math.random(), d, off: (Math.random() - 0.5) * 0.12, style: Math.random(), hue: (Math.random() * 60 + (Math.random() < 0.5 ? 180 : 300)) % 360, h: 0.85 + Math.random() * 0.3, up: 0 })
+  }
+  people.sort((p, q) => q.d - p.d)                       // draw back to front
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  if (!people.length) populate()
+  if (a.hits.some(h => h.i < 8)) userMoved = true
+  const W = c.width, H = c.height
+  const horizon = H * 0.32, floorY = H * 0.98
+  g.globalCompositeOperation = 'source-over'
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0a0418'); bg.addColorStop(0.35, '#120a26'); bg.addColorStop(1, '#030208')
+  g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  // stage beams swinging on the bar
+  if (stage.value > 0) {
+    g.globalCompositeOperation = 'lighter'
+    for (let k = 0; k < 6; k++) {
+      const sx = W * (0.2 + k * 0.12), sw = Math.sin(a.barPhase * Math.PI * 2 + k * 1.3) * 0.6 + (k % 2 ? 0.3 : -0.3)
+      const ex = sx + Math.sin(sw) * H, ey = H, hue = (k * 60 + a.t * 20 + a.high * 100) % 360
+      const al = stage.value * (0.06 + a.bass * 0.12 + (a.beat ? 0.15 : 0))
+      const gr = g.createLinearGradient(sx, horizon * 0.6, ex, ey); gr.addColorStop(0, 'hsla(' + hue + ',100%,70%,' + al * 2 + ')'); gr.addColorStop(1, 'hsla(' + hue + ',100%,60%,0)')
+      g.fillStyle = gr; g.beginPath(); g.moveTo(sx - 4, horizon * 0.6); g.lineTo(ex - H * 0.12, ey); g.lineTo(ex + H * 0.12, ey); g.lineTo(sx + 4, horizon * 0.6); g.fill()
+    }
+    g.globalCompositeOperation = 'source-over'
+  }
+  for (const r of ripples) r.r += a.dt * 0.9
+  while (ripples.length && ripples[0].r > 1.6) ripples.shift()
+  const E = 0.3 + a.bass * 0.9, beatPos = a.beatCount + a.phase
+  g.lineCap = 'round'; g.lineJoin = 'round'
+  for (const p of people) {
+    const sc = 1 / (1 + p.d * 3.2), y0 = horizon + (floorY - horizon) * sc * 1.0, x = W * (0.5 + (p.x - 0.5) * (1.2 * sc + 0.35 * (1 - sc)) * 1.6)
+    if (x < -40 || x > W + 40) continue
+    const S = H * 0.16 * sc * p.h
+    const b = beatPos + p.off, ph = ((b % 1) + 1) % 1, beatN = Math.floor(b)
+    let up = 0; for (const r of ripples) { const d = Math.abs(p.x - r.x) + p.d * 0.5; up = Math.max(up, Math.exp(-Math.abs(d - r.r) * 10) * r.v) }
+    p.up += (up - p.up) * Math.min(1, a.dt * 10)
+    // pose (all angles from straight down, radians)
+    let bob = Math.pow(1 - ph, 2) * 0.08 * E, lean = 0, armL = 0.3, armR = 0.3, foreL = 0, foreR = 0, jump = 0, spin = 1
+    const st = p.style
+    switch (move) {
+      case 0: armL = 0.5 + E * 0.6 * Math.sin(b * Math.PI); armR = 0.5 + E * 0.6 * Math.sin(b * Math.PI + 1); foreL = 0.8; foreR = 0.8; break
+      case 1: lean = Math.sin(b * Math.PI) * 0.25 * E; armL = 0.6 + lean; armR = 0.6 - lean; foreL = foreR = 0.5; bob *= 0.4; break
+      case 2: armL = armR = 2.6 + Math.sin(b * Math.PI * 2 + st * 6) * 0.25 * E; foreL = foreR = Math.sin(b * Math.PI) * 0.3; break
+      case 3: jump = Math.max(0, Math.sin(ph * Math.PI)) * 0.25 * E * (beatN % 2 ? 1 : 0.4); armL = armR = 1.2 + jump * 4; break
+      case 4: { const clap = Math.exp(-ph * 8); armL = armR = 1.6 + clap * 0.3; foreL = foreR = 1.3 + clap * 0.5; break }
+      case 5: { const w = Math.exp(-Math.pow(((p.x - (b / 8) % 1.3 + 0.15)) * 6, 2)); armL = armR = 0.4 + w * 2.4; jump = w * 0.12; break }
+      case 6: spin = Math.cos(b * Math.PI * 0.5 + p.x * 4); armL = armR = 1.5; foreL = foreR = 0.2; break
+      default: armL = 0.4 + (Math.sin(b * 1.7 + st * 9) * 0.5 + 0.5) * 2.4 * E; armR = 0.4 + (Math.sin(b * 2.3 + st * 5) * 0.5 + 0.5) * 2.4 * E; foreL = Math.sin(b * 3 + st) ; foreR = Math.cos(b * 2 + st); lean = Math.sin(b * 0.9 + st * 4) * 0.2
+    }
+    if (p.up > 0.05) { armL += (2.8 - armL) * p.up; armR += (2.8 - armR) * p.up; jump += p.up * 0.15 }
+    const hipY = y0 - S * (0.45 + bob * 0 + jump) + S * bob, hipX = x
+    const shX = hipX + Math.sin(lean) * S * 0.4, shY = hipY - Math.cos(lean) * S * 0.4
+    const light = 45 + a.high * 25 + p.up * 25, alpha = 0.45 + (1 - p.d) * 0.55
+    g.strokeStyle = 'hsla(' + (p.hue + a.t * 4) % 360 + ',85%,' + light + '%,' + alpha + ')'
+    g.lineWidth = Math.max(1, S * 0.09)
+    g.beginPath()
+    g.moveTo(hipX - S * 0.08, y0 - S * jump); g.lineTo(hipX, hipY); g.lineTo(hipX + S * 0.08, y0 - S * jump)   // legs
+    g.moveTo(hipX, hipY); g.lineTo(shX, shY)                                                                    // body
+    const arm = (sgn, ang, fore) => { const L1 = S * 0.22, ex = shX + sgn * Math.sin(ang) * L1 * spin, ey = shY + Math.cos(ang) * L1, a2 = ang + fore * sgn * 0 + fore; g.moveTo(shX, shY); g.lineTo(ex, ey); g.lineTo(ex + sgn * Math.sin(a2) * L1 * spin, ey + Math.cos(a2) * L1) }
+    arm(-1, armL, foreL); arm(1, armR, foreR)
+    g.stroke()
+    g.fillStyle = g.strokeStyle; g.beginPath(); g.arc(shX + Math.sin(lean) * S * 0.12, shY - S * 0.12, S * 0.085, 0, 6.283); g.fill()
+  }
+  // floor glow on the beat
+  g.globalCompositeOperation = 'lighter'
+  const fg = g.createRadialGradient(W / 2, H * 1.05, 0, W / 2, H * 1.05, H * 0.8)
+  fg.addColorStop(0, 'hsla(' + (300 + a.high * 60) + ',90%,55%,' + (0.08 + Math.pow(1 - a.phase, 3) * a.bass * 0.25) + ')'); fg.addColorStop(1, 'rgba(0,0,0,0)')
+  g.fillStyle = fg; g.fillRect(0, H * 0.3, W, H)
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

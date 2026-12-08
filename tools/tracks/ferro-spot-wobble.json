@@ -1,0 +1,7 @@
+{
+ "name": "Effect spot on the fluid: a held Wobble only inside a spot that moves across the window (Ferro F, no pulses after the first)",
+ "seconds": 4, "fps": 30, "preRoll": 2, "ferroPreset": "F",
+ "state": { "ferro.trigger": "hits", "spot.on": true, "spot.radius": 0.22, "spot.softness": 0.4, "spot.ring": false },
+ "events": [ { "t": 0, "pulse": 0.5, "hold": 4 }, { "t": 0.3, "fire": "wobble", "intensity": 1, "hold": 3.6 }, { "t": 0.3, "fire": "jitter", "intensity": 1, "hold": 3.6 } ],
+ "spotPath": [[0, -0.9, 0.9], [4, -0.2, 0.2]]
+}

@@ -1,0 +1,17 @@
+{
+ "name": "Chroma Ghosts",
+ "category": "original",
+ "origin": "Eco original (the classic RGB time-split video effect, re-implemented)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 📷 and move: red is now, green k frames ago, blue 2k ago, so motion leaves RGB ghosts while stillness stays white; k jumps with the beat pattern over the bar. No camera: the synthetic dancer is split. Pads 1–4 lock spacing, 5 freeze, 6–8 colour maps.",
+ "tags": [
+  "camera",
+  "time-echo",
+  "rgb-split",
+  "video",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mirror Kaleido Cam · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Mirror Kaleido Cam — Eco original (2026-11-05), MIT, sellable.
+   The live camera (optional, 📷) folded into a mirror kaleidoscope on the GPU. The number of mirror
+   segments steps up every bar (6 → 8 → 10 → 12 → back), the whole mandala spins a notch on every beat
+   and eases back, bass breathes the zoom, the spectrum draws faint rings through it. No camera → the
+   synthetic dancer under stage lights is folded instead. Pads 1–8 pick a segment count, 9–16 the look. */
+const meta = { try: 'Press 📷 and dance in the middle of the frame: you become a mandala that re-folds every bar and spins on the beat. Pads 1–8 lock the segment count (8 = auto), 9–16 change the look.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const SEGS = [3, 4, 5, 6, 8, 10, 12, 0]
+let lock = 7, look = 0, rot = 0, rotV = 0, flash = 0
+const kit = VizKit.create({ slug: 'mirror-kaleido-cam', title: 'Mirror Kaleido Cam', info: meta,
+  onHit(i, v) { if (i < 8) lock = i; else look = i - 8; flash = v },
+  onBeat(n) { rotV += (n % 2 ? 1 : -0.6) * spin.value; flash = Math.max(flash, 0.35) } })
+const spin = kit.param({ id: 'spin', label: 'Beat spin', min: 0, max: 2, value: 0.8 })
+const zoom = kit.param({ id: 'zoom', label: 'Zoom', min: 0.4, max: 2.5, value: 1 })
+const cam = EcoCam.create(kit, { w: 320, h: 240, hint: 'stand in the middle of the frame' })
+const c = document.getElementById('c')
+const FRAG = `
+vec3 hue(float h){ return clamp(abs(mod(h*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.); }
+void mainImage(out vec4 o, in vec2 fc){
+  vec2 uv = (fc - .5*iResolution.xy) / iResolution.y;
+  float r = length(uv), a = atan(uv.y, uv.x) + uRot;
+  float sec = 6.2831853 / uSeg;
+  a = mod(a, sec); a = abs(a - .5*sec);
+  float z = uZoom * (1. - .12*iBass);
+  vec2 p = vec2(cos(a), sin(a)) * r * z;
+  if (uLook > 3.5 && uLook < 4.5) p = vec2(cos(a), sin(a)) * (.25/(r+.08)) * z * .4;          // tunnel
+  vec2 s = vec2(.5, .48) + p * vec2(.75, 1.) + uDrift;
+  s = abs(mod(s + 1., 2.) - 1.);                                                            // mirror repeat
+  vec3 col = texture2D(uCam, vec2(s.x, 1. - s.y)).rgb;
+  float sp = texture2D(iSpectrum, vec2(fract(r*.6), .25)).r;
+  if (uLook > .5 && uLook < 1.5) col = hue(dot(col, vec3(.33)) * .8 + iTime*.05 + r*.3) * smoothstep(.1, .6, dot(col, vec3(.33))) * 1.4;   // thermal
+  if (uLook > 1.5 && uLook < 2.5) col = 1. - col;                                                                                  // negative
+  if (uLook > 2.5 && uLook < 3.5) { float l = dot(col, vec3(.33)); col = hue(floor(l*5.)/5. + iTime*.03) * (.3 + l); }           // posterize
+  if (uLook > 4.5) col *= .6 + .8*hue(a/sec + iTime*.1 + uLook*.13);                                                               // tinted
+  col += hue(r*.5 - iTime*.1) * sp * sp * .5 * smoothstep(.0, .02, abs(fract(r*6. - iTime*.5) - .5) - .45 + .02);
+  col *= 1. + uFlash * .6 - smoothstep(.6, 1.2, r) * .5;
+  o = vec4(col, 1.);
+}`
+let sh = null, gl = null, tex = null, g2 = null
+try {
+  sh = VizKit.util.shader(c, FRAG, { uniforms: 'uniform sampler2D uCam;uniform float uSeg,uRot,uZoom,uFlash,uLook;uniform vec2 uDrift;' })
+  gl = sh.gl; tex = gl.createTexture()
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex)
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.useProgram(sh.prog); gl.uniform1i(gl.getUniformLocation(sh.prog, 'uCam'), 1)
+} catch (e) { console.warn('WebGL unavailable, 2D fallback', e); sh = null; g2 = c.getContext('2d') }
+if (!sh && !g2) kit.notice('This device cannot draw this entry (no WebGL)')
+let segs = 6, auto = 0
+
+kit.loop(a => {
+  cam.update(a)
+  rot += rotV * a.dt * 3; rotV *= Math.exp(-a.dt * 3); flash *= Math.exp(-a.dt * 5)
+  const s = SEGS[lock]
+  if (s) segs = s
+  else { const want = [6, 8, 10, 12][a.bar % 4]; segs = want }
+  if (!sh && !g2) return
+  if (!sh) {                                       // no WebGL: a plain mirrored fold in 2D
+    VizKit.util.fit(c, 1); const W = c.width, H = c.height
+    g2.save(); g2.translate(W / 2, H / 2); g2.rotate(rot)
+    for (let i = 0; i < segs; i++) { g2.save(); g2.rotate(i / segs * 6.283); if (i % 2) g2.scale(1, -1); g2.drawImage(cam.canvas, 0, 0, H * 0.7, H * 0.53); g2.restore() }
+    g2.restore(); return
+  }
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cam.canvas)
+  gl.activeTexture(gl.TEXTURE0)
+  sh.draw(a, { uSeg: segs, uRot: rot + a.t * 0.05, uZoom: zoom.value * 0.9, uFlash: flash, uLook: look, uDrift: [Math.sin(a.t * 0.21) * 0.08, Math.cos(a.t * 0.17) * 0.06] })
+})
+</script></body></html>

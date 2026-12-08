@@ -1,0 +1,17 @@
+{
+ "name": "Motion Particles Flow",
+ "category": "original",
+ "origin": "Eco original (gradient optical flow re-implemented from the textbook idea)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 📷 and sweep your arms: a gradient optical-flow field pushes thousands of particles like smoke; bass sets size and warmth, beats puff outward. No camera: the synthetic dancer stirs it. Pads 1–8 gusts, 9 swirl, 10 scatter, 11–16 palettes.",
+ "tags": [
+  "camera",
+  "optical-flow",
+  "particles",
+  "motion",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

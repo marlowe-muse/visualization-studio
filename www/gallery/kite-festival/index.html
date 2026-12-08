@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kite Festival · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Kite Festival — Eco original (2026-11-05), MIT, sellable. A windy hilltop full of kites. The loudness is
+   the wind: in quiet passages the kites sag low on slack strings, as the music builds they climb and pull
+   their strings taut; every beat each flyer tugs their string (staggered, so the tugs ripple across the
+   hill), long ribbon tails snake with the mids, and the highs make the tails sparkle at the tips. Each pad is
+   a kite (diamond, delta, box, bird, fish, star …): hit it to make that flyer give a big tug and the kite
+   loop the loop. */
+const meta = { try: 'Kites on a windy hill: loudness is the wind (quiet = sagging low, building = climbing taut), every beat the flyers tug their strings in a ripple, tails snake with the mids and sparkle with the highs. Each pad is a kite: hit it for a big tug and a loop-the-loop.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const K = []
+const SH = ['diamond', 'delta', 'box', 'bird', 'fish', 'star']
+for (let i = 0; i < 8; i++) K.push({ ax: 0.08 + i * 0.12, sh: i % 6, hue: (i * 47 + 10) % 360, alt: 0.4, tug: 0, loop: 0, tail: [], ph: Math.random() * 6 })
+const kit = VizKit.create({ slug: 'kite-festival', title: 'Kite Festival', info: meta, onHit(i, v) { const k = K[i % 8]; k.tug = 1; if (v > 0.5 || i >= 8) k.loop = 1 } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let wind = 0.3
+function kiteShape(sh, s) {
+  g.beginPath()
+  if (sh === 0) { g.moveTo(0, -s); g.lineTo(s * 0.6, -s * 0.2); g.lineTo(0, s * 0.9); g.lineTo(-s * 0.6, -s * 0.2) }
+  else if (sh === 1) { g.moveTo(0, -s * 0.8); g.lineTo(s * 0.9, s * 0.5); g.lineTo(0, s * 0.2); g.lineTo(-s * 0.9, s * 0.5) }
+  else if (sh === 2) { g.rect(-s * 0.4, -s * 0.8, s * 0.8, s * 0.6); g.rect(-s * 0.4, s * 0.1, s * 0.8, s * 0.6) }
+  else if (sh === 3) { g.moveTo(0, -s * 0.3); g.quadraticCurveTo(s * 0.6, -s * 0.9, s * 1.2, -s * 0.2); g.quadraticCurveTo(s * 0.5, -s * 0.1, 0, s * 0.6); g.quadraticCurveTo(-s * 0.5, -s * 0.1, -s * 1.2, -s * 0.2); g.quadraticCurveTo(-s * 0.6, -s * 0.9, 0, -s * 0.3) }
+  else if (sh === 4) { g.ellipse(0, 0, s * 0.4, s * 0.9, 0, 0, 6.283); g.moveTo(-s * 0.3, s * 0.8); g.lineTo(0, s * 1.3); g.lineTo(s * 0.3, s * 0.8) }
+  else for (let q = 0; q < 10; q++) { const A = -Math.PI / 2 + q * Math.PI / 5, r = q % 2 ? s * 0.4 : s; g.lineTo(Math.cos(A) * r, Math.sin(A) * r) }
+  g.closePath()
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H)
+  wind += (a.level - wind) * Math.min(1, a.dt / 1.5)
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, 'hsl(205,' + (50 + wind * 20) + '%,' + (45 + wind * 15) + '%)'); sky.addColorStop(1, 'hsl(195,40%,82%)')
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  // clouds racing with the wind
+  g.fillStyle = 'rgba(255,255,255,0.7)'; for (let k = 0; k < 5; k++) { const x = ((k * 0.27 + a.t * (0.01 + wind * 0.04)) % 1.3 - 0.15) * W, y = H * (0.1 + k * 0.06); for (let p = 0; p < 4; p++) { g.beginPath(); g.ellipse(x + p * M * 0.05, y + Math.sin(p) * M * 0.01, M * 0.06, M * 0.025, 0, 0, 6.283); g.fill() } }
+  const hillY = x => H * 0.86 - Math.sin(x / W * Math.PI) * H * 0.1
+  g.fillStyle = 'hsl(100,40%,35%)'; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += W / 30) g.lineTo(x, hillY(x)); g.lineTo(W, H); g.fill()
+  K.forEach((k, i) => {
+    const beatTug = Math.exp(-Math.pow(((a.phase - i / 8 + 1) % 1) * 6, 2)) * 0.5
+    k.tug *= Math.exp(-a.dt * 2.5); k.loop = Math.max(0, k.loop - a.dt * 0.8)
+    const target = 0.15 + wind * 0.65 + k.tug * 0.08
+    k.alt += (target - k.alt) * Math.min(1, a.dt * 0.8)
+    const fx = k.ax * W, fy = hillY(fx) - M * 0.04
+    const drift = Math.sin(a.t * 0.5 + k.ph) * 0.06 + wind * 0.08
+    let kx = fx + (drift + 0.05) * W, ky = H * (0.85 - k.alt * 0.75) - beatTug * M * 0.03 - k.tug * M * 0.05
+    let rot = Math.sin(a.t * 1.2 + k.ph) * 0.2 + drift
+    if (k.loop > 0) { const A = (1 - k.loop) * Math.PI * 2; kx += Math.sin(A) * M * 0.08; ky += (1 - Math.cos(A)) * M * 0.06; rot += A }
+    // string: sags when the wind is low
+    const sag = (1 - wind) * M * 0.2 * (1 - k.tug)
+    g.strokeStyle = 'rgba(40,40,40,0.55)'; g.lineWidth = 1
+    g.beginPath(); g.moveTo(fx, fy); g.quadraticCurveTo((fx + kx) / 2, (fy + ky) / 2 + sag, kx, ky); g.stroke()
+    // flyer (a small figure)
+    g.fillStyle = 'hsl(' + k.hue + ',40%,25%)'; g.beginPath(); g.arc(fx, fy - M * 0.03, M * 0.012, 0, 6.283); g.fill(); g.fillRect(fx - M * 0.006, fy - M * 0.02, M * 0.012, M * 0.035)
+    // tail
+    k.tail.unshift([kx, ky]); if (k.tail.length > 26) k.tail.pop()
+    g.lineCap = 'round'
+    for (let t = 1; t < k.tail.length; t++) { const p = k.tail[t - 1], q = k.tail[t], w = Math.sin(t * 0.6 - a.t * (3 + a.mid * 6)) * M * 0.01 * (1 + a.mid); g.strokeStyle = 'hsla(' + (k.hue + t * 8) + ',85%,55%,' + (1 - t / 26) + ')'; g.lineWidth = M * 0.008 * (1 - t / 30); g.beginPath(); g.moveTo(p[0] + w, p[1] + M * 0.015 * t * 0.3); g.lineTo(q[0] + w, q[1] + M * 0.015 * (t + 1) * 0.3); g.stroke() }
+    const tl = k.tail[k.tail.length - 1]; if (a.high > 0.4) { g.fillStyle = 'rgba(255,255,255,' + a.high + ')'; g.beginPath(); g.arc(tl[0], tl[1] + M * 0.015 * k.tail.length * 0.3, M * 0.006, 0, 6.283); g.fill() }
+    // kite
+    g.save(); g.translate(kx, ky); g.rotate(rot)
+    const s = M * 0.045
+    kiteShape(k.sh, s); g.fillStyle = 'hsl(' + k.hue + ',85%,55%)'; g.fill(); g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 1.5; g.stroke()
+    g.strokeStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.moveTo(0, -s * 0.8); g.lineTo(0, s * 0.7); g.moveTo(-s * 0.5, -s * 0.15); g.lineTo(s * 0.5, -s * 0.15); g.stroke()
+    g.restore()
+  })
+})
+</script></body></html>

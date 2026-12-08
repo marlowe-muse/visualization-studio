@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Silence Garden · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Silence Garden — Eco original (2026-11-05), MIT, sellable. A garden that grows only from the negative
+   space: the gaps between notes. The page tracks the music's loudness against its recent peak; whenever the
+   sound falls away into a gap, the ink brush moves — the current stem grows a little further, and a long
+   enough gap opens a red blossom at its tip. While sound is playing, nothing grows: the stems only sway, as
+   if the notes were wind. So staccato, spacious music grows a rich garden; a wall of sound grows nothing.
+   On the demo beat, the space after each kick grows the stems. Ink on paper. Pads plant a new seed at
+   their spot along the ground (and, being sound, pause the growth for a moment). */
+const meta = { try: 'It grows only in the gaps between notes: spacious, staccato music grows a rich ink garden, a wall of sound grows nothing and just sways it. Long gaps open red blossoms. Pads plant a seed at their spot along the ground.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const plants = []
+let seedQ = [], peak = 0.05, gapT = 0, totalGrowth = 0, wind = 0
+const kit = VizKit.create({ slug: 'silence-garden', title: 'Silence Garden', info: meta, onHit(i) { seedQ.push((i + 0.5) / 16) } })
+const rate = kit.param({ id: 'rate', label: 'Growth', min: 0.3, max: 3, value: 1 })
+const gapLvl = kit.param({ id: 'gap', label: 'Gap threshold', min: 0.15, max: 0.7, value: 0.4 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const layer = document.createElement('canvas'), lg = layer.getContext('2d')
+function plant(fx) { plants.push({ x: fx, segs: [{ x: 0, y: 0 }], ang: -Math.PI / 2 + (Math.random() - 0.5) * 0.3, w: 5 + Math.random() * 3, done: false, blooms: [] }); if (plants.length > 14) plants.shift() }
+plant(0.3); plant(0.62)
+// a head start, so the page is never blank
+for (const p of plants) { for (let k = 0; k < 110; k++) { const l = p.segs[p.segs.length - 1]; p.ang += (Math.random() - 0.5) * 0.12 + (-Math.PI / 2 - p.ang) * 0.02; p.segs.push({ x: l.x + Math.cos(p.ang) * 2.2, y: l.y + Math.sin(p.ang) * 2.2 }) } p.blooms.push({ i: 70, s: 0.6 }, { i: 110, s: 1 }); p.done = true }
+kit.loop(a => {
+  const ch = VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700, ground = H * 0.9
+  if (layer.width !== W || layer.height !== H) { layer.width = W; layer.height = H }
+  let s = 0; for (let i = 0; i < a.wave.length; i += 4) s += a.wave[i] * a.wave[i]
+  const rms = Math.sqrt(s / (a.wave.length / 4))
+  peak = Math.max(rms, peak * Math.exp(-a.dt / 0.6), 0.003)
+  const silent = rms < peak * gapLvl.value || a.source === 'none'
+  wind += ((silent ? 0 : a.level) - wind) * Math.min(1, a.dt * 6)
+  while (seedQ.length) plant(seedQ.shift())
+  if (silent) gapT += a.dt; else { if (gapT > 0.35) { const p = plants[plants.length - 1]; if (p && !p.done) p.blooms.push({ i: p.segs.length - 1, s: Math.min(1, gapT) }) } gapT = 0 }
+  // growth: only in silence, the newest unfinished plant (and a branch now and then)
+  if (silent) {
+    let p = null; for (let k = plants.length - 1; k >= 0; k--) if (!plants[k].done) { p = plants[k]; break }
+    if (!p) { plant(0.08 + Math.random() * 0.84); p = plants[plants.length - 1] }
+    const step = 60 * u * a.dt * rate.value
+    const last = p.segs[p.segs.length - 1]
+    p.ang += (Math.random() - 0.5) * 0.12 + (-Math.PI / 2 - p.ang) * 0.02
+    p.segs.push({ x: last.x + Math.cos(p.ang) * step, y: last.y + Math.sin(p.ang) * step })
+    totalGrowth += step
+    if (p.segs.length > 260 || last.y < -H * 0.7) p.done = true
+  }
+  // paper
+  g.fillStyle = '#f2ebdc'; g.fillRect(0, 0, W, H)
+  g.fillStyle = 'rgba(120,100,70,0.05)'; for (let k = 0; k < 40; k++) g.fillRect((k * 97.13 % 1) * W, (k * 57.7 % 1) * H, 2 * u, 2 * u)
+  g.fillStyle = 'rgba(40,30,25,0.8)'; g.fillRect(0, ground, W, 2 * u)
+  // stems: brush strokes thinning to the tip; sway with the "wind" of the notes
+  g.lineCap = 'round'; g.lineJoin = 'round'
+  for (const p of plants) {
+    const bx = p.x * W, n = p.segs.length
+    let px = bx, py = ground
+    for (let k = 1; k < n; k++) {
+      const sg = p.segs[k], f = k / n, sw = Math.sin(a.t * 2 + p.x * 9 + k * 0.02) * wind * 20 * u * f * f
+      const x = bx + sg.x + sw, y = ground + sg.y
+      if (k % 8 === 1) { if (k > 1) g.stroke(); g.strokeStyle = 'rgba(25,20,18,' + (0.85 - f * 0.3) + ')'; g.lineWidth = Math.max(0.6, p.w * u * (1 - f * 0.85)); g.beginPath(); g.moveTo(px, py) }   // brush in chunks of 8 segments
+      g.lineTo(x, y)
+      if (k === n - 1) g.stroke()
+      if (k % 37 === 0) { g.stroke(); g.beginPath(); g.moveTo(x, y); const L = 18 * u * (1 - f * 0.5), side = (k / 37) % 2 ? 1 : -1; g.fillStyle = 'rgba(25,20,18,0.75)'; g.beginPath(); g.ellipse(x + side * L * 0.6, y, L * 0.7, L * 0.22, side * 0.5 + sw * 0.01, 0, 6.283); g.fill(); g.beginPath(); g.moveTo(x, y) }
+      px = x; py = y
+    }
+    for (const b of p.blooms) {
+      const sg = p.segs[Math.min(b.i, n - 1)], f = b.i / n, sw = Math.sin(a.t * 2 + p.x * 9 + b.i * 0.02) * wind * 20 * u * f * f
+      const x = bx + sg.x + sw, y = ground + sg.y, r = (5 + b.s * 10) * u * (1 - wind * 0.3)
+      g.fillStyle = 'rgba(190,30,40,0.85)'; for (let q = 0; q < 5; q++) { const A = q / 5 * 6.283 + p.x * 10; g.beginPath(); g.arc(x + Math.cos(A) * r * 0.6, y + Math.sin(A) * r * 0.6, Math.max(0.5, r * 0.55), 0, 6.283); g.fill() }
+      g.fillStyle = 'rgba(240,200,60,0.9)'; g.beginPath(); g.arc(x, y, Math.max(0.5, r * 0.25), 0, 6.283); g.fill()
+    }
+  }
+  // the brush: a small ink dot where growth happens, only while silent
+  g.fillStyle = 'rgba(25,20,18,' + (silent ? 0.6 : 0.1) + ')'; g.font = Math.round(13 * u + 6) + 'px Georgia, serif'; g.textAlign = 'right'
+  g.fillText(silent ? 'listening to the silence…' : '·', W - 16 * u, H * 0.96)
+  g.textAlign = 'left'; g.fillStyle = 'rgba(25,20,18,0.35)'; g.fillText(Math.round(totalGrowth / u) + ' strokes of silence', 16 * u, H * 0.96)
+})
+</script></body></html>

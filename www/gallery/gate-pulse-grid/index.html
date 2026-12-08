@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gate Pulse Grid · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Gate Pulse Grid — Eco original (2026-11-05), MIT, sellable. The lab's GATE MODE as its own performance toy.
+   Sixteen shapes in a 4×4 grid, one per pad. Gate: press = the shape bursts OUT (attack), stays out at the
+   hit's strength while you HOLD the key / on-screen pad, and SNAPS BACK the moment you let go (release).
+   Quantize (on by default) moves every press and release onto the 1/16 grid at the BPM, so sloppy fingers
+   play tight. A piano roll along the bottom records the last two bars of gates (one row per pad), so you
+   can see your pattern. At rest the shapes breathe with their own slice of the spectrum.
+   Holds come from the keyboard (A S D F … keyup) and the on-screen pads (pointer up); a source with no
+   release (MIDI through the kit) gets a 1/8-note gate. */
+const meta = { try: 'Hold keys or on-screen pads: each shape bursts out while held and snaps back on release, quantised to 1/16. Play a rhythm of holds and watch it land on the grid in the piano roll below.', origin: 'Eco original (after the lab\'s Gate mode)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const CODES = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY']
+const pads = []
+for (let i = 0; i < 16; i++) pads.push({ held: false, want: false, vel: 0, env: 0, auto: 0, pendOn: null, pendOff: null, hue: (i * 22.5 + 190) % 360, kind: i % 4, n: 5 + (i >> 2) * 2 })
+const roll = []                                      // {i, b0, b1}
+let bp = 0
+const kit = VizKit.create({ slug: 'gate-pulse-grid', title: 'Gate Pulse Grid', info: meta,
+  onHit(i, v, src) { lastUser = performance.now(); press(i, v, src === 'key' || src === 'touch' ? 0 : 0.5) } })
+let lastUser = -1e9   // [polish 2026-11-05] idle demo: when nobody plays for 3 s the music gates the shapes itself
+const quant = kit.param({ id: 'quant', label: 'Quantize', options: ['1/16', 'Off'], value: 0 })
+const atk = kit.param({ id: 'atk', label: 'Attack (ms)', min: 0, max: 200, step: 1, value: 15 })
+const rel = kit.param({ id: 'rel', label: 'Release (ms)', min: 0, max: 500, step: 1, value: 40 })
+function q(b) { return quant.value === 0 ? Math.ceil(b * 4 - 1e-6) / 4 : b }
+function press(i, v, autoBeats) { const p = pads[i]; p.vel = v; p.pendOn = 'now'; p.pendOff = null; p.auto = autoBeats }
+function release(i) { const p = pads[i]; if (p.want || p.pendOn) p.pendOff = 'now' }
+addEventListener('keyup', e => { const i = CODES.indexOf(e.code); if (i >= 0) release(i) })
+document.querySelectorAll('.vk-pad').forEach((b, i) => { for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => release(i)) })
+const c = document.getElementById('c'), g = c.getContext('2d')
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, u = Math.min(W, H) / 700
+  bp = a.beatCount + a.phase
+  if (performance.now() - lastUser > 3000 && a.source !== 'none') {
+    if (a.beat) press((a.beatCount * 5) % 16, 0.7 + a.bass * 0.3, 0.5)
+    if (a.onset) { let bi = 0, bv = -1; for (let k = 0; k < 16; k++) { const v = a.freq[Math.floor(Math.pow((k + 1) / 17, 2) * a.freq.length * 0.6)]; if (v > bv) { bv = v; bi = k } } press(bi, 0.6 + Math.min(0.4, a.onsetStrength * 0.2), 0.25) }
+  }
+  for (let i = 0; i < 16; i++) {
+    const p = pads[i]
+    if (p.pendOn === 'now') p.pendOn = q(bp)
+    if (p.pendOff === 'now') p.pendOff = Math.max(q(bp), typeof p.pendOn === 'number' ? p.pendOn + 0.25 * (quant.value === 0 ? 1 : 0) : 0)
+    if (typeof p.pendOn === 'number' && bp >= p.pendOn) { p.want = true; p.pendOn = null; roll.push({ i, b0: bp, b1: null }); if (p.auto) p.pendOff = q(bp + p.auto) }
+    if (typeof p.pendOff === 'number' && bp >= p.pendOff && p.want) { p.want = false; p.pendOff = null; for (let k = roll.length - 1; k >= 0; k--) if (roll[k].i === i && roll[k].b1 === null) { roll[k].b1 = bp; break } }
+    // linear gate ramps (attack / release in ms)
+    const target = p.want ? p.vel : 0, ms = (p.want ? atk.value : rel.value) / 1000
+    if (ms <= 0) p.env = target; else p.env += Math.sign(target - p.env) * Math.min(Math.abs(target - p.env), a.dt / ms)
+  }
+  while (roll.length && roll[0].b1 !== null && roll[0].b1 < bp - 8) roll.shift()
+  g.fillStyle = '#05060c'; g.fillRect(0, 0, W, H)
+  // grid of shapes (top 72%)
+  const gh = H * 0.7, cell = Math.min(W / 4, gh / 4), ox = (W - cell * 4) / 2, oy = H * 0.02 + (gh - cell * 4) / 2 + 30 * u
+  const nb = a.freq.length
+  g.globalCompositeOperation = 'lighter'
+  for (let i = 0; i < 16; i++) {
+    const p = pads[i], col = i % 4, row = 3 - (i >> 2)              // pad 1 bottom-left, like the Mikro
+    const cx = ox + (col + 0.5) * cell, cy = oy + (row + 0.5) * cell
+    const band = a.freq[Math.floor(Math.pow((i + 1) / 17, 2) * nb * 0.6)] / 255
+    const e = p.env, base = cell * (0.15 + band * 0.12), out = cell * (0.15 + band * 0.1 + e * 0.33)
+    const glow = band * 0.5 + (1 - a.phase) * 0.15
+    g.strokeStyle = 'hsla(' + p.hue + ',95%,' + (58 + e * 30 + glow * 15).toFixed(0) + '%,' + Math.min(1, 0.65 + e * 0.35 + glow * 0.3).toFixed(2) + ')'; g.lineWidth = (2.2 + e * 3 + glow * 2) * u
+    g.fillStyle = 'hsla(' + p.hue + ',90%,' + (42 + e * 35) + '%,' + (0.28 + e * 0.5 + glow * 0.3).toFixed(2) + ')'
+    g.beginPath()
+    const n = p.n * 2
+    for (let k = 0; k <= n; k++) {
+      const A = k / n * Math.PI * 2 + a.t * 0.2 * (i % 2 ? 1 : -1)
+      let r
+      if (p.kind === 0) r = k % 2 ? base : out                                   // spikes
+      else if (p.kind === 1) r = base + (out - base) * (0.5 + 0.5 * Math.cos(A * p.n))   // petals
+      else if (p.kind === 2) r = k % 2 ? out * 0.9 : out                        // ring that grows
+      else r = base + (out - base) * Math.abs(Math.sin(A * 2))                  // bow-tie
+      const x = cx + Math.cos(A) * r, y = cy + Math.sin(A) * r; k ? g.lineTo(x, y) : g.moveTo(x, y)
+    }
+    g.closePath(); g.fill(); g.stroke()
+    if (p.want) { g.strokeStyle = 'hsla(' + p.hue + ',100%,85%,0.6)'; g.lineWidth = 1 * u; g.strokeRect(cx - cell * 0.47, cy - cell * 0.47, cell * 0.94, cell * 0.94) }
+  }
+  g.globalCompositeOperation = 'source-over'
+  // piano roll: last 2 bars, 16 rows
+  const rx = W * 0.05, rw = W * 0.9, ry = H * 0.76, rh = H * 0.2, span = 8
+  g.fillStyle = 'rgba(255,255,255,0.03)'; g.fillRect(rx, ry, rw, rh)
+  for (let s = Math.ceil((bp - span) * 4); s <= bp * 4; s++) { const x = rx + (s / 4 - (bp - span)) / span * rw; g.fillStyle = s % 16 === 0 ? 'rgba(255,255,255,0.35)' : s % 4 === 0 ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.05)'; g.fillRect(x, ry, 1, rh) }
+  for (const r of roll) {
+    const b1 = r.b1 === null ? bp : r.b1, x0 = rx + (r.b0 - (bp - span)) / span * rw, x1 = rx + (b1 - (bp - span)) / span * rw
+    if (x1 < rx) continue
+    const y = ry + (15 - r.i) / 16 * rh
+    g.fillStyle = 'hsla(' + pads[r.i].hue + ',90%,' + (r.b1 === null ? 70 : 50) + '%,0.9)'; g.fillRect(Math.max(rx, x0), y + 1, Math.max(2, x1 - Math.max(rx, x0)), rh / 16 - 2)
+  }
+  g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect(rx + rw - 1, ry, 2, rh)
+  g.fillStyle = 'rgba(255,255,255,0.4)'; g.font = Math.round(11 * u + 5) + 'px system-ui'; g.fillText('gate · ' + (quant.value === 0 ? 'quantize 1/16' : 'free') + ' · hold to keep out', rx, ry - 6 * u)
+})
+</script></body></html>

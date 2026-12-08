@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beat Clock Spiral · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05, MIT): a spectrogram wound onto a clock. One revolution = one bar at the lab BPM,
+   and each bar sits one ring further out, so the rhythm's repeating pattern lines up as spokes: a kick on every
+   beat draws four bright radial lines, a syncopated hat makes off-beat spokes. You can SEE whether the music
+   (or your own pad playing) is on the grid. Pads draw their own coloured marks on the clock at the moment hit. */
+const meta = { try: 'One turn = one bar. Kicks line up as four spokes; play the pads and see if your hits land on the grid (your marks are the coloured dots).', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+const marks = []
+const kit = VizKit.create({ slug: 'beat-clock-spiral', title: 'Beat Clock Spiral', info: meta, onHit(i, v) { marks.push({ i, v, pending: true }) } })
+const rings = kit.param({ id: 'rings', label: 'Bars shown', min: 4, max: 24, step: 1, value: 10 })
+const c = document.getElementById('c'), out = c.getContext('2d'), buf = document.createElement('canvas'), g = buf.getContext('2d')
+let lastAng = null
+kit.loop(a => {
+  if (VizKit.util.fit(c, 1.5) || buf.width !== c.width) { buf.width = c.width; buf.height = c.height; g.fillStyle = '#04040a'; g.fillRect(0, 0, c.width, c.height) }
+  const W = c.width, H = c.height, R = Math.min(W, H) * 0.47, N = rings.value, inner = R * 0.12
+  const ang = a.barPhase * Math.PI * 2 - Math.PI / 2, ring = a.bar % N
+  // erase the wedge ahead so old bars get overwritten as the hand comes round
+  g.save(); g.translate(W / 2, H / 2)
+  const r0 = inner + (R - inner) * ring / N, r1 = inner + (R - inner) * (ring + 1) / N
+  if (lastAng !== null) {
+    let a0 = lastAng, a1 = ang; if (a1 < a0) a1 += Math.PI * 2
+    const bands = 24
+    for (let b = 0; b < bands; b++) {
+      const f0 = 40 * Math.pow(10000 / 40, b / bands), f1 = 40 * Math.pow(10000 / 40, (b + 1) / bands)
+      let s = 0, k = 0; for (let j = a.binOf(f0); j <= Math.max(a.binOf(f0), a.binOf(f1)); j++) { s += a.freqF[j]; k++ }
+      const v = Math.pow(s / k, 2), rr0 = r0 + (r1 - r0) * b / bands, rr1 = r0 + (r1 - r0) * (b + 1) / bands
+      g.beginPath(); g.arc(0, 0, (rr0 + rr1) / 2, a0, a1 + 0.002); g.lineWidth = rr1 - rr0 + 0.5
+      g.strokeStyle = 'hsl(' + (260 - b * 9) + ',90%,' + (4 + v * 62) + '%)'; g.stroke()
+    }
+  }
+  g.restore()
+  out.drawImage(buf, 0, 0); out.save(); out.translate(W / 2, H / 2)
+  { const g = out
+  for (const m of marks) if (m.pending) { m.pending = false; m.ang = ang; m.r = (r0 + r1) / 2 }
+  for (const m of marks) { g.beginPath(); g.arc(Math.cos(m.ang) * m.r, Math.sin(m.ang) * m.r, 3 + m.v * 6 * (W / 1400 + 0.6), 0, 7); g.fillStyle = 'hsl(' + m.i * 22.5 + ',100%,65%)'; g.fill() }
+  while (marks.length > 400) marks.shift()
+  // beat ticks and the hand
+  g.strokeStyle = '#ffffff30'; g.lineWidth = 1
+  for (let q = 0; q < 16; q++) { const t = q / 16 * Math.PI * 2 - Math.PI / 2, l = q % 4 ? 0.97 : 0.9; g.beginPath(); g.moveTo(Math.cos(t) * R * l, Math.sin(t) * R * l); g.lineTo(Math.cos(t) * R, Math.sin(t) * R); g.stroke() }
+  g.fillStyle = '#04040a'; g.beginPath(); g.arc(0, 0, inner * 0.98, 0, 7); g.fill()
+  g.fillStyle = a.beat ? '#f5c04a' : '#ffffff22'; g.beginPath(); g.arc(0, 0, inner * (0.4 + a.bass * 0.4), 0, 7); g.fill()
+  g.strokeStyle = '#f5c04a'; g.lineWidth = 2; g.beginPath(); g.moveTo(Math.cos(ang) * inner, Math.sin(ang) * inner); g.lineTo(Math.cos(ang) * R, Math.sin(ang) * R); g.stroke()
+  }
+  out.restore(); lastAng = ang
+  if (a.barPhase < 0.02 && ring === 0) for (const m of marks) if (m.r < r1) m.v *= 0.3
+})
+</script></body></html>

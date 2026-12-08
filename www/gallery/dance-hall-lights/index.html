@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dance Hall Lights · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Dance Hall Lights (2026-11-05) — a 3D club room run like a lighting desk: eight moving heads on a truss throw
+   soft volumetric-looking beams (view-angle-faded additive cones) that pool on the floor, a laser fan sweeps over
+   a crowd of silhouettes bobbing on the beat. The show changes pattern every two bars (fan sweep, crossing X,
+   centre focus, circles, beat snaps), colours change every four bars, the crowd jumps on the drop.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'A club with moving heads, lasers and a crowd: the patterns change every 2 bars, the colours every 4, the beams snap on the beat. Pads A–J pick a pattern (holds 8 bars), K lasers on/off, L ; Q W colour sets, E camera, R T Y strobe.', origin: 'Stage-lighting desk idioms (moving-head chases, laser fans) — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const NAMES = ['Fan sweep', 'Crossing X', 'Centre focus', 'Circles', 'Beat snaps', 'Ballyhoo', 'Wave']
+const COLSETS = [[0xff2a6d, 0x05d9e8], [0x8a2be2, 0xffb000], [0x00ff9c, 0x2a6dff], [0xffffff, 0xff3030]]
+let pattern = 0, hold = 0, colset = 0, lasers = true, strobe = 0, camMode = 0, flash = 0
+const kit = VizKit.create({ slug: 'dance-hall-lights', title: 'Dance Hall Lights', info: meta,
+  onHit(i, v) {
+    if (i < 7) { pattern = i; hold = 8; kit.notice(NAMES[i]) }
+    else if (i === 7) lasers = !lasers
+    else if (i < 10 + 2) colset = (i - 8) % COLSETS.length
+    else if (i === 12) camMode = (camMode + 1) % 3
+    else strobe = Math.max(strobe, v)
+  },
+  onBeat(n) {
+    flash = n % 4 === 0 ? 1 : 0.5; snapSeed = Math.random() * 1000; jump = 1
+    if (n % 8 === 0) { if (hold > 0) hold -= 2; else pattern = (pattern + 1) % NAMES.length }
+    if (n % 16 === 0) colset = (colset + 1) % COLSETS.length
+  } })
+let snapSeed = 0, jump = 0
+const hazeP = kit.param({ id: 'haze', label: 'Haze (beam brightness)', min: 0.2, max: 2, value: 1 })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1))
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(65, 1, 0.1, 100)
+const NH = 8, TRUSS_Y = 6.2, ROOM = { w: 22, d: 20, h: 8 }
+// room
+const roomMat = new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { uFlash: { value: 0 }, uCol: { value: new THREE.Color() } },
+  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform float uFlash; uniform vec3 uCol; varying vec3 vP;
+  void main(){ vec2 g = abs(fract(vP.xy * .5) - .5); float l = smoothstep(.47, .5, max(g.x, g.y));
+    vec3 c = vec3(.012, .012, .02) + uCol * (.02 + uFlash * .05) * (1. - vP.y / 8.) + l * .02; gl_FragColor = vec4(c, 1.); }` })
+const room = new THREE.Mesh(new THREE.BoxGeometry(ROOM.w, ROOM.h, ROOM.d), roomMat); room.position.y = ROOM.h / 2 - 0.01; scene.add(room)
+// floor with light pools
+const FU = { uHit: { value: Array.from({ length: NH }, () => new THREE.Vector3()) }, uHitC: { value: Array.from({ length: NH }, () => new THREE.Vector3()) }, uT: { value: 0 }, uStrobe: { value: 0 } }
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.d), new THREE.ShaderMaterial({ uniforms: FU,
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform vec3 uHit[${NH}]; uniform vec3 uHitC[${NH}]; uniform float uStrobe; varying vec3 vW;
+  void main(){ vec3 c = vec3(.015);
+    vec2 g = abs(fract(vW.xz * .5) - .5); c += smoothstep(.48, .5, max(g.x, g.y)) * .015;
+    for (int i = 0; i < ${NH}; i++) { float d = length(vW.xz - uHit[i].xz); c += uHitC[i] * smoothstep(1.3, .2, d) * .9; }
+    gl_FragColor = vec4(c + uStrobe * .6, 1.); }` }))
+floor.rotation.x = -Math.PI / 2; scene.add(floor)
+// truss
+const truss = new THREE.Mesh(new THREE.BoxGeometry(16, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: 0x1a1a22 })); truss.position.set(0, TRUSS_Y + 0.25, -3); scene.add(truss)
+// beams
+const beamGeo = new THREE.CylinderGeometry(0.06, 1.25, 10, 28, 1, true); beamGeo.translate(0, -5, 0)
+const beamMat = (col) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: { uCol: { value: col }, uI: { value: 1 } },
+  vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vA; void main(){ vA = -position.y / 10.; vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform vec3 uCol; uniform float uI; varying vec3 vN; varying vec3 vV; varying float vA; void main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), 2.2); float f = (1. - vA) * (1. - vA) * .7 + .05; gl_FragColor = vec4(uCol * e * f * uI * .55, 1.); }' })
+const heads = []
+for (let i = 0; i < NH; i++) {
+  const g = new THREE.Group(); g.position.set(-7 + i * 2, TRUSS_Y, -3)
+  const col = new THREE.Color(), b = new THREE.Mesh(beamGeo, beamMat(col)); b.frustumCulled = false; g.add(b)
+  const lens = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), new THREE.MeshBasicMaterial({ color: col })); g.add(lens)
+  scene.add(g); heads.push({ g, b, col, lens, dir: new THREE.Vector3(0, -1, 0), to: new THREE.Vector3(0, -1, 0) })
+}
+// lasers
+const NL = 14, lpos = new Float32Array(NL * 6), lgeo = new THREE.BufferGeometry(); lgeo.setAttribute('position', new THREE.BufferAttribute(lpos, 3))
+const lmat = new THREE.LineBasicMaterial({ color: 0x33ff66, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+const laser = new THREE.LineSegments(lgeo, lmat); laser.frustumCulled = false; scene.add(laser)
+// crowd
+const NC = 70, crowd = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.26, 1.0, 4, 8), new THREE.MeshBasicMaterial({ color: 0x050508 }), NC)
+const cd = []
+for (let i = 0; i < NC; i++) { cd.push({ x: (Math.random() - 0.5) * 16, z: 1 + Math.random() * 8, ph: Math.random() * 6.28, s: 0.85 + Math.random() * 0.3 }) }
+scene.add(crowd)
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), DOWN = new THREE.Vector3(0, -1, 0), v3 = new THREE.Vector3(), cA = new THREE.Color(), cB = new THREE.Color()
+function hash(n) { return Math.abs(Math.sin(n * 127.1) * 43758.5453) % 1 }
+function aim(i, a) {
+  const t = a.t, k = i / (NH - 1) - 0.5, ph = a.phase, beatPos = a.beatCount + a.phase
+  let x = 0, z = 0
+  switch (pattern) {
+    case 0: x = k * 10 + Math.sin(t * 1.2) * 5; z = 4 + Math.cos(t * 0.8) * 2; break
+    case 1: x = (i % 2 ? 1 : -1) * Math.sin(beatPos * Math.PI / 2) * 8 + k * 2; z = 4; break
+    case 2: x = Math.sin(t * 0.7) * 2; z = 4.5 + Math.sin(beatPos * Math.PI) * 1.5; break
+    case 3: { const an = t * 2 + i * 0.8; x = k * 8 + Math.cos(an) * 2.5; z = 4 + Math.sin(an) * 2.5; break }
+    case 4: x = (hash(snapSeed + i) - 0.5) * 16; z = 1 + hash(snapSeed + i * 7) * 8; break
+    case 5: x = Math.sin(t * 1.7 + i * 1.3) * 7; z = 4 + Math.sin(t * 1.3 + i * 2.1) * 4; break
+    default: x = k * 14; z = 4 + Math.sin(t * 3 - i * 0.7) * 4
+  }
+  return v3.set(x, 0, z)
+}
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 85 : 65; camera.updateProjectionMatrix() }
+  flash *= Math.exp(-a.dt * 6); strobe *= Math.exp(-a.dt * 3); jump *= Math.exp(-a.dt * 7)
+  const strobeOn = strobe > 0.05 && Math.floor(a.t * 18) % 2 === 0 ? 1 : 0
+  const C = COLSETS[colset]; cA.set(C[0]); cB.set(C[1])
+  for (let i = 0; i < NH; i++) {
+    const H = heads[i], target = aim(i, a)
+    H.to.subVectors(target, H.g.position).normalize()
+    H.dir.lerp(H.to, Math.min(1, a.dt * (pattern === 4 ? 14 : 5))).normalize()
+    q.setFromUnitVectors(DOWN, H.dir); H.g.quaternion.copy(q)
+    const mix = (i % 2) ? 1 : 0
+    H.col.copy(mix ? cB : cA).multiplyScalar((0.55 + a.level * 0.6 + flash * 0.9) * hazeP.value)
+    H.b.material.uniforms.uI.value = 1; H.lens.material.color.copy(H.col)
+    // where the beam meets the floor
+    const tt = -H.g.position.y / H.dir.y
+    FU.uHit.value[i].set(H.g.position.x + H.dir.x * tt, 0, H.g.position.z + H.dir.z * tt)
+    FU.uHitC.value[i].set(H.col.r, H.col.g, H.col.b).multiplyScalar(0.6)
+  }
+  FU.uStrobe.value = strobeOn * strobe; roomMat.uniforms.uFlash.value = flash + strobeOn; roomMat.uniforms.uCol.value.copy(cA)
+  // lasers: fan from the back wall, sweep with the bar, only in the back half of every 4 bars unless forced
+  const lzOn = lasers && (a.bar % 4 >= 2 || a.high > 0.6)
+  laser.visible = lzOn
+  if (lzOn) {
+    const sweep = Math.sin(a.barPhase * Math.PI * 2) * 0.6, lift = Math.sin(a.t * 0.9) * 0.25
+    for (let i = 0; i < NL; i++) {
+      const ang = sweep + (i / (NL - 1) - 0.5) * 1.6, o = i * 6
+      lpos[o] = 0; lpos[o + 1] = 5; lpos[o + 2] = -ROOM.d / 2 + 0.2
+      lpos[o + 3] = Math.sin(ang) * 30; lpos[o + 4] = 5 - (1.2 + lift) * 6 * (0.7 + 0.3 * Math.cos(i)); lpos[o + 5] = -ROOM.d / 2 + Math.cos(ang) * 30
+    }
+    lgeo.attributes.position.needsUpdate = true
+    lmat.color.setHSL((a.bar * 0.13) % 1, 1, 0.5).multiplyScalar(0.7 + flash)
+  }
+  // crowd bobs on the beat, jumps on downbeats
+  for (let i = 0; i < NC; i++) {
+    const c = cd[i], bob = Math.abs(Math.sin((a.beatCount + a.phase) * Math.PI + c.ph * 0.2)) * 0.12 + jump * 0.25 * (0.5 + a.bass) * (hash(i) > 0.4 ? 1 : 0)
+    m4.makeScale(c.s, c.s, c.s); m4.setPosition(c.x + Math.sin(a.t * 0.5 + c.ph) * 0.2, 0.78 * c.s + bob, c.z); crowd.setMatrixAt(i, m4)
+  }
+  crowd.instanceMatrix.needsUpdate = true
+  const sway = Math.sin(a.t * 0.15)
+  if (camMode === 0) { camera.position.set(sway * 2, 1.7 + jump * 0.06, 9.2); camera.lookAt(sway * 0.5, 3.6, -3) }
+  else if (camMode === 1) { camera.position.set(9 * Math.sin(a.t * 0.1), 7, 9); camera.lookAt(0, 1.5, 0) }
+  else { camera.position.set(0, 0.6, 3); camera.lookAt(0, TRUSS_Y, -3) }
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

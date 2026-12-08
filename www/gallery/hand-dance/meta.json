@@ -1,0 +1,19 @@
+{
+ "name": "Hand Dance",
+ "category": "original",
+ "origin": "Eco original, experiment not a commitment (hand tracking: WebXR Hand Input in a headset browser, or Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Tap once (camera + mic), then dance with your hands: fingertips leave light trails, pinch thumb + index to burst (a snap bursts harder), hands apart = bigger, move fast = more energy, hands high = the colour turns, the room's beat makes the fingertips spark. Quest browser: Enter VR, controllers down. No camera: two synthetic hands dance. Double-tap or H = menu.",
+ "tags": [
+  "camera",
+  "hands",
+  "mediapipe",
+  "webxr",
+  "vr",
+  "dance",
+  "experiment"
+ ],
+ "added": "2026-11-16"
+}

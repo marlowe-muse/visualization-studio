@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Body Point Cloud · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Body Point Cloud — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) gives a skeleton; a few thousand
+   points flesh it out into a volumetric body (capsules round each bone, a slab for the torso, a ball for
+   the head), slowly orbiting in pseudo-3D. Points spring to the moving body, coloured as an equalizer from
+   feet (bass) to head (highs). On a drop (a big bass hit after a quieter stretch) or a pad, the body
+   explodes into a cloud and pours back together. No camera → the synthetic dancer is the body.
+   Pads 1–4 explode (gentle → huge), 5–8 colour modes, 9 freeze the orbit, 10+ point density. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: you become a turning cloud of light points coloured feet-bass to head-highs. Wait for the drop: the cloud explodes and pours back into you. Pads 1–4 explode, 5–8 colours, 9 freezes the orbit.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  let mode = 0, freezeOrbit = false, yaw = 0, yawV = 0, quietT = 0, lastDrop = -9, flash = 0, boomReq = 0
+  const kit = VizKit.create({ slug: 'body-point-cloud', title: 'Body Point Cloud', info: meta,
+    onHit(i, v) { if (i < 4) boomReq = (0.4 + i * 0.45) * (0.5 + v); else if (i < 8) mode = i - 4; else if (i === 8) freezeOrbit = !freezeOrbit; else build(1200 + (i - 9) * 500) },
+    onBeat() { yawV += 0.15 } })
+  const springK = kit.param({ id: 'k', label: 'Pull back', min: 2, max: 30, value: 12 })
+  const orbit = kit.param({ id: 'orbit', label: 'Orbit speed', min: 0, max: 1, value: 0.25 })
+  const dropSens = kit.param({ id: 'drop', label: 'Drop sensitivity', min: 0.5, max: 2, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back, whole body in frame' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const BONES = [[11, 13, 0.035], [13, 15, 0.03], [12, 14, 0.035], [14, 16, 0.03], [23, 25, 0.05], [25, 27, 0.04], [24, 26, 0.05], [26, 28, 0.04], [11, 12, 0.03], [23, 24, 0.04]]
+  let pts = []
+  function build(n) {
+    pts = []
+    for (let i = 0; i < n; i++) {
+      const r = Math.random(), p = { x: 0.5, y: 0.5, z: 0, vx: 0, vy: 0, vz: 0, ang: Math.random() * 6.283, t: Math.random(), rr: Math.sqrt(Math.random()), u: Math.random(), w: Math.random() - 0.5 }
+      p.kind = r < 0.3 ? -1 : r < 0.42 ? -2 : (Math.random() * BONES.length) | 0
+      pts.push(p)
+    }
+  }
+  build(2600)
+  const tgt = { x: 0, y: 0, z: 0 }
+  function target(p, P) {
+    if (p.kind === -1) {                                           // torso slab
+      const a = P[11], b = P[12], c2 = P[24], d = P[23]
+      const tx = a.x + (b.x - a.x) * p.u, ty = a.y + (b.y - a.y) * p.u, bx = d.x + (c2.x - d.x) * p.u, by = d.y + (c2.y - d.y) * p.u
+      tgt.x = tx + (bx - tx) * p.t; tgt.y = ty + (by - ty) * p.t; tgt.z = p.w * 0.07
+    } else if (p.kind === -2) {                                    // head ball
+      const r = 0.055 * p.rr, el = (p.t - 0.5) * Math.PI
+      tgt.x = P[0].x + Math.cos(p.ang) * Math.cos(el) * r; tgt.y = P[0].y + Math.sin(el) * r * 1.2; tgt.z = Math.sin(p.ang) * Math.cos(el) * r
+    } else {                                                       // capsule round a bone
+      const [i, j, rad] = BONES[p.kind], A = P[i], B = P[j]
+      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) + 1e-5, nx = -dy / L, ny = dx / L, r = rad * p.rr
+      tgt.x = A.x + dx * p.t + nx * Math.cos(p.ang) * r; tgt.y = A.y + dy * p.t + ny * Math.cos(p.ang) * r; tgt.z = Math.sin(p.ang) * r
+    }
+    return tgt
+  }
+  const bins = []; for (let i = 0; i < 10; i++) bins.push([])
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose
+    // drop detection: a big bass onset after a quieter stretch
+    quietT = a.level < 0.45 ? quietT + a.dt : Math.max(0, quietT - a.dt * 0.5)
+    if (a.onset && a.bass > 0.9 / dropSens.value && (quietT > 2 || a.onsetStrength > 2.2 / dropSens.value) && a.t - lastDrop > 4) { boomReq = 1.2; lastDrop = a.t }
+    if (!freezeOrbit) yaw += (orbit.value * 0.6 + yawV) * a.dt
+    yawV *= Math.exp(-a.dt * 2)
+    let cx = 0.5, cy = 0.5
+    if (P) { cx = (P[23].x + P[24].x) / 2; cy = (P[11].y + P[23].y) / 2 }
+    if (boomReq) {
+      for (const p of pts) { const dx = p.x - cx, dy = p.y - cy, dz = p.z, d = Math.hypot(dx, dy, dz) + 0.02, s = boomReq * (0.6 + Math.random() * 0.9); p.vx += dx / d * s; p.vy += dy / d * s; p.vz += dz / d * s + (Math.random() - 0.5) * s * 0.5 }
+      flash = Math.min(1, boomReq); boomReq = 0
+    }
+    flash *= Math.exp(-a.dt * 3)
+    const k = springK.value, damp = Math.exp(-a.dt * 4), cy0 = Math.cos(yaw), sy0 = Math.sin(yaw)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(2,3,8,' + (0.5 - flash * 0.3) + ')'; g.fillRect(0, 0, W, H)
+    for (const b of bins) b.length = 0
+    for (const p of pts) {
+      if (P) { const t = target(p, P); p.vx += (t.x - p.x) * k * a.dt; p.vy += (t.y - p.y) * k * a.dt; p.vz += (t.z - p.z) * k * a.dt }
+      p.vx *= damp; p.vy *= damp; p.vz *= damp
+      p.x += p.vx * a.dt; p.y += p.vy * a.dt; p.z += p.vz * a.dt
+      // orbit around the body's vertical axis + perspective
+      const rx = (p.x - cx) * cy0 - p.z * sy0, rz = (p.x - cx) * sy0 + p.z * cy0, persp = 1 / Math.max(0.35, 1 + rz * 1.6)
+      const sx = M.X({ x: cx + rx * persp }), sy = M.Y({ y: cy + (p.y - cy) * persp })
+      const band = mode === 1 ? ((p.kind + 3) % 10) : Math.max(0, Math.min(9, ((1 - p.y) * 10) | 0))
+      bins[band].push(sx, sy, persp)
+    }
+    g.globalCompositeOperation = 'lighter'
+    for (let b = 0; b < 10; b++) {
+      const arr = bins[b]; if (!arr.length) continue
+      const lv = a.freqF[Math.floor(Math.pow(b / 10, 1.7) * 300) + 2] || 0
+      const hue = mode === 2 ? 190 + b * 4 : mode === 3 ? (a.t * 30 + b * 36) : 10 + b * 28
+      g.fillStyle = 'hsla(' + hue + ',' + (mode === 2 ? 30 : 95) + '%,' + (45 + lv * 40 + flash * 15) + '%,' + (0.45 + lv * 0.5) + ')'
+      const s = (1.6 + lv * 2.2) * u
+      for (let i = 0; i < arr.length; i += 3) { const r = s * arr[i + 2]; g.fillRect(arr[i] - r / 2, arr[i + 1] - r / 2, r, r) }
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

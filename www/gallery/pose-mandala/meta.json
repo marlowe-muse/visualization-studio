@@ -1,0 +1,19 @@
+{
+ "name": "Pose Mandala",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance big: your live pose is copied 8× round the centre (alternate copies mirrored) into a glowing mandala with long trails that turns a notch on each beat. No camera: the synthetic dancer. Pads 1–4 copies (6/8/12/16), 5 heads in/out, 6 mirror, 7 trail length, 8 freeze.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "mandala",
+  "kaleidoscope",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

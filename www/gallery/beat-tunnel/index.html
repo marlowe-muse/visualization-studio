@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beat Tunnel · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Eco original (2026-11-05): a tunnel you fall through on the beat — rings spawn on each beat at the lab BPM,
+   the walls are the spectrum, the bass breathes the radius. Pads punch a flash ring + rotate. */
+const meta = { try: 'Dance to it: each beat throws you one ring deeper. Pads punch light rings; Twist makes it corkscrew.', origin: 'Eco original', license: 'MIT', sellable: 'yes' }
+let twistKick = 0
+const kit = VizKit.create({ slug: 'beat-tunnel', title: 'Beat Tunnel', info: meta, onHit(i, v) { twistKick += v * (i % 2 ? -1 : 1) } })
+const twist = kit.param({ id: 'twist', label: 'Twist', min: 0, max: 3, value: 0.8 })
+const speed = kit.param({ id: 'speed', label: 'Fall speed', min: 0.2, max: 3, value: 1 })
+let tw = 0, depth = 0
+const sh = VizKit.util.shader(document.getElementById('c'), `
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float r=length(uv), a=atan(uv.y,uv.x);
+  float z=.35/max(r,1e-3)+uDepth;
+  a+=uTw*z*.15;
+  float seg=fract(a/6.2831853*12.);
+  float spec=texture2D(iSpectrum,vec2(fract(a/6.2831853+.5)*.5+.02,.25)).r;
+  float rings=smoothstep(.06,0.,abs(fract(z*.5)-.5)-.44);
+  float beatRing=smoothstep(.12,0.,abs(fract(z*.5-iPhase*.5)-.5)-.4)*(1.-iPhase);
+  vec3 col=.5+.5*cos(vec3(0,2,4)+z*.4+iTime*.2+spec*2.);
+  float wall=smoothstep(.1,.8,spec)*smoothstep(.5,.15,abs(seg-.5)*(1.-iBass*.4));
+  vec3 c=col*(wall*.55+rings*.45+beatRing*1.1)+vec3(1.,.8,.5)*iHit*smoothstep(.4,0.,abs(r-.25-iHit*.2));
+  c*=smoothstep(0.,.25,r)*(1.+iBass*.6);
+  c*=smoothstep(2.5,.4,r);c=c/(1.+c*.6);o=vec4(pow(c,vec3(1.1)),1.);
+}`, { uniforms: 'uniform float uTw, uDepth;' })
+kit.loop(a => {
+  twistKick *= Math.exp(-a.dt * 3); tw += (twist.value * (1 + a.mid) + twistKick * 4 - tw) * Math.min(1, a.dt * 4)
+  depth += a.dt * speed.value * (a.bpm / 60) * (0.6 + a.bass)
+  sh.draw(a, { uTw: tw, uDepth: depth })
+})
+</script></body></html>

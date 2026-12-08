@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Desert Night Fire · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script type="module">
+/* Desert Night Fire (2026-11-05) — a fire burning in the desert under the Milky Way, five dancers circling it. The
+   flames lick higher with the bass, every onset throws a burst of sparks into the sky, the firelight flickers
+   across the dunes and each dancer throws a long shadow outward over the sand (computed per pixel from the fire's
+   position). The dancers bob and turn on the beat. For ecstatic-dance sets.
+   Own code by Eco (MIT) using three.js r187 (MIT), vendored in ../vendor/three/. */
+import * as THREE from '../vendor/three/three.module.js'
+const meta = { try: 'A fire in the desert under the Milky Way: flames rise with the bass, onsets throw sparks, five dancers circle it casting long shadows on the dunes. Pads A–K spark bursts, L ; Q fire colour (wood, copper-green, spirit-blue), W camera, E–Y dancers spin.', origin: 'Desert fire circle — own code by Eco', author: 'Eco (uses three.js by mrdoob & contributors)', license: 'MIT', sellable: 'yes', upstream: 'https://github.com/mrdoob/three.js' }
+const FIRES = [[1.0, 0.55, 0.15], [0.3, 1.0, 0.55], [0.35, 0.6, 1.0]]
+let fireI = 0, camI = 0, spin = 0
+const kit = VizKit.create({ slug: 'desert-night-fire', title: 'Desert Night Fire', info: meta,
+  onHit(i, v) {
+    if (i < 8) sparks(40 + v * 80)
+    else if (i < 11) fireI = i - 8
+    else if (i === 11) camI = (camI + 1) % 3
+    else spin = Math.max(spin, v)
+  },
+  onBeat(n) { if (n % 4 === 0) sparks(25) } })
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+const dpr = Math.min(1.5, window.devicePixelRatio || 1); renderer.setPixelRatio(dpr)
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.1, 600)
+const ND = 5
+const DU = { uFire: { value: new THREE.Color() }, uFlick: { value: 1 }, uD: { value: Array.from({ length: ND }, () => new THREE.Vector3()) } }
+const DUNE = 'float dune(vec2 p){ return sin(p.x * .08 + sin(p.y * .05) * 2.) * 1.6 + sin(p.y * .11 + p.x * .03) * 1.1 + sin(p.x * .21 + p.y * .17) * .3; }'
+// dunes with fire light + dancer shadows
+const dunes = new THREE.Mesh(new THREE.PlaneGeometry(400, 400, 200, 200), new THREE.ShaderMaterial({ uniforms: DU,
+  vertexShader: DUNE + `varying vec3 vW; void main(){ vec3 p = position; float d = length(p.xy); float flat_ = smoothstep(6., 18., d); p.z = dune(p.xy) * flat_ - .2 * (1. - flat_); vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform vec3 uFire; uniform float uFlick; uniform vec3 uD[${ND}]; varying vec3 vW;
+  void main(){ vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.) n = -n;
+    vec3 F = vec3(0., 1.2, 0.); vec3 L = F - vW; float d = length(L); L /= d;
+    float lit = max(dot(n, L), 0.) * uFlick * 26. / (1. + d * d * .12);
+    float sh = 1.;
+    vec2 fp = vW.xz, dirP = normalize(fp + 1e-4); float dp = length(fp);
+    for (int i = 0; i < ${ND}; i++) { vec2 dd = uD[i].xz; float dD = length(dd); vec2 dirD = dd / dD;
+      float along = dot(fp, dirD), lat = abs(fp.x * dirD.y - fp.y * dirD.x);
+      float wdt = .32 * along / dD; float beyond = smoothstep(dD - .1, dD + .3, along) * smoothstep(dD * 7., dD * 2., along);
+      sh *= 1. - .85 * beyond * smoothstep(wdt, wdt * .4, lat); }
+    vec3 moon = vec3(.05, .06, .1) * (.4 + .6 * max(dot(n, normalize(vec3(-.4, .5, -.6))), 0.));
+    vec3 c = moon + vec3(.55, .4, .28) * uFire * lit * sh;
+    float fog = smoothstep(60., 220., d); c = mix(c, vec3(.012, .015, .03), fog);
+    gl_FragColor = vec4(c, 1.); }` }))
+dunes.rotation.x = -Math.PI / 2; scene.add(dunes)
+// sky: gradient + stars + milky way band
+const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `varying vec3 vD; float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.71))) * 43758.5453); }
+  void main(){ vec3 d = normalize(vD); float y = max(d.y, 0.);
+    vec3 c = mix(vec3(.03, .035, .07), vec3(.004, .006, .02), pow(y, .4));
+    float band = exp(-pow(dot(d, normalize(vec3(.3, .55, -.78))), 2.) * 14.);
+    vec3 cell = floor(d * 320.); float s = step(.996 - band * .01, h(cell)) * (.3 + .7 * h(cell + 2.));
+    c += s * vec3(.9, .9, 1.) + band * vec3(.08, .07, .1) * (.6 + .4 * h(floor(d * 60.)));
+    gl_FragColor = vec4(c * step(-.02, d.y), 1.); }` }))
+scene.add(sky)
+// fire: crossed flame planes with a noise shader
+const FU = { uT: { value: 0 }, uH: { value: 1 }, uFire: DU.uFire }
+const flameMat = new THREE.ShaderMaterial({ uniforms: FU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  vertexShader: 'uniform float uH; varying vec2 vUv; void main(){ vUv = uv; vec3 p = position; p.y *= uH; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }',
+  fragmentShader: `uniform float uT; uniform vec3 uFire; varying vec2 vUv;
+  float n(vec2 p){ return sin(p.x * 3.1 + sin(p.y * 2.3 - uT * 4.)) * sin(p.y * 2.7 - uT * 6. + sin(p.x * 4.1)); }
+  void main(){ vec2 p = vUv; float x = (p.x - .5) * 2.; float y = p.y;
+    float shape = 1. - abs(x) / (1.05 - y) ; float turb = n(vec2(x * 2., y * 4.)) * .25 + n(vec2(x * 5., y * 8.) + 3.) * .12;
+    float f = smoothstep(0., .35, shape + turb - y * .55) * smoothstep(1., .55, y + turb * .3);
+    vec3 c = mix(uFire, vec3(1., .95, .8), smoothstep(.4, 1., f) * (1. - y)) * f;
+    gl_FragColor = vec4(c * 1.4, 1.); }` })
+const fire = new THREE.Group(); scene.add(fire)
+for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 3.2).translate(0, 1.6, 0), flameMat); m.rotation.y = i * Math.PI / 4; fire.add(m) }
+const logs = new THREE.Group(); scene.add(logs)
+for (let i = 0; i < 5; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.6, 6), new THREE.MeshBasicMaterial({ color: 0x1a0e08 })); l.rotation.set(Math.PI / 2 - 0.5, i / 5 * Math.PI * 2, 0); l.position.y = 0.25; logs.add(l) }
+const fireL = new THREE.PointLight(0xff8030, 40, 0, 1.6); fireL.position.set(0, 1.4, 0); scene.add(fireL)
+// dancers: silhouettes lit from the fire side
+const dancerMat = new THREE.MeshLambertMaterial({ color: 0x2a1a12 })
+const dancers = []
+for (let i = 0; i < ND; i++) {
+  const g = new THREE.Group(), body = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.85, 4, 8), dancerMat); body.position.y = 0.95
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 8), dancerMat); head.position.y = 1.72
+  const armG = new THREE.BoxGeometry(0.09, 0.7, 0.09).translate(0, 0.35, 0), aL = new THREE.Mesh(armG, dancerMat), aR = new THREE.Mesh(armG, dancerMat)
+  aL.position.set(-0.22, 1.35, 0); aR.position.set(0.22, 1.35, 0); g.add(body, head, aL, aR); scene.add(g)
+  dancers.push({ g, aL, aR, ph: i / ND * Math.PI * 2, r: 3.2 + (i % 2) * 0.6, style: i % 3 })
+}
+// sparks
+const NS = 900, spos = new Float32Array(NS * 3), sv = new Float32Array(NS * 3), slife = new Float32Array(NS)
+const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(spos, 3).setUsage(THREE.DynamicDrawUsage)); sg.setAttribute('aL', new THREE.BufferAttribute(slife, 1).setUsage(THREE.DynamicDrawUsage))
+const sparkPts = new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: { uFire: DU.uFire, uPx: { value: dpr } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'attribute float aL; uniform float uPx; varying float vL; void main(){ vL = aL; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = uPx * (1. + aL * 2.5) * (14. / -mv.z) * step(.001, aL); }',
+  fragmentShader: 'uniform vec3 uFire; varying float vL; void main(){ vec2 q = gl_PointCoord - .5; if (dot(q, q) > .25) discard; gl_FragColor = vec4(mix(uFire, vec3(1., .95, .7), vL) * vL * 1.5, 1.); }' }))
+sparkPts.frustumCulled = false; scene.add(sparkPts)
+let sNext = 0
+function sparks(n) { for (let k = 0; k < n; k++) { const i = sNext; sNext = (sNext + 1) % NS; spos.set([(Math.random() - 0.5) * 0.6, 1 + Math.random(), (Math.random() - 0.5) * 0.6], i * 3); sv.set([(Math.random() - 0.5) * 2.2, 3 + Math.random() * 5, (Math.random() - 0.5) * 2.2], i * 3); slife[i] = 0.7 + Math.random() * 0.3 } }
+const CAMS = [[0, 2.4, 12, 0, 1.6, 0], [9, 1.2, 6, 0, 2.2, 0], [0, 14, 9, 0, 0, 0]]
+const camP = new THREE.Vector3(...CAMS[0].slice(0, 3)), camL = new THREE.Vector3(0, 1.6, 0), fireC = new THREE.Color()
+let w = 0, h = 0
+kit.loop(a => {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight
+  if (cw !== w || ch !== h) { w = cw; h = ch; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 75 : 55; camera.updateProjectionMatrix() }
+  fireC.lerp(new THREE.Color(...FIRES[fireI]), Math.min(1, a.dt * 2)); DU.uFire.value.copy(fireC)
+  const flick = 0.75 + Math.sin(a.t * 17) * 0.06 + Math.sin(a.t * 29 + 1) * 0.05 + a.bass * 0.4
+  DU.uFlick.value = flick; fireL.color.copy(fireC); fireL.intensity = 25 * flick + a.level * 20
+  FU.uT.value = a.t; FU.uH.value = 0.85 + a.bass * 0.9 + a.level * 0.3
+  fire.rotation.y += a.dt * 0.3
+  if (a.onset) sparks(10 + Math.min(1, a.onsetStrength) * 30)
+  for (let i = 0; i < NS; i++) { if (slife[i] <= 0) continue; const o = i * 3; sv[o + 1] -= a.dt * 1.5; sv[o] *= 0.99; sv[o + 2] *= 0.99; spos[o] += sv[o] * a.dt + Math.sin(a.t * 3 + i) * a.dt * 0.3; spos[o + 1] += sv[o + 1] * a.dt; spos[o + 2] += sv[o + 2] * a.dt; slife[i] -= a.dt * 0.45 }
+  sg.attributes.position.needsUpdate = true; sg.attributes.aL.needsUpdate = true
+  spin *= Math.exp(-a.dt * 0.8)
+  const beatPos = a.beatCount + a.phase
+  dancers.forEach((d, i) => {
+    d.ph += a.dt * (0.12 + spin * 0.8)
+    const x = Math.cos(d.ph) * d.r, z = Math.sin(d.ph) * d.r, bob = Math.abs(Math.sin(beatPos * Math.PI + i)) * 0.12
+    d.g.position.set(x, bob - 0.1, z); d.g.rotation.y = -d.ph + Math.sin(beatPos * Math.PI * 0.5 + i) * 0.8 + spin * a.t * 6
+    const up = d.style === 0 ? 2.6 : d.style === 1 ? 1.4 + Math.sin(beatPos * Math.PI) * 1.0 : 0.6 + Math.abs(Math.sin(beatPos * Math.PI * 0.5)) * 2.2
+    d.aL.rotation.z = Math.PI - up + Math.sin(beatPos * Math.PI + i) * 0.3; d.aR.rotation.z = -(Math.PI - up) - Math.sin(beatPos * Math.PI + i + 1) * 0.3
+    DU.uD.value[i].set(x, 0, z)
+  })
+  const C = CAMS[camI]; camP.lerp(new THREE.Vector3(C[0], C[1], C[2]), Math.min(1, a.dt * 1.5)); camL.lerp(new THREE.Vector3(C[3], C[4], C[5]), Math.min(1, a.dt * 1.5))
+  const o = a.t * 0.04, co = Math.cos(o), so = Math.sin(o)
+  camera.position.set(camP.x * co - camP.z * so, camP.y, camP.x * so + camP.z * co); camera.lookAt(camL)
+  sky.position.copy(camera.position)
+  renderer.setClearColor(0x000000); renderer.render(scene, camera)
+})
+</script></body></html>

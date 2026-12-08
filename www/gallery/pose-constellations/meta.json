@@ -1,0 +1,19 @@
+{
+ "name": "Pose Constellations",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and strike shapes: your joints are stars joined into a constellation, and every 2 bars your pose is set into the night sky with a name read from its shape (The Reacher, The Leaping Strider…), each twinkling with its own band. No camera: the synthetic dancer fills the sky. Pad 1 sets one now, 2 clears, 3 names, 4 interval.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "constellations",
+  "stars",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

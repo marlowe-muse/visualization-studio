@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kaleido Flowers · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Kaleido Flowers — Eco original, 2026-11-06, MIT.
+   A kaleidoscope full of soft translucent petals: a field of drifting flower heads is folded through mirror
+   wedges, and the whole mandala turns one notch on every beat (eases there, then rests), so it breathes in time.
+   Bass swells the blossoms, mids drift the field, highs add dewdrop sparkles, the spectrum tints each flower.
+   Pads 1–4 palette (spring / sunset / lavender-mint / white lotus), 5–8 mirrors (6 / 8 / 12 / 4),
+   9–12 turn step size (small / medium / large / reverse), 13–16 bloom pulse. */
+const info = { try: 'A kaleidoscope of soft petals that turns one notch on every beat and rests. A S D F colour, G H J K mirror count, L ; Q W turn step (small / medium / large / reverse), E R T Y bloom pulse.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[1, .45, .6], [.5, .9, .4], [1, .9, .4]], [[1, .4, .2], [.9, .2, .5], [1, .8, .3]], [[.7, .55, 1], [.5, 1, .8], [1, .9, 1]], [[1, 1, .95], [1, .85, .9], [.9, 1, .9]]]
+const MIRRORS = [6, 8, 12, 4], STEPS = [.08, .2, .45, -.2]
+let p1 = [1, .45, .6], p2 = [.5, .9, .4], p3 = [1, .9, .4], palI = 0, mir = 6, stepI = 1, ang = 0, angT = 0, bloom = 0
+const kit = VizKit.create({ slug: 'kaleido-flowers', title: 'Kaleido Flowers', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) mir = MIRRORS[i - 4]; else if (i < 12) stepI = i - 8; else bloom = 1
+}, onBeat() { angT += STEPS[stepI] } })
+const UNI = 'uniform vec3 uP1,uP2,uP3;uniform float uMir,uAng,uBloom;'
+const FRAG = `
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+vec2 h22(vec2 p){p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float r=length(uv), a=atan(uv.y,uv.x+1e-6)+uAng;
+  float seg=6.28318/max(floor(uMir+.5),1.);
+  a=mod(a,seg); a=abs(a-seg*.5);
+  vec2 p=vec2(cos(a),sin(a))*r;
+  p=p*2.6+vec2(iTime*.05*(1.+iMid),iTime*.03);
+  vec3 col=mix(uP3*.08,vec3(.02,.02,.03),r);
+  // flower field: one blossom per cell, 3x3 neighbourhood so petals overlap softly
+  vec2 id=floor(p), f=fract(p);
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+    vec2 g=vec2(float(i),float(j)); vec2 h=h22(id+g);
+    vec2 c=g+.5+(h-.5)*.6-f;
+    float d=length(c), ph=atan(c.y,c.x+1e-6);
+    float k=5.+floor(h.x*4.);
+    float sz=(.28+.18*h.y)*(1.+iBass*.25+uBloom*.3);
+    float petal=sz*(.55+.45*abs(cos(ph*k*.5+h.y*6.+iTime*.2)));
+    float m=1.-smoothstep(petal-.05,petal+.02,d);
+    float spec=texture2D(iSpectrum,vec2(.03+h.x*.6,.25)).r;
+    vec3 pc=h.x<.33?uP1:(h.x<.66?uP2:uP3);
+    pc*=.55+.45*d/max(petal,.01)+spec*.5;              // lighter toward the petal tips
+    col=mix(col,pc,m*.7);
+    col+=uP3*(1.-smoothstep(0.,.05,d))*(.4+spec);        // golden heart
+  }
+  // dew sparkles
+  vec2 sg=floor(p*9.); float sh=h22(sg).x;
+  col+=vec3(1.)*step(1.-iHigh*.03-.002,sh)*.7;
+  col*=1.-.3*r*r;
+  col=1.-exp(-max(col,0.)*1.5);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { p1[j] += (P[0][j] - p1[j]) * k; p2[j] += (P[1][j] - p2[j]) * k; p3[j] += (P[2][j] - p3[j]) * k }
+  ang += (angT - ang) * Math.min(1, a.dt * 6); bloom *= Math.exp(-a.dt * 3)
+  sh.draw(a, { uP1: p1, uP2: p2, uP3: p3, uMir: mir, uAng: ang, uBloom: bloom })
+})
+</script></body></html>

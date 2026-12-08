@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chakra Column · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Chakra Column — Eco original (2026-11-05), MIT, sellable.
+   Seven spinning lotus wheels stacked up a seated body's column, root to crown, each glowing with its own
+   slice of the spectrum: root = sub-bass (red), sacral = bass (orange), solar = low-mids (yellow), heart =
+   mids (green), throat = upper-mids (blue), third eye = presence (indigo), crown = air (violet). Petal
+   counts follow the traditional lotus (4, 6, 10, 12, 16, 2, many). Every bar a pulse of light rises up the
+   column from root to crown. Pads 1–7 ignite one wheel, pad 8 sends the rising pulse, the rest flare all. */
+const meta = { try: 'Watch the spectrum climb the body: sub-bass lights the red root, the air lights the violet crown. Every bar a pulse of light rises up the column. Pads A–J ignite one wheel each (root → crown), K sends the rising pulse, the rest flare everything.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const CH = [{ n: 'root', hue: 0, pet: 4, lo: 30, hi: 70 }, { n: 'sacral', hue: 28, pet: 6, lo: 70, hi: 160 }, { n: 'solar', hue: 52, pet: 10, lo: 160, hi: 400 },
+  { n: 'heart', hue: 130, pet: 12, lo: 400, hi: 1000 }, { n: 'throat', hue: 200, pet: 16, lo: 1000, hi: 2500 }, { n: 'third eye', hue: 245, pet: 2, lo: 2500, hi: 6000 }, { n: 'crown', hue: 280, pet: 32, lo: 6000, hi: 16000 }]
+for (const ch of CH) { ch.v = 0; ch.kick = 0; ch.rot = Math.random() * 6 }
+const rises = []
+const kit = VizKit.create({ slug: 'chakra-column', title: 'Chakra Column', info: meta,
+  onHit(i, v) { if (i < 7) CH[i].kick = Math.max(CH[i].kick, v); else if (i === 7) rises.push(0); else for (const ch of CH) ch.kick = Math.max(ch.kick, v * 0.6) },
+  onBeat(n) { if (n % 4 === 0) rises.push(0) } })
+const spin = kit.param({ id: 'spin', label: 'Spin', min: 0, max: 3, value: 1 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+function band(a, lo, hi) {
+  const nyq = (a.sampleRate || 48000) / 2, n = a.freq.length, i0 = Math.max(1, Math.floor(lo / nyq * n)), i1 = Math.max(i0 + 1, Math.min(n, Math.ceil(hi / nyq * n)))
+  let s = 0; for (let i = i0; i < i1; i++) s += a.freq[i]; return s / (i1 - i0) / 255
+}
+const ref = CH.map(() => 0.3)
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2
+  const top = H * 0.14, bot = H * 0.86
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(5,3,10,0.35)'; g.fillRect(0, 0, W, H)
+  // seated silhouette (soft)
+  const S = (bot - top)
+  g.fillStyle = 'rgba(40,30,70,0.25)'
+  g.beginPath(); g.ellipse(cx, top + S * 0.06, S * 0.06, S * 0.075, 0, 0, 6.283); g.fill()
+  g.beginPath(); g.moveTo(cx - S * 0.1, top + S * 0.18); g.quadraticCurveTo(cx - S * 0.16, top + S * 0.55, cx - S * 0.12, top + S * 0.8); g.lineTo(cx - S * 0.38, bot); g.lineTo(cx + S * 0.38, bot); g.lineTo(cx + S * 0.12, top + S * 0.8); g.quadraticCurveTo(cx + S * 0.16, top + S * 0.55, cx + S * 0.1, top + S * 0.18); g.closePath(); g.fill()
+  g.globalCompositeOperation = 'lighter'
+  // the column (sushumna)
+  const cg = g.createLinearGradient(0, bot, 0, top); CH.forEach((ch, k) => cg.addColorStop(k / 6, 'hsla(' + ch.hue + ',90%,55%,' + (0.15 + ch.v * 0.3) + ')'))
+  g.fillStyle = cg; g.fillRect(cx - 2 * u, top, 4 * u, bot - top)
+  for (let i = rises.length - 1; i >= 0; i--) { rises[i] += a.dt / (2 * 60 / a.bpm); if (rises[i] > 1.2) rises.splice(i, 1) }
+  CH.forEach((ch, k) => {
+    const raw = band(a, ch.lo, ch.hi)
+    ref[k] = Math.max(raw, ref[k] * Math.exp(-a.dt / 20), 0.05)
+    let rise = 0; for (const r of rises) rise += Math.exp(-Math.pow((r - k / 6) * 7, 2))
+    const target = Math.min(1.4, raw / ref[k] * 0.9 + ch.kick + rise * 0.6)
+    ch.v += (target - ch.v) * Math.min(1, a.dt * 10); ch.kick *= Math.exp(-a.dt * 2.5)
+    ch.rot += a.dt * spin.value * (0.3 + ch.v * 1.5) * (k % 2 ? -1 : 1)
+    const y = bot - (k / 6) * (bot - top) - S * 0.04, R = M * (0.045 + ch.v * 0.05) * (k === 6 ? 1.3 : 1)
+    // halo
+    const hg = g.createRadialGradient(cx, y, 0, cx, y, R * 3.2)
+    hg.addColorStop(0, 'hsla(' + ch.hue + ',100%,70%,' + (0.25 + ch.v * 0.45) + ')'); hg.addColorStop(1, 'hsla(' + ch.hue + ',100%,50%,0)')
+    g.fillStyle = hg; g.fillRect(cx - R * 3.2, y - R * 3.2, R * 6.4, R * 6.4)
+    // lotus petals
+    const pet = ch.pet
+    g.fillStyle = 'hsla(' + ch.hue + ',95%,' + (45 + ch.v * 30) + '%,' + (0.35 + ch.v * 0.4) + ')'
+    for (let p = 0; p < pet; p++) {
+      const an = ch.rot + p / pet * 6.283, pr = R * (pet > 16 ? 1.15 : 1.25)
+      g.beginPath(); g.ellipse(cx + Math.cos(an) * pr * 0.6, y + Math.sin(an) * pr * 0.6 * 0.9, pr * (pet > 16 ? 0.22 : pet === 2 ? 0.75 : 0.5), pr * (pet > 16 ? 0.07 : 0.18), an, 0, 6.283); g.fill()
+    }
+    g.strokeStyle = 'hsla(' + ch.hue + ',100%,85%,' + (0.4 + ch.v * 0.5) + ')'; g.lineWidth = 1.5 * u
+    g.beginPath(); g.arc(cx, y, R * 0.45, 0, 6.283); g.stroke()
+    g.fillStyle = 'hsla(' + ch.hue + ',100%,92%,' + (0.5 + ch.v * 0.5) + ')'; g.beginPath(); g.arc(cx, y, R * 0.18, 0, 6.283); g.fill()
+  })
+  // crown: rays when the air is alive
+  const cr = CH[6]; if (cr.v > 0.3) { const y = top - S * 0.03; g.strokeStyle = 'hsla(285,90%,80%,' + (cr.v - 0.3) * 0.5 + ')'; g.lineWidth = 1.2 * u; g.beginPath(); for (let k = 0; k < 24; k++) { const an = -Math.PI / 2 + (k / 23 - 0.5) * 2.4; g.moveTo(cx + Math.cos(an) * M * 0.05, y + Math.sin(an) * M * 0.05); g.lineTo(cx + Math.cos(an) * M * (0.1 + cr.v * 0.12), y + Math.sin(an) * M * (0.1 + cr.v * 0.12)) } g.stroke() }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

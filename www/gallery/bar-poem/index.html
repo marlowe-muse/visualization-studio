@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bar Poem · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Bar Poem — Eco original (2026-11-05), MIT, sellable. A visualizer made of words: every bar it composes one
+   line of a poem from word banks keyed to the music's mood over that bar — energy (quiet ↔ loud), brightness
+   (dark ↔ bright spectrum), weight (bass share) and busyness (onsets per bar) — using small grammar templates
+   so the lines read like verse. The new line types itself in on the beat, word by word, sized and coloured by
+   the mood; older lines drift up and fade, so the screen holds a stanza. Pads 1–8 pick a theme for the word
+   banks (body, sea, night, fire, forest, sky, city, heart); pads 9–16 force a line break with a big word. */
+const meta = { try: 'Watch a poem being written by the music, one line per bar: loud bright bars give bright fast words, quiet dark bars give slow heavy ones; older lines float up as a stanza. Pads A–K pick a theme (body, sea, night, fire, forest, sky, city, heart), Q–Y shout a single word.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const THEMES = {
+  body: { n: ['spine', 'breath', 'hips', 'hands', 'skin', 'heel', 'heart', 'shoulders', 'feet', 'pulse'], p: ['the floor', 'the sweat', 'the bones', 'the ribs'] },
+  sea: { n: ['tide', 'salt', 'swell', 'foam', 'reef', 'current', 'depth', 'wave', 'shore', 'gull'], p: ['the deep', 'the undertow', 'the spray', 'the moon'] },
+  night: { n: ['moon', 'lantern', 'shadow', 'owl', 'ember', 'star', 'hush', 'smoke', 'dream', 'door'], p: ['the dark', 'the hour', 'the window', 'the stars'] },
+  fire: { n: ['flame', 'spark', 'ash', 'coal', 'blaze', 'heat', 'flare', 'kindling', 'smoke', 'glow'], p: ['the fire', 'the ember', 'the hearth', 'the sun'] },
+  forest: { n: ['root', 'moss', 'fern', 'branch', 'deer', 'rain', 'bark', 'clearing', 'leaf', 'path'], p: ['the trees', 'the soil', 'the canopy', 'the creek'] },
+  sky: { n: ['wing', 'cloud', 'wind', 'kite', 'thunder', 'blue', 'horizon', 'feather', 'sun', 'storm'], p: ['the air', 'the sky', 'the weather', 'the height'] },
+  city: { n: ['neon', 'street', 'engine', 'rooftop', 'siren', 'glass', 'crowd', 'train', 'concrete', 'signal'], p: ['the city', 'the traffic', 'the towers', 'the night bus'] },
+  heart: { n: ['longing', 'mercy', 'laughter', 'tremble', 'promise', 'ache', 'welcome', 'tenderness', 'yes', 'home'], p: ['the heart', 'the open', 'the true', 'the other'] } }
+const TK = Object.keys(THEMES)
+const V = { loud: ['burns', 'breaks', 'leaps', 'roars', 'spins', 'shatters', 'rises', 'pounds'], soft: ['rests', 'settles', 'listens', 'drifts', 'waits', 'softens', 'sleeps', 'hums'], mid: ['turns', 'sways', 'opens', 'carries', 'circles', 'gathers', 'calls', 'answers'] }
+const ADJ = { bright: ['gold', 'shining', 'white', 'electric', 'quick', 'singing'], dark: ['deep', 'low', 'slow', 'heavy', 'hollow', 'violet'], warm: ['warm', 'red', 'wild', 'open', 'alive', 'tender'] }
+const SHOUT = ['NOW', 'YES', 'AGAIN', 'HERE', 'BREATHE', 'RISE', 'LET GO', 'TOGETHER']
+let theme = 'night', lines = [], acc = null, lastBar = -1, seed = 1
+const kit = VizKit.create({ slug: 'bar-poem', title: 'Bar Poem', info: meta,
+  onHit(i) { if (i < 8) { theme = TK[i]; kit.notice('theme: ' + theme) } else addLine([SHOUT[i - 8]], { e: 1, b: 0.8, w: 0.5, busy: 1, big: true }) } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const R = arr => { seed = (seed * 16807) % 2147483647; return arr[seed % arr.length] }
+function compose(m) {
+  const T = THEMES[theme], adj = m.b > 0.55 ? ADJ.bright : m.w > 0.5 ? ADJ.dark : ADJ.warm, verb = m.e > 0.6 ? V.loud : m.e < 0.3 ? V.soft : V.mid
+  const forms = [
+    () => ['the', R(adj), R(T.n), R(verb)],
+    () => [R(T.n), 'and', R(T.n), R(verb), 'in', R(T.p)],
+    () => ['my', R(T.n), R(verb), 'like', R(adj), R(T.n)],
+    () => ['through', R(T.p), 'a', R(adj), R(T.n)],
+    () => [R(verb), ',', R(verb), ',', R(T.n), '—'],
+    () => ['and', 'still', 'the', R(T.n), R(verb)]]
+  // busy bars take the short choppy forms, calm bars the long ones
+  const pick = m.busy > 0.6 ? [0, 4, 4, 3][Math.floor(m.e * 3.99)] : m.e < 0.3 ? [5, 1, 2][seed % 3] : (seed % 6)
+  return forms[pick]().join(' ').replace(/ ,/g, ',').split(' ')
+}
+function addLine(words, m) { lines.push({ words, m, born: 0, hue: m.b > 0.55 ? 45 : m.w > 0.5 ? 260 : 15 }); if (lines.length > 9) lines.shift() }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700
+  if (!acc) acc = { n: 0, e: 0, b: 0, w: 0, on: 0 }
+  let s = 0, m = 0; for (let i = 2; i < 500; i++) { s += a.freq[i] * i; m += a.freq[i] }
+  acc.n++; acc.e += a.level; acc.b += m ? Math.min(1, s / m / 160) : 0.3; acc.w += a.bass / (a.bass + a.mid + a.high + 1e-3); if (a.onset) acc.on++
+  if (a.bar !== lastBar) {
+    if (lastBar >= 0 && acc.n > 5) { const mm = { e: acc.e / acc.n, b: acc.b / acc.n, w: acc.w / acc.n * 2, busy: Math.min(1, acc.on / 8) }; seed = (a.bar * 7919 + TK.indexOf(theme) * 31) % 2147483647 || 1; addLine(compose(mm), mm) }
+    lastBar = a.bar; acc = { n: 0, e: 0, b: 0, w: 0, on: 0 }
+  }
+  if (!lines.length) addLine(['listen', '—', 'the', 'night', 'begins'], { e: 0.3, b: 0.4, w: 0.5, busy: 0.2 })
+  // paper-dark background with a breath of colour
+  const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#07060c'); bg.addColorStop(1, 'hsl(' + (lines[lines.length - 1].hue) + ',30%,' + (6 + a.level * 5) + '%)')
+  g.fillStyle = bg; g.fillRect(0, 0, W, H)
+  const beatsPerWord = 0.5, lh = M * 0.075
+  g.textBaseline = 'middle'; g.textAlign = 'left'
+  for (let k = 0; k < lines.length; k++) {
+    const L = lines[k]; L.born += a.dt
+    const age = lines.length - 1 - k, y = H * 0.68 - age * lh - (L.born < 0.6 ? (0.6 - L.born) * lh * 0.4 : 0)
+    if (y < H * 0.08) continue
+    const size = (L.m.big ? 1.8 : 1) * M * (0.032 + L.m.e * 0.022) * (age ? 0.85 : 1)
+    g.font = (L.m.e > 0.6 ? '600 ' : L.m.e < 0.3 ? 'italic 300 ' : '400 ') + Math.round(size) + 'px Georgia, serif'
+    const shown = age ? L.words.length : Math.min(L.words.length, Math.floor(L.born / (beatsPerWord * 60 / a.bpm)) + 1)
+    const text = L.words.slice(0, shown)
+    const full = g.measureText(L.words.join(' ')).width
+    let x = (W - full) / 2
+    const fade = Math.max(0, 1 - age * 0.12)
+    for (let w = 0; w < text.length; w++) {
+      const word = text[w] + ' ', ww = g.measureText(word).width, fresh = !age && w === text.length - 1
+      const jig = age ? 0 : Math.sin(a.t * 3 + w) * a.high * 2 * u
+      g.fillStyle = 'hsla(' + (L.hue + w * 6) + ',' + (40 + L.m.b * 40) + '%,' + (fresh ? 85 + a.bass * 10 : 72 - age * 4) + '%,' + fade + ')'
+      if (fresh) { g.shadowColor = 'hsla(' + L.hue + ',90%,60%,0.8)'; g.shadowBlur = 18 * u * (0.5 + a.bass) } else g.shadowBlur = 0
+      g.fillText(word, x, y + jig); x += ww
+    }
+  }
+  g.shadowBlur = 0
+  g.fillStyle = 'rgba(255,255,255,0.3)'; g.font = Math.round(M * 0.022) + 'px system-ui'; g.textAlign = 'center'
+  g.fillText(theme + ' · bar ' + (a.bar + 1), W / 2, H * 0.9)
+})
+</script></body></html>

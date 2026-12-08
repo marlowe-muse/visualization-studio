@@ -1,0 +1,19 @@
+{
+ "name": "Aura Colour Reading",
+ "category": "original",
+ "origin": "Eco original (after Rudolf Laban’s Effort factors) (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and change HOW you move (floaty, punchy, grounded, high): a playful Laban-style reading of weight, time, space, flow and level recolours and reshapes your aura (ember vs sky, spikes vs soft, rays vs curls, gold crown vs earth roots), with a five-dial readout. No camera: the synthetic dancer cycles sustained, flowing and staccato. Pad 5 hides the readout.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "aura",
+  "laban",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

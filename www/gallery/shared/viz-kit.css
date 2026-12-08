@@ -1,0 +1,28 @@
+/* Visualizer Lab · Gallery kit HUD (2026-11-05) */
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: #05070c; color: #e8ecf4; font: 14px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
+canvas.vk-stage, body > canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+.vk-hud { position: fixed; top: 0; left: 0; right: 0; z-index: 20; display: flex; gap: 6px; align-items: center; padding: calc(env(safe-area-inset-top) + 6px) 8px 6px; background: linear-gradient(#05070ccc, #05070c00); flex-wrap: wrap; }
+.vk-hud a, .vk-hud button { color: #e8ecf4; background: #ffffff14; border: 1px solid #ffffff22; border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 13px; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.vk-hud button.on { background: #f5c04a; color: #111; border-color: #f5c04a; }
+.vk-title { font-weight: 650; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
+.vk-sp { flex: 1; }
+.vk-info, .vk-params { position: fixed; z-index: 30; right: 10px; top: calc(env(safe-area-inset-top) + 52px); width: min(380px, calc(100vw - 20px)); max-height: calc(100vh - 80px); overflow: auto; background: #0b0f18f2; border: 1px solid #ffffff22; border-radius: 14px; padding: 14px 16px; box-shadow: 0 10px 40px #0008; }
+.vk-info h2 { margin: 0 0 6px; font-size: 18px; } .vk-info .vk-try { color: #f5c04a; }
+.vk-info dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 10px 0; } .vk-info dt { color: #8a94a8; } .vk-info dd { margin: 0; word-break: break-word; } .vk-info a { color: #7cc7ff; }
+.vk-info .vk-keys { color: #8a94a8; font-size: 12px; } .vk-info button { background: #ffffff18; color: inherit; border: 1px solid #ffffff22; border-radius: 8px; padding: 6px 12px; }
+.vk-param { display: grid; grid-template-columns: 9em 1fr 3.2em; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; } .vk-param select { grid-column: 2 / 4; background: #111827; color: inherit; border: 1px solid #ffffff22; border-radius: 6px; padding: 4px; } .vk-param output { text-align: right; color: #8a94a8; font-variant-numeric: tabular-nums; }
+.vk-pads { position: fixed; z-index: 15; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; padding: 8px 8px calc(env(safe-area-inset-bottom) + 8px); background: linear-gradient(#05070c00, #05070ccc); }
+.vk-pad { aspect-ratio: 1.6; border-radius: 10px; border: 1px solid #ffffff26; background: #ffffff10; color: #e8ecf4; display: flex; flex-direction: column; align-items: center; justify-content: center; touch-action: none; }
+.vk-pad.on { background: #f5c04a; color: #111; } .vk-pad small { color: #8a94a8; font-size: 10px; }
+.vk-start { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: radial-gradient(#0b1220ee, #05070cf5); text-align: center; padding: 20px; }
+.vk-start h1 { margin: 0 0 8px; font-size: clamp(22px, 5vw, 38px); } .vk-start-try { color: #f5c04a; max-width: 560px; margin: 0 auto 18px; }
+.vk-start-btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.vk-start-btns button { font: inherit; font-size: 16px; padding: 12px 18px; border-radius: 14px; border: 1px solid #ffffff2a; background: #ffffff12; color: inherit; cursor: pointer; }
+.vk-start-btns button:first-child { background: #f5c04a; color: #111; border-color: #f5c04a; }
+.vk-start-hint { color: #8a94a8; font-size: 12px; margin-top: 14px; }
+.vk-toast { position: fixed; z-index: 50; left: 50%; bottom: 24px; transform: translateX(-50%); background: #0b0f18ee; border: 1px solid #ffffff22; padding: 8px 14px; border-radius: 999px; }
+body.vk-full .vk-hud, body.vk-full .vk-pads, body.vk-shot .vk-hud, body.vk-shot .vk-toast, body.vk-embed .vk-hud, body.vk-embed .vk-toast, body.vk-embed .vk-pads, body.vk-embed .vk-start { display: none !important; }
+.vk-hud .vk-prev, .vk-hud .vk-next { padding: 5px 9px; font-weight: 700; }
+.vk-start { cursor: pointer; }
+@media (max-width: 560px) { .vk-hud .vk-src { padding: 5px 8px; } .vk-title { max-width: 30vw; } .vk-back { padding: 5px 8px; } }

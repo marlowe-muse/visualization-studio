@@ -1,0 +1,19 @@
+{
+ "name": "Pose Calligraphy",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and write in the air with your hands: slow = fat wet strokes, fast = thin flicks, bass loads the brush, onsets splatter; on every beat the wet glowing ink dries into the page, which fades a little each bar. No camera: the synthetic dancer writes. Pads 1–4 brushes (sumi, gold, neon, rainbow), 5 wipes, 6 adds your feet.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "calligraphy",
+  "ink",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Standing Waves · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Standing Waves (classic, re-implemented by Eco 2026-11-05, MIT). Six vibrating strings, each tuned to one of
+   the music's dominant pitches (spectral peak picking, labelled with the note name). Every string is the sum of
+   its first 8 standing-wave modes, y = Σ Aₙ·sin(nπx)·cos(n·ωt), where Aₙ is the loudness of the n-th harmonic
+   of that pitch in the spectrum — so a pure tone is one fat loop, a rich timbre is a busy, many-noded string.
+   The harmonics are drawn as faint ghost envelopes with their nodes. Slowed to a watchable speed. Beats pluck
+   the strings, pads 1–6 pluck one string (near the bridge = bright), pads 7–16 pluck all at harmonic n. */
+const meta = { try: 'Each string is a pitch in the music; its shape is that note\'s harmonics (more nodes = brighter timbre). Pads 1-6 pluck a string, pads 7-16 ring every string on one harmonic (2nd...11th).', origin: 'Standing waves on a string / Fourier modes (Bernoulli, d\'Alembert, Fourier)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const NS = 6, NH = 8
+const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+const str = []
+for (let s = 0; s < NS; s++) str.push({ f0: 110 * Math.pow(2, s * 5 / 12), A: new Float32Array(NH + 1), pl: new Float32Array(NH + 1), name: '', ph: Math.random() * 6 })
+const kit = VizKit.create({ slug: 'standing-waves', title: 'Standing Waves', info: meta,
+  onHit(i, v) {
+    if (i < NS) pluck(str[i], 0.08 + v * 0.1, 1 + v)
+    else { const n = Math.min(NH, i - 4); for (const s of str) s.pl[n] = Math.min(1.5, s.pl[n] + 0.9 * (0.6 + v)) ; kit.notice('Harmonic ' + n) }
+  } })
+const speed = kit.param({ id: 'speed', label: 'Vibration speed', min: 0.1, max: 3, value: 1 })
+const ghosts = kit.param({ id: 'ghosts', label: 'Harmonic ghosts', options: ['On', 'Off'], value: 0 })
+const damp = kit.param({ id: 'damp', label: 'Pluck sustain', min: 0.2, max: 3, value: 1 })
+function pluck(s, pos, amt) { for (let n = 1; n <= NH; n++) s.pl[n] = Math.min(1.6, s.pl[n] + amt * 0.9 * Math.abs(Math.sin(n * Math.PI * pos)) / (n * n * pos * (1 - pos) * Math.PI * Math.PI) * 0.7) }
+function noteName(f) { const m = Math.round(12 * Math.log2(f / 440)) + 69; return NOTES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1) }
+const cv = document.getElementById('c'), g = cv.getContext('2d')
+let peakT = 0
+kit.loop(a => {
+  VizKit.util.fit(cv, 1.5)
+  const W = cv.width, H = cv.height, fq = a.freq, sr = a.sampleRate || 48000, binHz = sr / 2 / fq.length
+  // peak picking (every ~0.25 s): strongest local maxima 70 Hz – 1.6 kHz, ≥1 semitone apart
+  peakT -= a.dt
+  if (peakT <= 0) {
+    peakT = 0.25
+    const lo = Math.max(2, Math.floor(70 / binHz)), hi = Math.min(fq.length - 2, Math.floor(1600 / binHz)), pk = []
+    for (let b = lo; b < hi; b++) if (fq[b] > 90 && fq[b] >= fq[b - 1] && fq[b] > fq[b + 1]) pk.push([fq[b], b])
+    pk.sort((x, y) => y[0] - x[0])
+    const ch = []
+    for (const [v, b] of pk) { const f = (b + 0.5 * (fq[b + 1] - fq[b - 1]) / Math.max(1, 2 * fq[b] - fq[b - 1] - fq[b + 1])) * binHz; if (ch.every(c => Math.abs(12 * Math.log2(f / c)) > 1.5)) ch.push(f); if (ch.length >= NS) break }
+    ch.sort((x, y) => x - y)
+    for (let s = 0; s < ch.length; s++) { const st = str[s]; if (Math.abs(12 * Math.log2(ch[s] / st.f0)) > 0.6) st.f0 = ch[s] }
+  }
+  if (a.beat) { const s = str[a.beatCount % NS]; pluck(s, 0.15 + Math.random() * 0.2, a.beatCount % 4 === 0 ? 1.2 : 0.6) }
+  const dk = Math.exp(-a.dt * 1.2 / damp.value)
+  for (const s of str) {
+    s.name = noteName(s.f0)
+    for (let n = 1; n <= NH; n++) { const b = Math.round(n * s.f0 / binHz), v = b < fq.length ? fq[b] / 255 : 0; const tgt = Math.pow(v, 2.2) / Math.sqrt(n); s.A[n] += (tgt - s.A[n]) * Math.min(1, a.dt * 8); s.pl[n] *= dk }
+    s.ph += a.dt * speed.value * (2.2 + Math.log2(s.f0 / 55) * 0.5)
+  }
+  g.fillStyle = 'rgba(4,4,12,0.55)'; g.fillRect(0, 0, W, H)
+  const x0 = W * 0.08, x1 = W * 0.92, L = x1 - x0, gap = H / (NS + 1), amp = gap * 0.42, seg = Math.max(60, Math.min(220, Math.round(L / 5)))
+  g.lineCap = 'round'; g.lineJoin = 'round'
+  for (let s = 0; s < NS; s++) {
+    const st = str[s], yc = gap * (s + 1), hue = 190 + s * 28
+    // bridge pegs
+    g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x0 - 4, yc - amp * 0.3, 3, amp * 0.6); g.fillRect(x1 + 1, yc - amp * 0.3, 3, amp * 0.6)
+    if (ghosts.value === 0) for (let n = 1; n <= NH; n++) {
+      const An = st.A[n] + st.pl[n]; if (An < 0.03) continue
+      const c = Math.cos(n * st.ph)
+      g.strokeStyle = VizKit.util.hsl(hue + n * 18, 80, 60); g.globalAlpha = Math.min(0.35, An * 0.5); g.lineWidth = 1
+      g.beginPath(); for (let k = 0; k <= seg; k++) { const x = k / seg, y = Math.sin(n * Math.PI * x) * An * amp; k ? g.lineTo(x0 + x * L, yc - y) : g.moveTo(x0, yc - y) } for (let k = seg; k >= 0; k--) { const x = k / seg; g.lineTo(x0 + x * L, yc + Math.sin(n * Math.PI * x) * An * amp) } g.stroke()
+      g.globalAlpha = Math.min(0.8, An); g.fillStyle = g.strokeStyle; for (let j = 1; j < n; j++) { g.beginPath(); g.arc(x0 + j / n * L, yc, 2.5, 0, 6.283); g.fill() }
+      g.globalAlpha = Math.min(0.5, An * 0.6) * Math.abs(c); g.beginPath(); for (let k = 0; k <= seg; k++) { const x = k / seg; const y = Math.sin(n * Math.PI * x) * An * amp * c; k ? g.lineTo(x0 + x * L, yc - y) : g.moveTo(x0, yc - y) } g.stroke()
+    }
+    // the string itself = sum of modes
+    let energy = 0
+    g.globalAlpha = 1; g.strokeStyle = VizKit.util.hsl(hue, 100, 72); g.lineWidth = Math.max(2, gap * 0.03); g.shadowColor = g.strokeStyle; g.shadowBlur = gap * 0.15
+    g.beginPath()
+    for (let k = 0; k <= seg; k++) {
+      const x = k / seg; let y = 0
+      for (let n = 1; n <= NH; n++) { const An = st.A[n] + st.pl[n]; if (An > 0.005) y += An * Math.sin(n * Math.PI * x) * Math.cos(n * st.ph) }
+      energy += Math.abs(y)
+      y = Math.max(-1.6, Math.min(1.6, y)); k ? g.lineTo(x0 + x * L, yc - y * amp) : g.moveTo(x0, yc - y * amp)
+    }
+    g.stroke(); g.shadowBlur = 0
+    g.fillStyle = VizKit.util.hsl(hue, 90, 75); g.globalAlpha = 0.5 + Math.min(0.5, energy / seg); g.font = Math.round(gap * 0.2) + 'px system-ui'; g.textAlign = 'right'; g.fillText(st.name, x0 - 10, yc + gap * 0.07)
+    g.textAlign = 'left'; g.globalAlpha = 0.35; g.font = Math.round(gap * 0.13) + 'px system-ui'; g.fillText(Math.round(st.f0) + ' Hz', x1 + 10, yc + gap * 0.05)
+  }
+  g.globalAlpha = 1
+})
+</script></body></html>

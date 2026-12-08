@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ASCII Scene · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* ASCII Scene — Eco original, 2026-11-05, MIT.
+   A small raymarched 3D scene rendered as live ASCII art: every character cell marches one ray (in JS, ≤ 32 steps)
+   and the 2D canvas prints a glyph from the ramp " .:-=+*#%@" by brightness. (v2, 2026-11-05: rewritten from a
+   WebGL glyph shader to plain 2D-canvas fillText, because the shader version rendered black in headless Chrome.)
+   Bass swells the shapes, each beat punches the camera, highs sprinkle glyph noise, the waveform ripples the floor.
+   Pads 1–4 terminal colour (green / amber / depth rainbow / white-on-blue), 5–8 scene (twisted torus /
+   bouncing balls / tunnel / wave terrain), 9–12 character size, 13–16 invert flash. */
+const info = { try: 'A 3D scene drawn in live ASCII characters; bass swells it, beats punch the camera. A S D F terminal colour, G H J K scene, L ; Q W character size, E R T Y invert flash.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const RAMP = ' .:-=+*#%@', CELLS = [14, 10, 18, 24]
+let pal = 0, scene = 0, cellCss = 14, kick = 0, inv = 0
+const kit = VizKit.create({ slug: 'ascii-scene', title: 'ASCII Scene', info, onHit(i, v) {
+  if (i < 4) pal = i; else if (i < 8) scene = i - 4; else if (i < 12) cellCss = CELLS[i - 8]; else inv = 1
+  kick = Math.max(kick, v * .7)
+}, onBeat() { kick = 1 } })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const L = (() => { const l = Math.hypot(.6, .8, -.5); return [.6 / l, .8 / l, -.5 / l] })()
+let T = 0, B = 0, M = 0, WAVE = null
+function map(x, y, z) {
+  if (scene === 0) {
+    let a = T * .5, cs = Math.cos(a), sn = Math.sin(a), X = x * cs + z * sn, Z = -x * sn + z * cs
+    a = T * .3; cs = Math.cos(a); sn = Math.sin(a); const X2 = X * cs + y * sn, Y = -X * sn + y * cs
+    a = Y * (.8 + M); cs = Math.cos(a); sn = Math.sin(a); const X3 = X2 * cs + Z * sn, Z3 = -X2 * sn + Z * cs
+    const q = Math.hypot(X3, Z3) - 1.1 - B * .3; return Math.hypot(q, Y) - .38 - kick * .08
+  }
+  if (scene === 1) {
+    let d = y + 1.2
+    for (let i = 0; i < 4; i++) {
+      const cx = Math.sin(T * .7 + i * 1.6) * 1.3, cy = -.7 + Math.abs(Math.sin(T * 2 + i * 1.3)) * (1.2 + B), cz = Math.cos(T * .5 + i * 2) * .8
+      d = Math.min(d, Math.hypot(x - cx, y - cy, z - cz) - .45 - B * .1)
+    }
+    return d
+  }
+  if (scene === 2) {
+    const a = z * .15 + T * .2, cs = Math.cos(a), sn = Math.sin(a), X = x * cs + y * sn, Y = -x * sn + y * cs
+    return 1.6 - Math.hypot(X, Y) - .15 * Math.sin(Math.atan2(Y, X) * 6 + z * 2 + T * 3) * (1 + B * 2)
+  }
+  const wi = WAVE ? WAVE[Math.floor(((x * .08 + .5) % 1 + 1) % 1 * 2047)] || 0 : 0
+  return y + 1 + Math.sin(x * 1.5 + T) * .2 + Math.sin(z * 1.3 + T * 1.3) * .2 - wi * .8
+}
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  T = a.t; B = a.bass; M = a.mid; WAVE = a.wave
+  kick *= Math.exp(-a.dt * 5); inv *= Math.exp(-a.dt * 7)
+  const W = c.width, H = c.height, dpr = W / Math.max(1, c.clientWidth || W)
+  let ch = Math.max(8, Math.round(cellCss * dpr))
+  const budget = 3500   // keep the JS raymarch cheap: at most ~3500 cells
+  if ((W / (ch * .62)) * (H / ch) > budget) ch = Math.ceil(Math.sqrt(W * H / (budget * .62)))
+  const cw = Math.round(ch * .62)
+  const cols = Math.ceil(W / cw), rows = Math.ceil(H / ch)
+  const fg = pal === 0 ? [50, 255, 90] : pal === 1 ? [255, 180, 50] : pal === 3 ? [230, 240, 255] : null
+  let bg = pal === 3 ? [12, 25, 128] : [0, 0, 0]
+  const invOn = inv > .5
+  g.fillStyle = 'rgb(' + (invOn ? (fg || [255, 255, 255]) : bg).join(',') + ')'; g.fillRect(0, 0, W, H)
+  g.font = '700 ' + ch + 'px ui-monospace, Menlo, Consolas, "Courier New", monospace'; g.textBaseline = 'top'
+  const ro = scene === 3 ? [0, .6, -1] : scene === 2 ? [0, 0, a.t * 2] : [0, 0, -4.5 + kick * .6]
+  const tilt = scene === 3 ? .25 : 0, ct = Math.cos(tilt), st = Math.sin(tilt)
+  let lastStyle = ''
+  for (let r = 0; r < rows; r++) {
+    const v = -((r + .5) * ch - H / 2) / H
+    for (let k = 0; k < cols; k++) {
+      const u = ((k + .5) * cw - W / 2) / H
+      let dx = u, dy = v, dz = 1.3; const n = Math.hypot(dx, dy, dz); dx /= n; dy /= n; dz /= n
+      if (tilt) { const y2 = dy * ct - dz * st, z2 = dy * st + dz * ct; dy = y2; dz = z2 }
+      let dist = 0, hit = false, d = 0
+      for (let s = 0; s < 32; s++) {
+        d = map(ro[0] + dx * dist, ro[1] + dy * dist, ro[2] + dz * dist)
+        if (d < .02) { hit = true; break }
+        dist += d * .85; if (dist > 20) break
+      }
+      let b = 0
+      if (hit) {
+        const px = ro[0] + dx * dist, py = ro[1] + dy * dist, pz = ro[2] + dz * dist, e = .03
+        let nx = map(px + e, py, pz) - map(px - e, py, pz), ny = map(px, py + e, pz) - map(px, py - e, pz), nz = map(px, py, pz + e) - map(px, py, pz - e)
+        const nl = Math.hypot(nx, ny, nz) || 1
+        b = (Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2]) / nl) * .85 + .15) * Math.exp(-dist * .06)
+      }
+      b = Math.min(1, b * (.9 + a.level * .4) + kick * .12)
+      if (Math.random() < a.high * .03) b = Math.random()
+      const gi = Math.min(RAMP.length - 1, Math.floor(b * RAMP.length))
+      if (gi === 0) continue
+      let col = fg
+      if (!col) { const h = (dist * .08 + a.t * .05) % 1; col = [0, .33, .67].map(o => Math.round(255 * (.55 + .45 * Math.cos(6.283 * (h + o))))) }
+      const st2 = invOn ? 'rgb(' + bg.join(',') + ')' : 'rgb(' + col.join(',') + ')'
+      if (st2 !== lastStyle) { g.fillStyle = st2; lastStyle = st2 }
+      g.fillText(RAMP[gi], k * cw, r * ch)
+    }
+  }
+})
+</script></body></html>

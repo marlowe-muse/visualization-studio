@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jump Shockwave · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Jump Shockwave — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) watches your hips. Jump, and when
+   you land a shockwave rolls out from your feet through a glowing grid, the screen shakes, and the higher
+   the jump the bigger the quake. Smaller ripples run from your feet on every onset, and the grid breathes
+   with the bass. No camera → the synthetic dancer jumps every two bars. Pads 1–4 drop a quake (small →
+   huge), 5–8 grid styles (mesh, dots, rings, hex-ish), 9 shake on/off, 10+ colours. */
+(() => {
+  const meta = { try: 'Press 🕺 Body, step back and JUMP: your landing sends a shockwave through the grid and shakes the screen, bigger jumps = bigger quakes. Pads 1–4 drop quakes, 5–8 grid styles, 9 shake on/off.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const waves = []
+  let style = 0, shakeOn = true, hue = 190, shake = 0, base = null, air = false, peakH = 0, lastLand = -9, pendQuake = 0
+  const kit = VizKit.create({ slug: 'jump-shockwave', title: 'Jump Shockwave', info: meta,
+    onHit(i, v) { if (i < 4) pendQuake = (0.3 + i * 0.3) * (0.6 + v * 0.6); else if (i < 8) style = i - 4; else if (i === 8) shakeOn = !shakeOn; else hue = (i - 9) * 50 },
+    onBeat() {} })
+  const sens = kit.param({ id: 'sens', label: 'Jump sensitivity', min: 0.3, max: 3, value: 1 })
+  const quake = kit.param({ id: 'quake', label: 'Quake size', min: 0.3, max: 2.5, value: 1 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'step back so your feet show, then jump' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  function addWave(x, y, s, t) { waves.push({ x, y, s, t0: t }); while (waves.length > 12) waves.shift() }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    let P = cam.pose
+    if (P && !cam.tracking) {                                  // the synthetic dancer jumps on every other bar's first beat
+      const f = a.bar % 2 === 0 && a.beatCount % 4 === 0 ? a.phase : -1
+      if (f >= 0) { const dy = -0.13 * Math.sin(Math.PI * f); P = P.map(p => ({ x: p.x, y: p.y + dy })) }
+    }
+    if (P) {
+      const hy = (P[23].y + P[24].y) / 2, scale = Math.abs(hy - (P[11].y + P[12].y) / 2) + 0.03
+      if (base == null) base = hy
+      const h = (base - hy) / scale                              // jump height in torso lengths
+      if (!air) { base += (hy - base) * Math.min(1, a.dt * 1.5); if (h > 0.22 / sens.value) { air = true; peakH = h } }
+      else { peakH = Math.max(peakH, h); if (h < 0.08 / sens.value) { air = false; if (a.t - lastLand > 0.3) { lastLand = a.t; const s = Math.min(2.5, peakH * 2.2) * quake.value; addWave((P[27].x + P[28].x) / 2, Math.max(P[27].y, P[28].y), s, a.t); shake = Math.max(shake, s) } } }
+      if (a.onset && !air) addWave((P[27].x + P[28].x) / 2, Math.max(P[27].y, P[28].y), 0.15 + a.onsetStrength * 0.08, a.t)
+      if (pendQuake) { addWave((P[27].x + P[28].x) / 2, Math.max(P[27].y, P[28].y), pendQuake * 2 * quake.value, a.t); shake = Math.max(shake, pendQuake * 2); pendQuake = 0 }
+    }
+    shake *= Math.exp(-a.dt * 5)
+    // displacement field from the live waves
+    const live = waves.filter(w => a.t - w.t0 < 3.5)
+    function disp(x, y) {                                        // x,y in frame units → [dx, dy, brightness]
+      let dx = 0, dy = 0, b = 0
+      for (const w of live) {
+        const age = a.t - w.t0, r = age * 0.9, ex = x - w.x, ey = (y - w.y) * 1.33, d = Math.hypot(ex, ey) + 1e-4
+        const k = Math.exp(-Math.pow((d - r) / 0.06, 2)) * w.s * Math.exp(-age * 1.2)
+        dx += ex / d * k * 0.05; dy += ey / d * k * 0.05; b += k
+      }
+      return [dx, dy, b]
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(2,3,9,0.6)'; g.fillRect(0, 0, W, H)
+    if (shakeOn && shake > 0.01) g.setTransform(1, 0, 0, 1, (Math.random() - 0.5) * shake * 30 * u, (Math.random() - 0.5) * shake * 30 * u)
+    const cols = 26, rows = Math.round(cols * 0.75), breath = 1 + a.bass * 0.012
+    const pt = (i, j) => { const x = 0.5 + (i / cols - 0.5) * breath, y = 0.5 + (j / rows - 0.5) * breath, d = disp(x, y); return [M.X({ x: x + d[0] }), M.Y({ y: y + d[1] }), d[2]] }
+    const grid = []; for (let j = 0; j <= rows; j++) { const r = []; for (let i = 0; i <= cols; i++) r.push(pt(i, j)); grid.push(r) }
+    g.globalCompositeOperation = 'lighter'
+    if (style === 0 || style === 3) {
+      g.strokeStyle = 'hsla(' + hue + ',90%,55%,' + (0.25 + a.level * 0.2) + ')'; g.lineWidth = 1.3 * u; g.beginPath()
+      for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) { const p = grid[j][i]; if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]) }
+      if (style === 0) for (let i = 0; i <= cols; i++) for (let j = 0; j <= rows; j++) { const p = grid[j][i]; if (j) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]) }
+      else for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const p = grid[j][i], q = grid[j + 1][i + (j % 2)] || grid[j + 1][i]; g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]) }
+      g.stroke()
+    }
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+      const p = grid[j][i], b = Math.min(1, p[2])
+      if (style === 1 || b > 0.05) { g.fillStyle = 'hsla(' + (hue + b * 120) + ',100%,' + (50 + b * 40) + '%,' + (style === 1 ? 0.5 + b * 0.5 : b) + ')'; const s = (style === 1 ? 2.5 : 2) * u * (1 + b * 3); g.fillRect(p[0] - s / 2, p[1] - s / 2, s, s) }
+    }
+    if (style === 2) for (const w of live) { const age = a.t - w.t0, al = Math.exp(-age * 1.2) * Math.min(1, w.s); g.strokeStyle = 'hsla(' + (hue + 40) + ',100%,65%,' + al + ')'; g.lineWidth = (2 + w.s * 4) * u; g.beginPath(); g.ellipse(M.X(w), M.Y(w), age * 0.9 * M.fh / 1.33 + 1, age * 0.9 * M.fh * 0.35 + 1, 0, 0, 6.283); g.stroke() }
+    if (P) {
+      g.strokeStyle = 'hsla(' + (hue + 160) + ',100%,' + (65 + (air ? 20 : 0)) + '%,0.85)'; g.lineWidth = (4 + a.bass * 3) * u; g.lineCap = 'round'; g.beginPath()
+      for (const [p, q] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[q]), M.Y(P[q])) }
+      g.stroke(); g.beginPath(); g.arc(M.X(P[0]), M.Y(P[0]), 18 * u, 0, 6.283); g.stroke()
+    }
+    g.globalCompositeOperation = 'source-over'; g.setTransform(1, 0, 0, 1, 0, 0)
+  })
+})()
+</script></body></html>

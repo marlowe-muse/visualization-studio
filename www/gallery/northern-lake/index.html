@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Northern Lake · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Northern Lake — Eco original, 2026-11-06, MIT.
+   Aurora over a still northern lake: curtains of green-violet light ripple above a black treeline and are mirrored
+   in the water; every onset drops a ring of ripples into the reflection, bass brightens the curtains, mids sway
+   them, highs twinkle the stars, each beat sends a soft surge of light up the folds.
+   Pads 1–4 aurora palette (green-violet / red crown / ice blue / rainbow), 5–8 sky (calm / storm / corona
+   overhead / dawn), 9–12 drop a ripple at a spot, 13–16 surge. */
+const info = { try: 'Aurora over a still lake: onsets drop ripples into the reflection, beats send light up the curtains. A S D F aurora colour, G H J K sky mood, L ; Q W drop a ripple, E R T Y surge.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[.15, 1, .5], [.6, .2, 1]], [[1, .2, .25], [.3, 1, .5]], [[.3, .8, 1], [.85, .95, 1]], [[1, .4, .7], [.2, 1, .8]]]
+let ca = [.15, 1, .5], cb = [.6, .2, 1], palI = 0, sky = 0, surge = 0
+const rip = new Float32Array(12)   // 4 ripples: x, age, strength
+let ripI = 0
+for (let k = 0; k < 4; k++) { rip[k * 3] = (k - 1.5) * .35; rip[k * 3 + 1] = k * .6; rip[k * 3 + 2] = .8 }
+function drop(x, s) { const j = ripI++ % 4; rip[j * 3] = x; rip[j * 3 + 1] = 0; rip[j * 3 + 2] = s }
+const kit = VizKit.create({ slug: 'northern-lake', title: 'Northern Lake', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) sky = i - 4; else if (i < 12) drop([-.5, -.15, .15, .5][i - 8], .6 + v * .6); else surge = 1
+}, onBeat() { surge = Math.max(surge, .5) } })
+const UNI = 'uniform vec3 uA,uB;uniform float uSky,uSurge;uniform vec4 uR0,uR1;uniform vec4 uS;'
+const FRAG = `
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+vec3 skyCol(vec2 p){
+  float t=iTime, S=floor(uSky+.5);
+  vec3 col=mix(vec3(.01,.02,.05),vec3(.0,.005,.02),p.y);
+  if(S>2.5) col=mix(vec3(.2,.12,.18),vec3(.02,.03,.08),clamp(p.y*1.5,0.,1.));
+  float st=h21(floor(p*vec2(300.,300.)));
+  col+=vec3(step(.997,st))*(.5+.5*sin(t*4.+st*60.)*iHigh);
+  float spd=S>.5&&S<1.5?2.5:1.;
+  for(int i=0;i<3;i++){ float fi=float(i);
+    float x=p.x*(1.2+fi*.4)+fi*1.7;
+    float base=.18+fi*.1+.08*sin(x*1.3+t*.15*spd+fi)+.05*vn(vec2(x*2.,t*.2*spd));
+    if(S>1.5&&S<2.5) base=.05+fi*.05+length(vec2(p.x*.5,0.))*.3;     // corona overhead: folds start low and fan out
+    float h=p.y-base;
+    float spec=texture2D(iSpectrum,vec2(fract(x*.1)*.5+.02,.25)).r;
+    float folds=vn(vec2(x*6.+sin(t*.3+fi)*(1.+iMid),t*.1))*.7+vn(vec2(x*17.,t*.4))*.3;
+    float curtain=smoothstep(-.01,.02,h)*exp(-max(h,0.)*(4.-iBass*1.5-uSurge*1.5))*folds;
+    vec3 c=mix(uA,uB,clamp(h*3.,0.,1.));
+    col+=c*curtain*(.6+spec*.8)*(1.+uSurge*.6);
+  }
+  return col;
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  float hz=-.12;
+  vec3 col;
+  // treeline silhouette
+  float tl=hz+.02+.03*vn(vec2(uv.x*12.,1.))+.05*step(.6,vn(vec2(uv.x*30.,2.)))*vn(vec2(uv.x*60.,3.));
+  if(uv.y>hz){
+    col=skyCol(vec2(uv.x,uv.y-hz));
+    if(uv.y<tl) col=vec3(.004,.006,.01);
+  } else {
+    // water: reflection with ripples
+    float dy=hz-uv.y;
+    vec2 off=vec2(0.);
+    for(int k=0;k<4;k++){
+      vec4 R=k<2?uR0:uR1; vec2 rr=k==0||k==2?R.xy:R.zw;
+      float sv=k==0?uS.x:k==1?uS.y:k==2?uS.z:uS.w;
+      vec2 d=vec2(uv.x-rr.x,dy*4.-.4)*vec2(1.,1.);
+      float dist=length(d); float ring=sin(dist*40.-rr.y*12.)*exp(-dist*3.)*exp(-rr.y*.8)*sv*(1.-smoothstep(rr.y*1.2-.1,rr.y*1.2+.05,dist));
+      off+=normalize(d+1e-4)*ring*.012;
+    }
+    off.x+=sin(uv.y*120.+iTime*1.5)*.0015;
+    vec2 p=vec2(uv.x+off.x,dy+off.y*2.);
+    col=skyCol(p)*.6;
+    float tr=hz+.02+.03*vn(vec2(p.x*12.,1.));
+    if(p.y<tr-hz) col=vec3(.003,.004,.008);
+    col*=1.-dy*.8;
+    col+=vec3(.02,.03,.05)*(1.-smoothstep(0.,.004,abs(uv.y-hz)));
+  }
+  col=1.-exp(-max(col,0.)*1.6);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.25 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 2), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { ca[j] += (P[0][j] - ca[j]) * k; cb[j] += (P[1][j] - cb[j]) * k }
+  if (a.onset && a.onsetStrength > .4) drop((Math.random() - .5) * 1.4, Math.min(1.3, .5 + a.onsetStrength * .4))
+  for (let j = 0; j < 4; j++) rip[j * 3 + 1] += a.dt
+  surge *= Math.exp(-a.dt * 2)
+  sh.draw(a, { uA: ca, uB: cb, uSky: sky, uSurge: surge, uR0: [rip[0], rip[1], rip[3], rip[4]], uR1: [rip[6], rip[7], rip[9], rip[10]], uS: [rip[2], rip[5], rip[8], rip[11]] })
+})
+</script></body></html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ritual Drum Circle · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Ritual Drum Circle — Eco original (2026-11-05), MIT, sellable.
+   Sixteen drummers seated in a ring, seen from above: each is a drum skin with a glowing rim. A pad hit is
+   that drummer striking: the skin flashes, and a pulse of light travels inward along their spoke to the
+   centre, where all the pulses gather into a shared heart that grows brighter the more the circle plays
+   together (hits that land close in time reinforce it). The music plays the circle too: onsets are given to
+   the drummer whose voice matches — low hits to the bass drums on the left, bright hits to the right. */
+const meta = { try: 'Each pad is a drummer in the ring: hit it and their skin flashes and a pulse runs to the centre; hits that land together make the shared heart blaze. The music drums too (low hits left, bright hits right). Try playing a pattern that goes round the circle.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const N = 16
+const drums = []
+for (let k = 0; k < N; k++) drums.push({ v: 0, hue: (k / N) * 360, ang: Math.PI / 2 + (k / N) * Math.PI * 2 })
+const pulses = []
+let heart = 0, together = 0, lastHitT = -9, spin = 0
+const kit = VizKit.create({ slug: 'ritual-drum-circle', title: 'Ritual Drum Circle', info: meta, onHit(i, v) { strike(i, v) } })
+const music = kit.param({ id: 'music', label: 'Music drums', min: 0, max: 1, value: 0.8 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+let now = 0
+function strike(i, v) { const d = drums[i % N]; d.v = Math.min(1, Math.max(d.v, v)); pulses.push({ k: i % N, t: 0, v: Math.min(1.2, v) }); const gap = now - lastHitT; if (gap < 0.12) together = Math.min(1.5, together + 0.25); lastHitT = now }
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2, cy = H / 2
+  now = a.t
+  if (a.onset && Math.random() < music.value) {
+    let s = 0, m = 0; for (let i = 2; i < 400; i++) { s += a.freq[i] * i; m += a.freq[i] }
+    const cen = m ? Math.min(0.999, Math.log(s / m) / Math.log(400)) : 0.5
+    // low → drummers on the left (k around 4), bright → right (k around 12)
+    const k = Math.round(4 + cen * 8 + (Math.random() - 0.5) * 3 + N) % N
+    strike(k, 0.4 + a.onsetStrength * 0.5)
+  }
+  together *= Math.exp(-a.dt * 0.8)
+  spin += a.dt * 0.02
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(6,4,6,0.45)'; g.fillRect(0, 0, W, H)
+  const R = M * 0.4, dr = M * 0.045
+  // earth ring + spokes
+  g.strokeStyle = 'rgba(120,80,50,0.25)'; g.lineWidth = 1.5 * u
+  g.beginPath(); g.arc(cx, cy, R, 0, 6.283); g.stroke()
+  g.beginPath(); g.arc(cx, cy, R * 0.55, 0, 6.283); g.stroke()
+  g.globalCompositeOperation = 'lighter'
+  for (const d of drums) { const A = d.ang + spin; g.strokeStyle = 'hsla(' + d.hue + ',70%,50%,' + (0.06 + d.v * 0.3) + ')'; g.lineWidth = (1 + d.v * 3) * u; g.beginPath(); g.moveTo(cx + Math.cos(A) * R, cy + Math.sin(A) * R); g.lineTo(cx, cy); g.stroke() }
+  // pulses travel inward along the spoke, arriving on the next beat-ish
+  const travel = 60 / a.bpm
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i]; p.t += a.dt / travel
+    if (p.t >= 1) { heart = Math.min(2, heart + p.v * 0.3 * (1 + together)); pulses.splice(i, 1); continue }
+    const d = drums[p.k], A = d.ang + spin, r = R * (1 - p.t * p.t)
+    const x = cx + Math.cos(A) * r, y = cy + Math.sin(A) * r
+    const gr = g.createRadialGradient(x, y, 0, x, y, 14 * u * (0.6 + p.v))
+    gr.addColorStop(0, 'hsla(' + d.hue + ',100%,85%,0.95)'); gr.addColorStop(1, 'hsla(' + d.hue + ',100%,60%,0)')
+    g.fillStyle = gr; g.fillRect(x - 20 * u, y - 20 * u, 40 * u, 40 * u)
+  }
+  heart *= Math.exp(-a.dt * 1.2)
+  // the shared heart
+  const hr = M * (0.05 + Math.min(1.5, heart) * 0.08 + together * 0.03)
+  const hg = g.createRadialGradient(cx, cy, 0, cx, cy, hr * 2.5)
+  const hh = (30 + together * 20 + a.t * 3) % 360
+  hg.addColorStop(0, 'hsla(' + hh + ',100%,' + (70 + together * 15) + '%,' + Math.min(1, 0.4 + heart * 0.5) + ')'); hg.addColorStop(0.4, 'hsla(' + (hh + 330) % 360 + ',90%,50%,' + Math.min(0.6, heart * 0.4) + ')'); hg.addColorStop(1, 'hsla(0,90%,40%,0)')
+  g.fillStyle = hg; g.beginPath(); g.arc(cx, cy, hr * 2.5, 0, 6.283); g.fill()
+  // drums: skins with rims and a ripple when struck
+  for (const d of drums) {
+    const A = d.ang + spin, x = cx + Math.cos(A) * R, y = cy + Math.sin(A) * R
+    d.v *= Math.exp(-a.dt * 4)
+    g.fillStyle = 'hsla(' + d.hue + ',60%,' + (18 + d.v * 55) + '%,' + (0.6 + d.v * 0.4) + ')'
+    g.beginPath(); g.arc(x, y, dr * (1 + d.v * 0.15), 0, 6.283); g.fill()
+    g.strokeStyle = 'hsla(' + d.hue + ',90%,' + (55 + d.v * 30) + '%,0.9)'; g.lineWidth = (2 + d.v * 3) * u; g.stroke()
+    if (d.v > 0.05) { g.strokeStyle = 'hsla(' + d.hue + ',100%,80%,' + d.v * 0.6 + ')'; g.lineWidth = 1.5 * u; g.beginPath(); g.arc(x, y, Math.max(0, dr * (1 + (1 - d.v) * 2.2)), 0, 6.283); g.stroke() }
+    // the drummer: a small seated figure behind the drum
+    const bx = cx + Math.cos(A) * (R + dr * 1.9), by = cy + Math.sin(A) * (R + dr * 1.9)
+    g.fillStyle = 'hsla(' + d.hue + ',40%,' + (30 + d.v * 40) + '%,0.8)'; g.beginPath(); g.arc(bx, by, dr * 0.45, 0, 6.283); g.fill()
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>

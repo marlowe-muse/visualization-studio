@@ -1,0 +1,20 @@
+{
+ "name": "Dance Trail Sculpture",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance a few bars: head, hands, elbows and feet trace the last 8 bars as a slowly turning wire sculpture (time = depth), with a bead on each path at every beat. No camera: the synthetic dancer sculpts. Pads 1–4 length (1/2/4/8 bars), 5 freeze, 6 spin, 7 front view.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "3d",
+  "trails",
+  "sculpture",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aurora Portal · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Aurora Portal — Eco original, 2026-11-06, MIT.
+   A glowing ring portal hangs in a starry night; through it you look down a tunnel whose walls are aurora curtains,
+   rippling green-violet light that streams toward you. The ring's rim is drawn by the spectrum (it crackles where
+   the music is loud), each beat surges you into the tunnel and flares the rim, bass widens the portal, highs make
+   the stars twinkle. Pads 1–4 aurora palette (classic green-violet / solar red / ice blue / rainbow), 5–8 ring
+   style (single / double / runes / broken arcs), 9–12 surge, 13–16 open wide. */
+const info = { try: 'A ring portal in the night sky; inside, an aurora tunnel streams toward you and each beat surges you in. A S D F aurora colour, G H J K ring style, L ; Q W surge, E R T Y open wide.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const PALS = [[[.1, 1, .5], [.6, .2, 1]], [[1, .2, .2], [1, .7, .2]], [[.3, .8, 1], [.8, .9, 1]], [[1, .3, .6], [.2, 1, .8]]]
+let ca = [.1, 1, .5], cb = [.6, .2, 1], palI = 0, ring = 0, z = 0, surge = 0, wide = 0, flare = 0
+const kit = VizKit.create({ slug: 'aurora-portal', title: 'Aurora Portal', info, onHit(i, v) {
+  if (i < 4) palI = i; else if (i < 8) ring = i - 4; else if (i < 12) surge += v * 1.5; else wide = 1
+}, onBeat(n) { surge += n % 4 === 0 ? .8 : .4; flare = 1 } })
+const UNI = 'uniform vec3 uA,uB;uniform float uRing,uZ,uWide,uFlare;'
+const FRAG = `
+// v2 (2026-11-06): defensive rewrite after a black render on ANGLE/GTX 980 — no reversed smoothstep, no pow,
+// every division guarded, colour clamped finite before tone-mapping, alpha forced to 1.
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float band(float x,float w){return 1.-smoothstep(0.,max(w,1e-4),x);}   // 1 at x=0 → 0 at x>=w
+void mainImage(out vec4 o, vec2 fc){
+  vec2 res=max(iResolution.xy,vec2(1.));
+  vec2 uv=(fc-.5*res)/res.y;
+  float r=max(length(uv),1e-3);
+  float a=atan(uv.y,uv.x+1e-6);
+  float t=iTime;
+  float R=.3+clamp(iBass,0.,1.)*.04+uWide*.12;
+  vec3 col=vec3(.01,.015,.04)*(1.-uv.y);
+  float st=h21(floor(fc*.35));
+  col+=vec3(step(.996,st))*(.6+.4*sin(t*3.+st*50.)*clamp(iHigh,0.,1.));
+  float spec0=texture2D(iSpectrum,vec2(.1,.25)).r;
+  if(r<R){
+    float inv=R*.6/r;
+    float depth=inv+uZ;
+    float ang=abs(a)*.15915;
+    float fold=vn(vec2(ang*10.+sin(depth*.5)*.6,depth*.6))*.7+vn(vec2(ang*23.,depth*1.3-t*.4))*.3;
+    float c=smoothstep(.35,1.,fold); float curtain=c*sqrt(c);
+    float s=.5+.5*sin(ang*87.96+fold*5.+t); float rays=s*s*s;
+    float spec=texture2D(iSpectrum,vec2(fract(depth*.05)*.6+.02,.25)).r;
+    vec3 au=mix(uA,uB,smoothstep(.3,.9,fract(depth*.08)+fold*.3));
+    float fog=exp(-min(inv*.25,30.));
+    col=au*(curtain*.9+rays*.2)*(.5+spec)*fog*1.4+au*.04;
+    col+=au*exp(-r/R*6.)*.5*(1.+uFlare*.5);
+  }
+  float sp=texture2D(iSpectrum,vec2(abs(fract(a*.15915+.5)*2.-1.)*.7+.02,.25)).r;
+  float Rg=floor(uRing+.5);
+  float rim=band(abs(r-R-sp*.03),.012+sp*.02);
+  if(Rg>.5&&Rg<1.5) rim+=band(abs(r-R*1.12-sp*.02),.008)*.7;
+  if(Rg>1.5&&Rg<2.5){ float runes=step(.5,fract(a*1.9099+t*.05))*step(.3,h21(vec2(floor(a*3.8197+t*.1),1.))); rim+=band(abs(r-R*1.1),.02)*runes*.8; }
+  if(Rg>2.5) rim*=step(.35,fract(a*.7958+t*.1));
+  vec3 rc=mix(uA,vec3(1.),.4);
+  col+=rc*rim*(1.2+uFlare*1.2+clamp(iLevel,0.,1.)*.5+spec0*.2);
+  col+=uA*exp(-abs(r-R)*14.)*.25*(1.+uFlare);
+  col=clamp(col,0.,16.);
+  col=1.-exp(-col*1.5);
+  o=vec4(col,1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  const k = Math.min(1, a.dt * 3), P = PALS[palI]
+  for (let j = 0; j < 3; j++) { ca[j] += (P[0][j] - ca[j]) * k; cb[j] += (P[1][j] - cb[j]) * k }
+  const take = Math.min(surge, a.dt * 4); surge -= take
+  z += a.dt * (.6 + a.bass * .6) + take * 1.5
+  wide *= Math.exp(-a.dt * .8); flare *= Math.exp(-a.dt * 4)
+  sh.draw(a, { uA: ca, uB: cb, uRing: ring, uZ: z, uWide: wide, uFlare: flare })
+})
+</script></body></html>

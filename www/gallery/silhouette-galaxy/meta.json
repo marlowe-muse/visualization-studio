@@ -1,0 +1,20 @@
+{
+ "name": "Silhouette Galaxy",
+ "category": "original",
+ "origin": "Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0, already vendored in the lab)",
+ "author": "Eco",
+ "license": "MIT",
+ "sellable": "yes",
+ "try": "Press 🕺 Body and dance: your silhouette becomes a window into a drifting nebula with a starfield warping out of your chest, faster on the bass, a hyperspace jump each beat, with a cosmic rim that reads from across the room. No camera: the synthetic dancer. Pads 1–4 palettes, 5 warp burst, 6 rim, 7 inverse.",
+ "tags": [
+  "camera",
+  "body",
+  "pose",
+  "mediapipe",
+  "silhouette",
+  "starfield",
+  "nebula",
+  "dance"
+ ],
+ "added": "2026-11-05"
+}

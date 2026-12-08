@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Light Saber Limbs · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Light Saber Limbs — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺) turns your forearms and shins into
+   light blades: each blade runs from the elbow (knee) out past the wrist (ankle), white-hot core in a
+   coloured glow, and sweeps a fading swept-surface trail behind it as you move. The blades hum: their
+   glow breathes on every beat and flickers with the highs. When two blades cross, they clash in a spray
+   of sparks. No camera → the synthetic dancer duels the air. Pads 1–4 colour sets, 5 arms only / with
+   legs, 6 longer blades, 7 double-ended, 8 trail on/off, 9–16 a single colour. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and swing your arms (and kick): your forearms and shins are light blades with sweeping trails that hum on the beat; cross two blades for a clash of sparks. Pads 1–4 colour sets, 5 legs on/off, 6 longer, 7 double-ended.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const LIMBS = [[13, 15], [14, 16], [25, 27], [26, 28]]
+  const SETS = [[210, 120, 280, 30], [0, 0, 0, 0], [280, 300, 190, 170], [120, 210, 120, 210]]
+  let set = 0, legs = true, long = 1, dbl = false, trailOn = true, solo = -1, hum = 0
+  const trails = LIMBS.map(() => []), sparks = []
+  const kit = VizKit.create({ slug: 'light-saber-limbs', title: 'Light Saber Limbs', info: meta,
+    onHit(i, v) { if (i < 4) { set = i; solo = -1 } else if (i === 4) legs = !legs; else if (i === 5) long = long > 1.5 ? 1 : 1.8; else if (i === 6) dbl = !dbl; else if (i === 7) trailOn = !trailOn; else solo = (i - 8) * 45; hum = Math.max(hum, v) },
+    onBeat() { hum = 1 } })
+  const bladeLen = kit.param({ id: 'len', label: 'Blade length', min: 0.5, max: 3, value: 1.4 })
+  const trailLen = kit.param({ id: 'trail', label: 'Trail length', min: 2, max: 24, step: 1, value: 10 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'swing your arms, kick' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  function segX(p1, p2, p3, p4) {                       // segment intersection → point or null
+    const d = (p4[1] - p3[1]) * (p2[0] - p1[0]) - (p4[0] - p3[0]) * (p2[1] - p1[1]); if (Math.abs(d) < 1e-6) return null
+    const ua = ((p4[0] - p3[0]) * (p1[1] - p3[1]) - (p4[1] - p3[1]) * (p1[0] - p3[0])) / d, ub = ((p2[0] - p1[0]) * (p1[1] - p3[1]) - (p2[1] - p1[1]) * (p1[0] - p3[0])) / d
+    return ua > 0 && ua < 1 && ub > 0 && ub < 1 ? [p1[0] + ua * (p2[0] - p1[0]), p1[1] + ua * (p2[1] - p1[1])] : null
+  }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H, 0.75), u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose
+    hum *= Math.exp(-a.dt * 5)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(2,2,6,0.5)'; g.fillRect(0, 0, W, H)
+    if (P) {
+      g.strokeStyle = 'rgba(120,130,160,0.25)'; g.lineWidth = 6 * u; g.lineCap = 'round'; g.beginPath()
+      for (const [p, q] of EcoCam.BONES) { g.moveTo(M.X(P[p]), M.Y(P[p])); g.lineTo(M.X(P[q]), M.Y(P[q])) } g.stroke()
+    }
+    const blades = []
+    LIMBS.forEach(([e, w], k) => {
+      if (!P || (!legs && k > 1)) { trails[k].length = 0; return }
+      const x0 = M.X(P[e]), y0 = M.Y(P[e]), x1 = M.X(P[w]), y1 = M.Y(P[w]), dx = x1 - x0, dy = y1 - y0
+      const L = bladeLen.value * long, ext = 1 + L
+      const hx = x0 + dx * 0.85, hy = y0 + dy * 0.85                        // the hilt sits at the wrist
+      const tip = [x0 + dx * ext, y0 + dy * ext], tail = dbl ? [hx - dx * L * 0.8, hy - dy * L * 0.8] : [hx, hy]
+      blades.push({ k, a: tail, b: tip, hue: solo >= 0 ? solo : SETS[set][k] })
+      trails[k].push([tail[0], tail[1], tip[0], tip[1]]); while (trails[k].length > trailLen.value) trails[k].shift()
+    })
+    g.globalCompositeOperation = 'lighter'
+    // swept trails
+    if (trailOn) for (const b of blades) {
+      const tr = trails[b.k], sat = 100
+      for (let i = 1; i < tr.length; i++) {
+        const p = tr[i - 1], q = tr[i], f = i / tr.length
+        g.fillStyle = 'hsla(' + b.hue + ',' + sat + '%,55%,' + f * 0.18 + ')'
+        g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[2], p[3]); g.lineTo(q[2], q[3]); g.lineTo(q[0], q[1]); g.closePath(); g.fill()
+      }
+    }
+    // blades: glow layers + white core, hum on the beat, flicker on highs
+    for (const b of blades) {
+      const flick = 1 + (Math.random() - 0.5) * a.high * 0.3, sat = 100
+      const hueB = b.hue
+      for (const [w, al, l] of [[34, 0.07, 50], [18, 0.18, 55], [9, 0.45, 62]]) {
+        g.strokeStyle = 'hsla(' + hueB + ',' + sat + '%,' + l + '%,' + al * flick * (1 + hum * 0.8 + a.bass * 0.4) + ')'
+        g.lineWidth = w * u * (1 + hum * 0.35); g.beginPath(); g.moveTo(b.a[0], b.a[1]); g.lineTo(b.b[0], b.b[1]); g.stroke()
+      }
+      g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 3.5 * u; g.beginPath(); g.moveTo(b.a[0], b.a[1]); g.lineTo(b.b[0], b.b[1]); g.stroke()
+    }
+    // clashes
+    for (let i = 0; i < blades.length; i++) for (let j = i + 1; j < blades.length; j++) {
+      const x = segX(blades[i].a, blades[i].b, blades[j].a, blades[j].b)
+      if (x) for (let s = 0; s < 6 && sparks.length < 600; s++) { const an = Math.random() * 6.283, sp = (150 + Math.random() * 450) * u; sparks.push({ x: x[0], y: x[1], vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, life: 1, h: Math.random() < 0.5 ? blades[i].hue : blades[j].hue }) }
+    }
+    if (a.onset && blades.length) { const b = blades[(Math.random() * blades.length) | 0]; for (let s = 0; s < 10; s++) { const an = Math.random() * 6.283, sp = (80 + Math.random() * 200) * u; sparks.push({ x: b.b[0], y: b.b[1], vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, life: 0.7, h: b.hue }) } }
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i]; s.life -= a.dt * 1.8; if (s.life <= 0) { sparks.splice(i, 1); continue }
+      const ox = s.x, oy = s.y; s.vy += 500 * u * a.dt; s.x += s.vx * a.dt; s.y += s.vy * a.dt
+      g.strokeStyle = 'hsla(' + s.h + ',100%,80%,' + s.life + ')'; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(ox, oy); g.lineTo(s.x, s.y); g.stroke()
+    }
+    g.globalCompositeOperation = 'source-over'
+  })
+})()
+</script></body></html>

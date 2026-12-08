@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Echo Choir · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Echo Choir — Eco original (2026-11-05), MIT, sellable.
+   MediaPipe Pose (vendored in the lab, Apache-2.0, on demand via 🕺): on every beat your pose is frozen
+   into a glowing ghost, and the last 16 ghosts stand in a slowly turning circle around you, a chorus of
+   your own past moments. Each ghost is tuned to one band of the spectrum (low on one side of the ring,
+   high on the other) and sings when its band is loud: it brightens, sways and breathes out a halo. The
+   newest ghost steps into the circle at the front; you dance in the middle. No camera → the synthetic
+   dancer fills the choir. Pads: 1–3 capture rate (every beat, half beat, bar), 4 freeze the choir,
+   5 all sing, 6 spin, 7–16 colours. */
+(() => {
+  const meta = { try: 'Press 🕺 Body and dance: each beat freezes a ghost of your pose, and the last 16 stand in a turning circle around you, each singing (glowing) with its own band of the music. Pads 1–3 capture rate, 4 freeze, 5 all sing, 6 spin.', origin: 'Eco original (pose tracking: Google MediaPipe Tasks Vision, Apache-2.0)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const N = 16, ghosts = []
+  let every = 1, frozen = false, allSing = 0, spin = 0, rot = 0, hue0 = 200, lastSlot = -1
+  const kit = VizKit.create({ slug: 'echo-choir', title: 'Echo Choir', info: meta,
+    onHit(i, v) { if (i < 3) every = [1, 0.5, 4][i]; else if (i === 3) frozen = !frozen; else if (i === 4) allSing = v; else if (i === 5) spin += 2 * v; else hue0 = (i - 6) * 36 },
+    onBeat() {} })
+  const radius = kit.param({ id: 'r', label: 'Circle size', min: 0.5, max: 1.5, value: 1 })
+  const turn = kit.param({ id: 'turn', label: 'Turn speed', min: 0, max: 0.6, value: 0.12 })
+  const cam = EcoCam.create(kit, { w: 160, h: 120, model: 'pose', label: '🕺 Body', hint: 'dance: each beat joins the choir' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const BB = EcoCam.BONES
+  function centre(P) { const cx = (P[23].x + P[24].x) / 2, cy = (P[23].y + P[24].y) / 2; return P.map(p => ({ x: p.x - cx, y: p.y - cy })) }
+  function figure(Q, x, y, s, col, lw) {
+    g.strokeStyle = col; g.lineWidth = lw; g.beginPath()
+    for (const [p, q] of BB) { g.moveTo(x + Q[p].x * s, y + Q[p].y * s); g.lineTo(x + Q[q].x * s, y + Q[q].y * s) }
+    g.stroke(); g.beginPath(); g.arc(x + Q[0].x * s, y + Q[0].y * s, s * 0.05, 0, 6.283); g.stroke()
+  }
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, u = Math.min(W, H) / 700
+    cam.update(a)
+    const P = cam.pose
+    const slot = Math.floor((a.beatCount + a.phase) / every)
+    if (P && slot !== lastSlot && !frozen) { ghosts.push({ Q: centre(P), t: a.t }); while (ghosts.length > N) ghosts.shift() }
+    if (ghosts.length === 0 && P) for (let i = 0; i < 6; i++) ghosts.push({ Q: centre(EcoCam.demoPose({ t: a.t - i * 0.37, phase: (i * 0.3) % 1, beatCount: i, bass: 0.5 })), t: a.t - i })   // a choir to start with
+    lastSlot = slot
+    rot += (turn.value + spin) * a.dt; spin *= Math.exp(-a.dt * 1.5); allSing *= Math.exp(-a.dt * 2)
+    g.globalCompositeOperation = 'source-over'
+    g.fillStyle = 'rgba(3,3,10,0.45)'; g.fillRect(0, 0, W, H)
+    const cx = W / 2, cy = H * 0.56, R = Math.min(W, H * 1.4) * 0.38 * radius.value, Ry = R * 0.32
+    // stage floor ellipse
+    const fl = g.createRadialGradient(cx, cy + Ry * 0.4, 0, cx, cy + Ry * 0.4, R * 1.2)
+    fl.addColorStop(0, 'hsla(' + hue0 + ',50%,' + (10 + a.bass * 8) + '%,0.8)'); fl.addColorStop(1, 'hsla(' + hue0 + ',50%,4%,0)')
+    g.fillStyle = fl; g.beginPath(); g.ellipse(cx, cy + Ry * 0.4, R * 1.2, Ry * 1.6, 0, 0, 6.283); g.fill()
+    // place ghosts on the ring, newest at the front (angle π/2 = towards the viewer)
+    const n = ghosts.length, items = []
+    ghosts.forEach((gh, i) => {
+      const k = n - 1 - i                                  // 0 = newest
+      const an = Math.PI / 2 + k / N * 6.283 + rot
+      const z = Math.sin(an), x = cx + Math.cos(an) * R, y = cy + z * Ry
+      items.push({ gh, k, x, y, z, an, band: Math.round(((an % 6.283) + 6.283) % 6.283 / 6.283 * 15) })
+    })
+    items.push({ me: true, z: 0.05, x: cx, y: cy })
+    items.sort((p, q) => p.z - q.z)                        // back to front
+    g.lineCap = 'round'; g.lineJoin = 'round'
+    for (const it of items) {
+      const depth = 0.65 + (it.z + 1) * 0.25
+      if (it.me) {
+        if (!P) continue
+        const S = H * 0.62
+        g.globalCompositeOperation = 'lighter'
+        figure(centre(P), cx, cy - S * 0.08, S, 'hsla(' + (hue0 + 180) + ',90%,70%,0.25)', 18 * u)
+        figure(centre(P), cx, cy - S * 0.08, S, 'hsla(' + (hue0 + 180) + ',90%,85%,0.95)', 5 * u)
+        g.globalCompositeOperation = 'source-over'
+        continue
+      }
+      const lv = Math.max(allSing, a.freqF[Math.floor(Math.pow(it.band / 16, 1.7) * 320) + 2] || 0)
+      const S = H * 0.32 * depth, sway = Math.sin(a.t * 2 + it.k) * lv * 0.06
+      const Q = it.gh.Q.map(p => ({ x: p.x + sway * (0.3 - p.y), y: p.y * (1 + lv * 0.05) }))
+      const hue = hue0 + it.band * 14
+      g.globalCompositeOperation = 'lighter'
+      if (lv > 0.3) { const hy = it.y - S * 0.35, hg = g.createRadialGradient(it.x, hy, 0, it.x, hy, S * 0.4 * lv); hg.addColorStop(0, 'hsla(' + hue + ',100%,70%,' + lv * 0.35 * depth + ')'); hg.addColorStop(1, 'hsla(' + hue + ',100%,50%,0)'); g.fillStyle = hg; g.beginPath(); g.arc(it.x, hy, S * 0.4 * lv, 0, 6.283); g.fill() }
+      const fresh = Math.max(0, 1 - (a.t - it.gh.t) * 2)
+      figure(Q, it.x, it.y - S * 0.05, S, 'hsla(' + hue + ',90%,' + (35 + lv * 40 + fresh * 20) + '%,' + (0.25 + lv * 0.6) * depth + ')', (2 + lv * 3 + fresh * 4) * u * depth)
+      g.globalCompositeOperation = 'source-over'
+    }
+  })
+})()
+</script></body></html>

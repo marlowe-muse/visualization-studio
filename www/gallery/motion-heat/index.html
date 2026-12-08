@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Motion Heat · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="cam.js"></script>
+<script>
+/* Motion Heat — Eco original (2026-11-05), MIT, sellable.
+   A thermal-camera look where heat is movement: the camera (optional, 📷) is frame-differenced and every
+   moving pixel adds heat that slowly cools, mapped through an ironbow palette (black → indigo → magenta →
+   orange → yellow → white). The bass turns the gain up, every beat adds a warm pulse to whatever is
+   already hot, and a crosshair HUD tracks the hottest spot with a fake temperature readout. No camera →
+   the synthetic dancer heats the frame. Pads 1–4 palettes (ironbow, rainbow, white-hot, night-vision),
+   5 freeze, 6 HUD on/off, 7–8 cooling slow / fast, 9+ heat burst. */
+(() => {
+  const meta = { try: 'Press 📷 and dance: movement glows hot in a thermal-camera palette and slowly cools, bass turns the heat up, the crosshair hunts your hottest move. Pads 1–4 palettes, 5 freeze, 6 HUD.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+  const CW = 160, CH = 120, N = CW * CH
+  let pal = 0, frozen = false, hud = true, cool = 0.96, burst = 0, beatHeat = 0
+  const kit = VizKit.create({ slug: 'motion-heat', title: 'Motion Heat', info: meta,
+    onHit(i, v) { if (i < 4) { pal = i; buildLut() } else if (i === 4) frozen = !frozen; else if (i === 5) hud = !hud; else if (i === 6) cool = 0.985; else if (i === 7) cool = 0.93; else burst = v },
+    onBeat() { beatHeat = 1 } })
+  const gain = kit.param({ id: 'gain', label: 'Heat gain', min: 0.5, max: 6, value: 2.5 })
+  const body = kit.param({ id: 'body', label: 'Body warmth', min: 0, max: 0.6, value: 0.18 })
+  const cam = EcoCam.create(kit, { w: CW, h: CH, hint: 'move: you glow hot' })
+  const c = document.getElementById('c'), g = c.getContext('2d')
+  const out = document.createElement('canvas'); out.width = CW; out.height = CH
+  const og = out.getContext('2d'), img = og.createImageData(CW, CH)
+  const heat = new Float32Array(N), prev = new Float32Array(N), lut = new Uint8Array(256 * 3)
+  const STOPS = [
+    [[0, 0, 0], [30, 0, 90], [140, 0, 160], [230, 60, 60], [255, 160, 0], [255, 230, 80], [255, 255, 255]],
+    [[0, 0, 40], [0, 0, 255], [0, 255, 255], [0, 255, 0], [255, 255, 0], [255, 0, 0], [255, 255, 255]],
+    [[0, 0, 0], [40, 40, 40], [100, 100, 100], [170, 170, 170], [230, 230, 230], [255, 255, 255], [255, 255, 255]],
+    [[0, 8, 0], [0, 40, 0], [10, 90, 10], [40, 160, 40], [120, 230, 100], [200, 255, 180], [255, 255, 255]]]
+  function buildLut() {
+    const s = STOPS[pal]
+    for (let i = 0; i < 256; i++) { const f = i / 255 * (s.length - 1), k = Math.min(s.length - 2, Math.floor(f)), t = f - k; for (let ch = 0; ch < 3; ch++) lut[i * 3 + ch] = s[k][ch] + (s[k + 1][ch] - s[k][ch]) * t }
+  }
+  buildLut()
+  kit.loop(a => {
+    VizKit.util.fit(c, 1.5)
+    const W = c.width, H = c.height, M = EcoCam.cover(W, H), u = Math.min(W, H) / 700
+    cam.update(a)
+    beatHeat *= Math.exp(-a.dt * 6); burst *= Math.exp(-a.dt * 3)
+    let hot = 0, hx = 0, hy = 0
+    if (!frozen) {
+      const d = cam.g.getImageData(0, 0, CW, CH).data, G = gain.value * (0.6 + a.bass * 0.9), bw = body.value
+      for (let i = 0, j = 0; i < N; i++, j += 4) {
+        const l = (d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11) / 255, diff = Math.abs(l - prev[i]); prev[i] = l
+        let h = heat[i] * cool + diff * G + l * bw * 0.04
+        if (h > 0.35) h += beatHeat * 0.04 + burst * 0.05
+        heat[i] = h > 1.2 ? 1.2 : h
+      }
+      // gentle blur so heat blooms instead of speckles (one 3-tap pass each way, every frame)
+      for (let y = 0; y < CH; y++) for (let x = 1; x < CW - 1; x++) { const i = y * CW + x; heat[i] = heat[i] * 0.5 + (heat[i - 1] + heat[i + 1]) * 0.25 }
+      for (let y = 1; y < CH - 1; y++) for (let x = 0; x < CW; x++) { const i = y * CW + x; heat[i] = heat[i] * 0.5 + (heat[i - CW] + heat[i + CW]) * 0.25 }
+    }
+    const px = img.data
+    for (let i = 0, j = 0; i < N; i++, j += 4) {
+      const h = heat[i]; if (h > hot) { hot = h; hx = i % CW; hy = (i / CW) | 0 }
+      const k = Math.min(255, (h * 230) | 0) * 3; px[j] = lut[k]; px[j + 1] = lut[k + 1]; px[j + 2] = lut[k + 2]; px[j + 3] = 255
+    }
+    og.putImageData(img, 0, 0)
+    g.imageSmoothingEnabled = true
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H)
+    g.drawImage(out, M.ox, M.oy, M.fw, M.fh)
+    if (hud) {
+      const x = M.ox + (hx + 0.5) / CW * M.fw, y = M.oy + (hy + 0.5) / CH * M.fh, r = 26 * u
+      g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 2 * u
+      g.beginPath(); g.moveTo(x - r * 1.6, y); g.lineTo(x - r * 0.5, y); g.moveTo(x + r * 0.5, y); g.lineTo(x + r * 1.6, y); g.moveTo(x, y - r * 1.6); g.lineTo(x, y - r * 0.5); g.moveTo(x, y + r * 0.5); g.lineTo(x, y + r * 1.6); g.stroke()
+      g.strokeRect(x - r, y - r, r * 2, r * 2)
+      const temp = (24 + hot * 14).toFixed(1)
+      g.fillStyle = 'rgba(255,255,255,0.9)'; g.font = '600 ' + Math.round(14 * u + 8) + 'px ui-monospace, monospace'; g.textAlign = 'left'
+      g.fillText(temp + ' °C', x + r * 1.2, y - r * 1.2)
+      g.font = Math.round(10 * u + 6) + 'px ui-monospace, monospace'; g.fillStyle = 'rgba(255,255,255,0.6)'
+      g.fillText('MOTION-THERMAL · ' + Math.round(a.bpm) + ' BPM · ' + ['IRONBOW', 'RAINBOW', 'WHITE-HOT', 'NIGHT'][pal], 14 * u, H - 18 * u)
+      const bw = 14 * u, bh = H * 0.4, by = H * 0.3                         // palette scale bar
+      for (let i = 0; i < 32; i++) { const k = Math.round((31 - i) / 31 * 255) * 3; g.fillStyle = 'rgb(' + lut[k] + ',' + lut[k + 1] + ',' + lut[k + 2] + ')'; g.fillRect(W - bw - 14 * u, by + i * bh / 32, bw, bh / 32 + 1) }
+    }
+  })
+})()
+</script></body></html>

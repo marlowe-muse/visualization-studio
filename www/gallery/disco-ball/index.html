@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Disco Ball · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Disco Ball — Eco original, 2026-11-05, MIT.
+   A mirror ball hangs in a dark room; its tiles glint and throw a field of light spots that sweep around the walls.
+   Each beat kicks the spin and pops the spots, bass fattens them, highs make the tiles sparkle, the spectrum lights
+   rings of spots outward from the ball. Pads 1–4 light colour (white / rainbow / warm / UV), 5–8 spot size,
+   9–12 spin kicks (left/right), 13–16 spotlight flash from one corner. */
+const info = { try: 'A mirror ball throws light spots that sweep the room; each beat kicks the spin. A S D F light colour, G H J K spot size, L ; Q W spin kicks, E R T Y corner spotlights.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const SIZES = [.18, .26, .36, .12]
+let colMode = 0, colF = 0, size = .26, sizeT = .26, rot = 0, rotV = .25, kick = 0, flash = [0, 0, 0, 0]
+const kit = VizKit.create({ slug: 'disco-ball', title: 'Disco Ball', info, onHit(i, v) {
+  if (i < 4) colMode = i; else if (i < 8) sizeT = SIZES[i - 4]
+  else if (i < 12) rotV += (i % 2 ? -1 : 1) * v * .8; else flash[i - 12] = 1
+  kick = 1
+}, onBeat(n) { kick = 1; rotV += .12 } })
+const spin = kit.param({ id: 'spin', label: 'Spin', min: 0, max: 2, value: 1 })
+const UNI = 'uniform float uRot,uKick,uSize,uCol;uniform vec4 uFlash;'
+const FRAG = `
+float h21(vec2 p){p=fract(p*vec2(233.34,851.73));p+=dot(p,p+23.45);return fract(p.x*p.y);}
+vec3 lightCol(float id){
+  float m=floor(uCol+.5);
+  if(m<.5) return vec3(1.);
+  if(m<1.5) return .55+.45*cos(6.28318*(id+vec3(0.,.33,.67)));
+  if(m<2.5) return mix(vec3(1.,.55,.15),vec3(1.,.2,.3),fract(id*3.));
+  return mix(vec3(.45,.1,1.),vec3(.1,.6,1.),fract(id*5.));
+}
+void mainImage(out vec4 o, vec2 fc){
+  vec2 uv=(fc-.5*iResolution.xy)/iResolution.y;
+  vec2 bc=vec2(0.,.12); float R=.2+iBass*.01;
+  vec2 d=uv-bc; float r=length(d);
+  vec3 col=vec3(.012,.01,.02)+vec3(.03,.02,.05)*(1.-uv.y);
+  // --- wall spots (on a cylinder around the ball) ---
+  float th=atan(d.x,d.y)/6.28318; float rho=log(max(r,.02));
+  for(int layer=0;layer<2;layer++){
+    float L=float(layer);
+    vec2 g=vec2(th*(28.+L*10.)+uRot*(3.+L)*1.0, rho*(5.+L*2.)-L*.5);
+    vec2 id=floor(g), f=fract(g)-.5;
+    float hs=h21(id+L*17.);
+    if(hs>.35){
+      float spec=texture2D(iSpectrum,vec2(clamp(.05+(rho+2.)*.25,0.,.95),.25)).r;
+      float sz=uSize*(.7+.5*hs)*(1.+iBass*.4+uKick*.3);
+      float spot=smoothstep(sz,sz*.4,length(f*vec2(1.,1.3)));
+      float tw=.5+.5*sin(iTime*3.+hs*40.);
+      col+=lightCol(hs+L*.3)*spot*(.25+.75*spec+uKick*.5)*(.5+.5*tw)*smoothstep(R,R+.08,r)*(1.-L*.35);
+    }
+  }
+  // --- the ball ---
+  if(r<R){
+    vec3 n=vec3(d/R,sqrt(max(0.,1.-dot(d,d)/(R*R))));
+    float lon=atan(n.x,n.z)+uRot*6.28318*.15, lat=asin(clamp(n.y,-1.,1.));
+    vec2 tg=vec2(lon*9.,lat*9.); vec2 tid=floor(tg), tf=fract(tg)-.5;
+    float th2=h21(tid);
+    float grout=smoothstep(.5,.42,max(abs(tf.x),abs(tf.y)));
+    float glint=pow(th2,8.)*(1.+iHigh*3.)+step(.97,fract(th2*7.+iTime*.8))*(.6+iHigh);
+    vec3 env=vec3(.18,.17,.2)*(.4+.6*n.z)+vec3(.6)*pow(max(0.,dot(n,normalize(vec3(-.5,.6,.6)))),12.);
+    col=env*grout*(.6+.4*th2)+lightCol(th2)*glint*grout;
+    col*=smoothstep(1.,.85,r/R)*.7+.3;
+  }
+  // string
+  col+=vec3(.25)*smoothstep(.003,0.,abs(uv.x))*step(bc.y+R,uv.y);
+  // corner spotlights
+  vec2 cs[4]; cs[0]=vec2(-.9,.5); cs[1]=vec2(.9,.5); cs[2]=vec2(-.9,-.5); cs[3]=vec2(.9,-.5);
+  for(int i=0;i<4;i++){
+    vec2 to=normalize(bc-cs[i]); vec2 rr=uv-cs[i]; float al=dot(rr,to); float pp=length(rr-to*al);
+    col+=lightCol(float(i)*.25+.1)*uFlash[i]*smoothstep(.06+al*.18,0.,pp)*step(0.,al)*.5;
+  }
+  o=vec4(1.-exp(-col*1.8),1.);
+}`
+const sh = VizKit.util.shader(document.getElementById('c'), FRAG, { uniforms: UNI, dpr: 1.5 })
+kit.loop(a => {
+  rotV += (.25 - rotV) * Math.min(1, a.dt * .6); rot += a.dt * rotV * spin.value * .3
+  kick *= Math.exp(-a.dt * 5); size += (sizeT - size) * Math.min(1, a.dt * 6)
+  for (let j = 0; j < 4; j++) flash[j] *= Math.exp(-a.dt * 3)
+  sh.draw(a, { uRot: rot, uKick: kick, uSize: size, uCol: colMode, uFlash: flash })
+})
+</script></body></html>

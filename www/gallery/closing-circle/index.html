@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Closing Circle · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script>
+/* Closing Circle — Eco original (2026-11-05), MIT, sellable.
+   A gentle integration visual for the end of an ecstatic dance, when everyone comes into a circle holding
+   hands. Small warm lights sit in a ring, joined by soft threads; the whole circle breathes slowly (one
+   breath every two bars) and turns very slowly. On every beat a little light is passed from hand to hand
+   around the circle; the music only tints and softens it — loud music is not allowed to make it busy.
+   In the middle, a faint after-image of the whole dance: slow, fading petals of colour.
+   Pads send a gratitude pulse: a brighter light that travels once all the way round and returns home. */
+const meta = { try: 'For the end of a dance, when everyone holds hands: a ring of warm lights joined by threads breathes slowly, a little light passes hand to hand on each beat, colour petals of the dance fade in the middle. Pads send a gratitude pulse all the way round the circle.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const N = 14
+const pulses = []
+let passer = 0, rot = 0
+const kit = VizKit.create({ slug: 'closing-circle', title: 'Closing Circle', info: meta,
+  onHit(i, v) { pulses.push({ start: i % N, pos: 0, v, hue: 30 + (i * 23) % 60 }) },
+  onBeat() { passer = (passer + 1) % N } })
+const people = kit.param({ id: 'n', label: 'People', min: 6, max: 30, step: 1, value: 14 })
+const c = document.getElementById('c'), g = c.getContext('2d')
+const petals = []; for (let k = 0; k < 7; k++) petals.push({ a: k / 7 * 6.283, h: 280 + k * 25, ph: Math.random() * 6 })
+let passPos = 0
+kit.loop(a => {
+  VizKit.util.fit(c, 1.5)
+  const W = c.width, H = c.height, M = Math.min(W, H), u = M / 700, cx = W / 2, cy = H / 2
+  const n = people.value | 0
+  const breath = 0.5 - 0.5 * Math.cos(((a.beatCount + a.phase) / 8) * Math.PI * 2)   // one breath per two bars
+  rot += a.dt * 0.015
+  passPos += ((passer % n) - passPos + (passer % n < passPos - n / 2 ? n : 0)) * Math.min(1, a.dt * 3)
+  if (passPos >= n) passPos -= n
+  g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(10,6,12,0.18)'; g.fillRect(0, 0, W, H)
+  g.globalCompositeOperation = 'lighter'
+  // after-image petals in the middle
+  for (const p of petals) {
+    const A = p.a + a.t * 0.03, r = M * (0.1 + breath * 0.04)
+    g.fillStyle = 'hsla(' + (p.h + a.mid * 20) + ',60%,50%,' + (0.025 + a.level * 0.02) + ')'
+    g.beginPath(); g.ellipse(cx + Math.cos(A) * r * 0.6, cy + Math.sin(A) * r * 0.6, r, r * 0.35, A, 0, 6.283); g.fill()
+  }
+  const R = M * (0.3 + breath * 0.03)
+  const P = []; for (let k = 0; k < n; k++) { const A = -Math.PI / 2 + k / n * 6.283 + rot; P.push([cx + Math.cos(A) * R, cy + Math.sin(A) * R]) }
+  // threads (held hands) — gently sagging inward
+  g.lineWidth = 1.5 * u
+  for (let k = 0; k < n; k++) {
+    const A = P[k], B = P[(k + 1) % n], mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2
+    const sag = 0.9 - breath * 0.04
+    g.strokeStyle = 'hsla(35,80%,70%,' + (0.18 + breath * 0.12) + ')'
+    g.beginPath(); g.moveTo(A[0], A[1]); g.quadraticCurveTo(cx + (mx - cx) * sag, cy + (my - cy) * sag, B[0], B[1]); g.stroke()
+  }
+  // people: warm lights
+  for (let k = 0; k < n; k++) {
+    let near = Math.abs(k - passPos); near = Math.min(near, n - near)
+    const lit = Math.exp(-near * near * 2)
+    const x = P[k][0], y = P[k][1], r = (5 + breath * 2 + lit * 5) * u
+    const gr = g.createRadialGradient(x, y, 0, x, y, r * 4)
+    gr.addColorStop(0, 'hsla(' + (35 - lit * 10) + ',90%,' + (70 + lit * 20) + '%,0.9)'); gr.addColorStop(1, 'hsla(30,90%,50%,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * 4, 0, 6.283); g.fill()
+  }
+  // gratitude pulses travel the whole way round
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i]; p.pos += a.dt * n / (8 * 60 / a.bpm)       // once round in two bars
+    if (p.pos >= n) { pulses.splice(i, 1); continue }
+    const f = (p.start + p.pos) % n, k0 = Math.floor(f), t = f - k0, A = P[k0], B = P[(k0 + 1) % n]
+    const x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t
+    const gr = g.createRadialGradient(x, y, 0, x, y, 30 * u * (0.6 + p.v))
+    gr.addColorStop(0, 'hsla(' + p.hue + ',100%,90%,0.95)'); gr.addColorStop(1, 'hsla(' + p.hue + ',100%,60%,0)')
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, 30 * u * (0.6 + p.v), 0, 6.283); g.fill()
+  }
+  g.globalCompositeOperation = 'source-over'
+})
+</script></body></html>
