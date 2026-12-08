@@ -14,7 +14,7 @@ test('all web scripts are classic scripts and HTML assets resolve inside www at 
     assert.equal(url.origin, 'http://nas:8787'); assert.ok(url.pathname.startsWith('/webapps/visualizer-lab/'))
     assert.ok(existsSync(new URL(match[1], base)), match[1] + ' exists')
   }
-  assert.equal(readFileSync(new URL('version.js', base), 'utf8').trim(), "window.VIZLAB_VERSION = '0.21.0'")
+  assert.equal(readFileSync(new URL('version.js', base), 'utf8').trim(), "window.VIZLAB_VERSION = '0.22.0'")
 })
 test('every kit sound is bundled in www', async () => {
   const { createRequire } = await import('node:module'); const require = createRequire(import.meta.url)

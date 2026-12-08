@@ -139,7 +139,7 @@
 
   function fsimDefaults() {
     return {
-      on: false, count: 32768,
+      on: true, count: 32768,
       density: 2.8, drag: 8, viscosity: 12, tension: .02, cohesion: 9, stiffness: 3, strength: 90, reach: .6, falloff: 0,   // v0.19.0: strength 300 → 90, cohesion 6 → 9 (slower, heavier; build doc §0.19.0)
       holdLevel: .4, holdTime: 1.5, decay: .5, attack: .03, spikes: .5, spacing: .04, fluid: .12,
       m2X: 0, m2Y: -.5, m2Strength: 30, m2Polarity: 1, touchHold: .45, bassDrive: 0,

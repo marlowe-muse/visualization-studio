@@ -9,16 +9,16 @@ const C = Object.assign({}, require('../www/core/live.js'), require('../www/core
 const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || '') + ` ${a} ≈ ${b}`)
 const read = p => readFileSync(new URL(p, import.meta.url), 'utf8')
 
-test('defaults: Ferro Sim is off, 32k particles (the design\'s start), its params are registered and saves round-trip', () => {
+test('defaults: Ferro Sim is on by default, 32k particles (the design\'s start), its params are registered and saves round-trip', () => {
   const s = C.defaults()
-  assert.equal(s.fsim.on, false); assert.equal(s.fsim.count, 32768)
+  assert.equal(s.fsim.on, true); assert.equal(s.fsim.count, 32768)
   for (const k of C.FSIM_PARAM_KEYS) { assert.ok(C.params['fsim.' + k], k); assert.ok(Number.isFinite(s.fsim[k]), 'default for ' + k) }
   for (const k of C.FSIM_PARAM_KEYS) { const r = C.params['fsim.' + k]; assert.ok(s.fsim[k] >= r[0] && s.fsim[k] <= r[1], k + ' default inside its range') }
-  const back = C.parsePreset(C.serialize(Object.assign(s, { fsim: Object.assign(s.fsim, { on: true, count: 16384, density: 4, swirl: -10 }) })))
-  assert.equal(back.fsim.on, true); assert.equal(back.fsim.count, 16384); assert.equal(back.fsim.density, 4); assert.equal(back.fsim.swirl, -10)
+  const back = C.parsePreset(C.serialize(Object.assign(s, { fsim: Object.assign(s.fsim, { on: false, count: 16384, density: 4, swirl: -10 }) })))
+  assert.equal(back.fsim.on, false); assert.equal(back.fsim.count, 16384); assert.equal(back.fsim.density, 4); assert.equal(back.fsim.swirl, -10)
   const bad = C.parsePreset(JSON.stringify({ schema: 4, fsim: { on: 'yes', count: 1000, density: 99, strength: -5 } }))
-  assert.equal(bad.fsim.on, false); assert.equal(bad.fsim.count, 32768); assert.equal(bad.fsim.density, 8); assert.equal(bad.fsim.strength, 0)
-  const old = C.parsePreset(JSON.stringify({ schema: 4, bank: 3 })); assert.equal(old.fsim.on, false); assert.equal(old.bank, 3)
+  assert.equal(bad.fsim.on, true); assert.equal(bad.fsim.count, 32768); assert.equal(bad.fsim.density, 8); assert.equal(bad.fsim.strength, 0)
+  const old = C.parsePreset(JSON.stringify({ schema: 4, bank: 3 })); assert.equal(old.fsim.on, true); assert.equal(old.bank, 3)
   for (const n of C.FSIM_COUNTS) { const d = C.FSIM_DIMS[n]; assert.equal(d[0] * d[1], n) }
 })
 

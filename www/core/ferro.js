@@ -70,7 +70,7 @@
   }
   const PRESET_IDS = () => Object.keys(PRESETS)
   function ferroDefaults() {
-    return Object.assign({ on: false, preset: 'I', backlit: true, trigger: 'beat', source: 'touch' }, JSON.parse(JSON.stringify(PRESETS.I.settings)))
+    return Object.assign({ on: true, preset: 'I', backlit: true, trigger: 'beat', source: 'touch' }, JSON.parse(JSON.stringify(PRESETS.I.settings)))
   }
   function normalizeFerro(src) {
     const s = ferroDefaults()

@@ -3,14 +3,18 @@
   const C = root.VizCore, storageKey = 'vizlab.current', presetsKey = 'vizlab.presets', seenKey = 'vizlab.legend.seen'
   const canvas = document.getElementById('cloud'), panelEl = document.getElementById('panel'), legendEl = document.getElementById('legend'), beatEl = document.getElementById('beat'), fpsEl = document.getElementById('fps')
   const phone = matchMedia('(pointer: coarse)').matches || innerWidth < 700
-  let state = C.defaults(phone), saved = {}, storageError = '', seen = false
+  let state = C.defaults(phone), saved = {}, storageError = '', seen = false, hadCurrent = false
   try {
     const current = localStorage.getItem(storageKey)
-    if (current) state = C.parsePreset(current, phone)
+    if (current) { state = C.parsePreset(current, phone); hadCurrent = true }
     const presets = JSON.parse(localStorage.getItem(presetsKey) || '{}')
     if (presets && typeof presets === 'object' && !Array.isArray(presets)) saved = presets
     seen = localStorage.getItem(seenKey) === '1'
   } catch (_) { storageError = 'Some saved settings could not be read. Defaults are available.' }
+  if (!hadCurrent && state.ferro.on && state.fsim.on) {
+    if (state.ferro.backlit && state.look.trails > .2) state.look.trails = 0
+    if (!C.isFerroBank(state.bank)) { state.fsim.bankBefore = state.bank || 1; state.bank = 9 }
+  }
   const syncClock = new C.SyncClock(), engine = new C.Engine(), control = new C.KitControl(() => app.state), strip = new C.StripGesture(), metro = new C.Metronome(state.metronome.bpm), fx = new Float32Array(C.effects.length)
   let renderer, saveTimer, noticeTimer, audio, last = 0, request = 0, fpsTime = 0, fpsCount = 0, beatUntil = 0
   // 2026-11-04 Bank 7 · Droplet (a contributor’s idea): the drop's surface physics (core/droplet.js), fed by
@@ -1130,7 +1134,7 @@
   window.addEventListener('pagehide', saveCurrent)
   engine.decayScale = app.state.decayScale; engine.setGate(app.state.gate); metro.toggle(now(), app.state.metronome.on); beatEl.setAttribute('aria-pressed', String(app.state.metronome.on))
   app.overlay.label(control.describe('select'))
-  initRenderer(); app.toggleLegend(!seen && !renderMode)
+  initRenderer(); app.toggleLegend(!seen && !renderMode && !simOn())
   if (simOn()) qualityStart()   // v0.21.0: a saved Ferro Sim session starts its quality (and the software-GPU check) too
   try { localStorage.setItem(seenKey, '1') } catch (_) {}
   if (storageError) app.notice(storageError)

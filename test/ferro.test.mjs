@@ -8,15 +8,15 @@ const require = createRequire(import.meta.url)
 const C = Object.assign({}, require('../www/core/live.js'), require('../www/core/presets.js'), require('../www/core/ferro.js'))
 const settle = (s, f, sec) => { for (let i = 0; i < sec * 60; i++) s.step(1 / 60, f) }
 
-test('defaults: ferro is off, its params are registered and saves round-trip', () => {
+test('defaults: ferro is on by default, its params are registered and saves round-trip', () => {
   const s = C.defaults()
-  assert.equal(s.ferro.on, false); assert.equal(s.ferro.preset, 'I'); assert.equal(s.ferro.trigger, 'beat'); assert.equal(s.ferro.source, 'touch')
+  assert.equal(s.ferro.on, true); assert.equal(s.ferro.preset, 'I'); assert.equal(s.ferro.trigger, 'beat'); assert.equal(s.ferro.source, 'touch')
   for (const k of C.FERRO_PARAM_KEYS) assert.ok(C.params['ferro.' + k], k)
-  const back = C.parsePreset(C.serialize(Object.assign(s, { ferro: Object.assign(s.ferro, { on: true, preset: 'F', trigger: 'audio', source: 'hand', backlit: false, magnetX: .3, every: 8 }) })))
-  assert.equal(back.ferro.on, true); assert.equal(back.ferro.preset, 'F'); assert.equal(back.ferro.trigger, 'audio'); assert.equal(back.ferro.source, 'hand'); assert.equal(back.ferro.backlit, false); assert.equal(back.ferro.magnetX, .3); assert.equal(back.ferro.every, 8)
+  const back = C.parsePreset(C.serialize(Object.assign(s, { ferro: Object.assign(s.ferro, { on: false, preset: 'F', trigger: 'audio', source: 'hand', backlit: false, magnetX: .3, every: 8 }) })))
+  assert.equal(back.ferro.on, false); assert.equal(back.ferro.preset, 'F'); assert.equal(back.ferro.trigger, 'audio'); assert.equal(back.ferro.source, 'hand'); assert.equal(back.ferro.backlit, false); assert.equal(back.ferro.magnetX, .3); assert.equal(back.ferro.every, 8)
   const bad = C.parsePreset(JSON.stringify({ schema: 4, ferro: { on: 'yes', trigger: 'nose', source: 'feet', magnetX: 9, pulse: -2, preset: 'Z' } }))
-  assert.equal(bad.ferro.on, false); assert.equal(bad.ferro.trigger, 'beat'); assert.equal(bad.ferro.source, 'touch'); assert.equal(bad.ferro.magnetX, 1); assert.equal(bad.ferro.pulse, 0); assert.equal(bad.ferro.preset, 'I')
-  const old = C.parsePreset(JSON.stringify({ schema: 4, bank: 2 })); assert.equal(old.ferro.on, false); assert.equal(old.bank, 2)
+  assert.equal(bad.ferro.on, true); assert.equal(bad.ferro.trigger, 'beat'); assert.equal(bad.ferro.source, 'touch'); assert.equal(bad.ferro.magnetX, 1); assert.equal(bad.ferro.pulse, 0); assert.equal(bad.ferro.preset, 'I')
+  const old = C.parsePreset(JSON.stringify({ schema: 4, bank: 2 })); assert.equal(old.ferro.on, true); assert.equal(old.bank, 2)
 })
 
 test('presets I and F exist, each names its source, and applying one keeps on / trigger / source', () => {

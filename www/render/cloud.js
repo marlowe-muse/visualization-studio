@@ -343,7 +343,7 @@ void main(){
  // particles pushed out along the normal, s·(.5 + .5 sin(2π θ N_s)), θ = the angle about the magnet).
  vec3 simN=vec3(0.,0.,1.);
  if(uSim.x>0.){vec4 A=texelFetch(uSA,ij,0);vec2 q=P.xy;uint hv=uint(gl_VertexID);
-  if(sk>0)q+=(vec2(fh(hv*7u+1u),fh(hv*7u+2u))-.5)*.0045;
+  if(sk>0)q+=(vec2(fh(hv*7u+1u),fh(hv*7u+2u))-.5)*.0038;
   float s=A.w,sf=A.z;
   if(s>.05&&sf>.15){vec2 to=P.xy-uSimB.xy;float th=atan(to.y,to.x)/6.28318;q-=A.xy*uSim.z*min(s,1.5)*(.5+.5*sin(6.28318*th*uSim.w))*sf;}
   pos=vec3((q-.5)*3.2,(fh(hv*13u+5u)-.5)*.04);
@@ -465,9 +465,29 @@ uniform vec4 uBk,uWin;uniform vec3 uWinC,uPanC,uFluC,uGliC;
 ${(root.VizFerroSimGL && root.VizFerroSimGL.SDF) || ''}
 vec4 backlit(vec2 uv){
  vec2 q=(uv*2.-1.-uWin.xy)*vec2(uWin.w,1.);float R=max(uWin.z,1e-3),rw=length(q)/R,dw=1.+2.*phi(.5+q*.5/R),px=2./uRes.y/R;
- vec3 a=texture(uAcc,uv).rgb;float T=exp(-a.r*uBk.w*22.);
+ vec2 tx=1.5/uRes;
+ vec3 a=texture(uAcc,uv).rgb;
+ // 3×3 Gaussian pre-filter on the density field (radius 1.5 px): removes particle grain so the metaball edge is silky smooth.
+ float rTL=texture(uAcc,uv+vec2(-tx.x, tx.y)).r, rT=texture(uAcc,uv+vec2(0., tx.y)).r, rTR=texture(uAcc,uv+vec2( tx.x, tx.y)).r;
+ float rL =texture(uAcc,uv+vec2(-tx.x, 0.)).r,   rC=a.r,                              rR =texture(uAcc,uv+vec2( tx.x, 0.)).r;
+ float rBL=texture(uAcc,uv+vec2(-tx.x,-tx.y)).r, rB=texture(uAcc,uv+vec2(0.,-tx.y)).r, rBR=texture(uAcc,uv+vec2( tx.x,-tx.y)).r;
+ float inkScale=uBk.w*22.;
+ float d=(rC*4.+(rL+rR+rT+rB)*2.+(rTL+rTR+rBL+rBR))/16.*inkScale;
+ // Crisp anti-aliased liquid meniscus (metaball isosurface) — sharp glossy black liquid, no blurry soot halo.
+ float fw=max(fwidth(d),.1);
+ float body=smoothstep(.26-fw*.85,.26+fw*.85,d);
+ float cov=clamp(body,0.,1.);
+ float T=1.-cov;
+ // Smooth curved liquid surface normal from Sobel gradient of the filtered density field.
+ vec2 g2=vec2((rTR+2.*rR+rBR)-(rTL+2.*rL+rBL),(rTL+2.*rT+rTR)-(rBL+2.*rB+rBR))*.25*inkScale;
+ float gLen=length(g2);
+ float rim=smoothstep(.08,1.2,gLen)*(1.-smoothstep(3.2,10.,d));
+ vec3 sN=normalize(vec3(-g2*1.5,.65));
+ vec3 Lg=normalize(vec3(-.45,.6,.68)),H=normalize(Lg+vec3(0.,0.,1.));
+ float spec=pow(max(0.,dot(sN,H)),30.)*rim*.85+pow(max(0.,dot(sN,normalize(vec3(.55,-.4,.72)))),16.)*rim*.22;
+ float glint=min(a.g*2.0,1.)*.42+spec;
  vec3 win=uWinC*(1.04+.1*dot(normalize(vec2(-1.,1.)),q/R)-.07*min(rw*rw,1.5));
- vec3 inside=mix(uFluC,win,T)+uGliC*min(a.g*2.5,1.)*(1.-T)*.7;
+ vec3 inside=mix(uFluC,win,T)+uGliC*min(glint,1.1)*cov;
  vec3 panel=uPanC*(.95-.05*length(q))*(1.-.22*exp(-max(dw-1.,0.)*14.));
  vec3 c=mix(inside,panel,smoothstep(1.-px,1.+px,dw));
  c+=vec3(1.)*.28*exp(-pow((dw-1.02)*30.,2.));
@@ -759,9 +779,10 @@ void main(){
         gl.uniform1i(d.uPos, 0); gl.uniform1i(d.uVel, 1); gl.uniform1i(d.uSA, 3); gl.uniform2i(d.uDim, simT ? simT.w : pw, simT ? simT.h : ph); gl.uniformMatrix4fv(d.uMVP, false, mvp)
         if (simT) {
           const ppx = fs.ppx, back = !!(state.ferro && state.ferro.backlit)
-          // ink per point so a pixel inside the fluid gets the same ink whatever the count; points sized to cover.
+          // ink per point so a pixel inside the fluid gets the same ink whatever the count; size points from actual pixel spacing (1/√ppx) so particles bridge smoothly into a solid liquid field without blowing up on wide screens.
+          const ps = Math.max(6.2, Math.min(10.5, 6.4 / Math.sqrt(Math.max(.04, ppx)))) * state.look.pointSize
           gl.uniform4f(d.uSim, 1, fs.display, .03 * fs.spikes / .5, 25)
-          gl.uniform4f(d.uSimB, fs.u[8], fs.u[9], (back ? .55 * fs.ink : 1.6) / Math.max(.05, ppx), Math.max(1.5, Math.min(14, Math.max(2.2 / Math.sqrt(Math.max(.01, ppx)), (fsimInfo ? fsimInfo.winPx : 200) * .022))) * state.look.pointSize)
+          gl.uniform4f(d.uSimB, fs.u[8], fs.u[9], (back ? .55 * fs.ink : 1.6) / Math.max(.05, ppx), ps)
         } else gl.uniform4f(d.uSim, 0, 1, 0, 0)
         // Spot (2026-11-28): the look's point size and brightness, and the effects' share of them, apart.
         gl.uniform1f(d.uPix, h * .0062 * state.look.pointSize); gl.uniform1f(d.uPixFx, Math.max(.03, 1 - fx[20] * .95) * (1 + fx[21] * 3) * (1 + gv(GV.pointSize)))
