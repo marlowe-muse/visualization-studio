@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lava Lamp · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Lava Lamp — Eco original, 2026-12-10, MIT.
+   A real two-liquid simulation inside each glass bottle, not blobs on rails:
+   - incompressible flow (semi-Lagrangian advection, viscous blending, Jacobi pressure projection) in the bottle's
+     own shape (a tapered surface of revolution, no-slip glass walls);
+   - the wax is a conservative phase field c (0 = liquid, 1 = wax): it is carried by the flow and kept sharp by a
+     compression flux along the interface normal, so blobs keep their volume, merge when they touch, and necks thin
+     and snap by themselves;
+   - surface tension as a force (curvature × ∇c) rounds every blob;
+   - temperature: the bulb holds the pool just under floating temperature; now and then a broad, gentle bulge of
+     the pool warms past it (each lamp on its own uneven rhythm), swells, necks low and lets go as one fat blob.
+     The liquid cools the wax, most in the band under the cap, where blobs flatten and park before they sink.
+     Warm wax is lighter than the liquid and rises, cool wax is heavier and sinks;
+   - cohesion plus surface tension keep blobs round and egg-shaped (standing in for the second curvature of a
+     real 3-D blob), and specks far smaller than a blob melt back, so snapped necks leave no bead strings.
+   Drawn as a lamp in a dark room: lens effect of the round bottle; the wax is matte, translucent paraffin (nearly the
+   liquid's refractive index, so no gloss): lit through its underside by the bulb, deeper and more saturated where
+   the light has crossed more wax, thin parts glowing; soft shadows from wax below; glass reflections; black chrome,
+   silver and brass bases; coloured light on the wall, table and base; bloom. With the lamp off the wax is an opaque,
+   pastel lump in room light. Wide screens get three lamps (three independent simulations in one texture).
+   Pads: A S D F colour sets · G H J K launch a blob (warm a bulge of the pool) · L ; stir one way / the other ·
+   Q shake · W chill (everything sinks) · E heat surge · R calm · T lamp off / on · Y surprise colours.
+   Touch: drag to push the liquid, hold to warm the wax under your finger. Bass turns the heat up a little.
+   URL: ?music=0 ignores the music · ?seed=N repeatable launches · ?warm=N skip ahead · ?sim=key:value physics ·
+   ?p=zoom:1.6,lamps:1 sliders. */
+const info = { try: 'A real two-liquid simulation in a glass bottle: warm wax bulges out of the pool, rises, parks under the cap, cools and sinks; blobs merge and necks snap by themselves. A S D F colours, G H J K launch a blob, L ; stir, Q shake, W chill, E heat surge, R calm, T lamp off / on, Y surprise colours. Drag to push the liquid, hold to warm the wax.', origin: 'Eco original (lava lamp: Edward Craven Walker, 1963)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const THEMES = [
+  { wax: [1.0, 0.15, 0.03], liq: [1.0, 0.60, 0.12] },   // red wax in amber
+  { wax: [1.0, 0.10, 0.42], liq: [0.40, 0.16, 1.0] },   // pink in violet
+  { wax: [0.40, 1.0, 0.22], liq: [0.05, 0.40, 1.0] },   // green in blue
+  { wax: [1.0, 0.74, 0.46], liq: [1.0, 0.07, 0.09] },   // cream in red
+  { wax: [1.0, 0.42, 0.02], liq: [0.08, 0.85, 0.70] },  // orange in turquoise
+  { wax: [0.12, 0.50, 1.0], liq: [0.70, 0.88, 1.0] }    // blue in pale water
+]
+const NX = 176, NY = 328, XW = 0.34, Y0 = -0.5, CELL = 2 * XW / NX, Y1 = Y0 + NY * CELL, YTOP = 0.745, MAXL = 3, MAXI = 6
+let themeBase = 0, lampOn = true, light = 1, chill = 0, surge = 0, calm = 0, beatEnv = 0, launchN = 0
+const impulses = []
+const kit = VizKit.create({ slug: 'fluid-lava-lamp', title: 'Lava Lamp', info,
+  onHit(i, v) {
+    if (i < 4) themeBase = i
+    else if (i < 8) launch([-0.12, -0.04, 0.04, 0.12][i - 4], v)
+    else if (i === 8 || i === 9) stir(i === 8 ? 1 : -1, v)
+    else if (i === 10) shake(v)
+    else if (i === 11) chill = 4
+    else if (i === 12) surge = 6
+    else if (i === 13) calm = 1.5
+    else if (i === 14) lampOn = !lampOn
+    else themeBase = Math.floor(Math.random() * THEMES.length)
+  },
+  onBeat() { beatEnv = MUSIC } })
+const pSpeed = kit.param({ id: 'speed', label: 'Speed', min: 0.2, max: 4, step: 0.05, value: 1 })
+const pHeat = kit.param({ id: 'heat', label: 'Heat', min: 0.3, max: 2, step: 0.05, value: 1 })
+const pWax = kit.param({ id: 'wax', label: 'Wax amount', min: 0.10, max: 0.40, step: 0.01, value: 0.22 })
+const pTension = kit.param({ id: 'tension', label: 'Blob roundness', min: 0.3, max: 2.5, step: 0.05, value: 1 })
+const pGlow = kit.param({ id: 'glow', label: 'Glow', min: 0, max: 2, step: 0.05, value: 1 })
+const pRoom = kit.param({ id: 'room', label: 'Room light', min: 0, max: 2, step: 0.05, value: 1 })
+const pLamps = kit.param({ id: 'lamps', label: 'Lamps (0 = fit the screen)', min: 0, max: 3, step: 1, value: 0 })
+const pZoom = kit.param({ id: 'zoom', label: 'Zoom', min: 1, max: 1.8, step: 0.05, value: 1 })
+
+const canvas = document.getElementById('c'), F = FluidKit.create(canvas), G = FluidKit.glsl
+const fx = v => v.toFixed(6)
+const COMMON = `
+const float XW = ${fx(XW)}, Y0 = ${fx(Y0)}, Y1 = ${fx(Y1)}, YTOP = ${fx(YTOP)}, CELL = ${fx(CELL)};
+uniform vec2 uSim; uniform float uCount;
+float rOut(float y){ float lo = mix(.200, .285, smoothstep(-.50, -.22, y)); return lo - .165 * pow(clamp(y + .22, 0., 1.), 1.25); }
+float rIn(float y){ return rOut(y) - .012; }
+vec2 lampPos(vec2 luv){ return vec2((luv.x - .5) * 2. * XW, mix(Y0, Y1, luv.y)); }
+vec2 simUv(vec2 p){ return vec2(p.x / (2. * XW) + .5, (p.y - Y0) / (Y1 - Y0)); }
+float wallD(vec2 p){ return min(min(rIn(p.y) - abs(p.x), p.y - (Y0 + .006)), YTOP - p.y) / CELL; }
+bool sideWall(vec2 p){ return (rIn(p.y) - abs(p.x) < 0. && p.y > Y0 + .19) || p.y > YTOP; }   // wax clings to the glass only down in the cup
+vec2 inward(vec2 p, float d){ vec2 e = vec2(CELL, 0.); vec2 g = vec2(wallD(p + e.xy) - wallD(p - e.xy), wallD(p + e.yx) - wallD(p - e.yx)); g /= max(length(g), 1e-4); return p + g * (1. - d) * CELL; }
+#define LAMP float gx = vUv.x * uCount; float lampId = min(floor(gx), uCount - 1.); vec2 luv = vec2(gx - lampId, vUv.y); vec2 p = lampPos(luv); float d = wallD(p); vec2 tx = 1. / (uSim * vec2(uCount, 1.));
+#define ATLAS(q) vec2((lampId + clamp((q).x, 0., 1.)) / uCount, (q).y)
+`
+const IMP = `uniform vec4 uImp[${MAXI}]; uniform float uImpH[${MAXI}]; uniform float uImpR[${MAXI}];\n`
+let P = null
+function programs() {
+  P = {
+    init: F.program(COMMON + `uniform float uPool[${MAXL}]; uniform vec4 uBlob[${MAXL * 2}]; uniform float uSeed[${MAXL}];
+void main(){ LAMP
+  int k = int(lampId);
+  float top = uPool[k] + .012 * sin(p.x * 23. + uSeed[k]) + .008 * sin(p.x * 51. + 2. * uSeed[k]);
+  float c = smoothstep(1.5 * CELL, -1.5 * CELL, p.y - top);
+  float T = .42;
+  for (int i = 0; i < 2; i++) { vec4 b = uBlob[k * 2 + i]; float m = smoothstep(b.z + 1.5 * CELL, b.z - 1.5 * CELL, length((p - b.xy) * vec2(1., .9))); if (m > 0.) { c = max(c, m); T = mix(T, b.w, m); } }
+  T = mix(.30, T, c);
+  o = vec4(d < -8. || (d < 0. && sideWall(p)) ? 0. : c, T, 0., 1.);
+}`),
+    // 1. carry wax fraction + temperature with the flow
+    advS: F.program(COMMON + `uniform sampler2D uS, uV;
+void main(){ LAMP
+  vec2 uv = vUv;
+  if (d < 0.) { if (d < -8.) { o = vec4(0., 0., 0., 1.); return; } uv = ATLAS(simUv(inward(p, d))); }
+  vec2 v = texture(uV, uv).xy;
+  o = texture(uS, uv - v * tx);
+  if (d < 0. && sideWall(p)) o.r = 0.;
+}`),
+    // 2. interface normal (Sobel on the wax fraction) and gradient size
+    nrm: F.program(COMMON + `uniform sampler2D uS;
+void main(){ LAMP
+  if (d < -8.) { o = vec4(0.); return; }
+  float a = texture(uS, vUv + tx * vec2(-1., 1.)).r, b = texture(uS, vUv + tx * vec2(0., 1.)).r, c = texture(uS, vUv + tx * vec2(1., 1.)).r;
+  float e = texture(uS, vUv + tx * vec2(-1., 0.)).r, f = texture(uS, vUv + tx * vec2(1., 0.)).r;
+  float g = texture(uS, vUv + tx * vec2(-1., -1.)).r, h = texture(uS, vUv + tx * vec2(0., -1.)).r, i = texture(uS, vUv + tx * vec2(1., -1.)).r;
+  vec2 gr = vec2(c + 2. * f + i - a - 2. * e - g, a + 2. * b + c - g - 2. * h - i) / 8.;
+  float m = length(gr);
+  o = vec4(gr / max(m, 1e-5), m, 1.);   // a true unit normal: any softening here leaks wax into the liquid and seeds holes
+}`),
+    // 3. keep the interface sharp (conservative compression), heat and cool
+    sharp: F.program(COMMON + IMP + `uniform sampler2D uS, uN, uB, uB2; uniform float uM, uEps, uHeat, uCool, uKT, uHz, uHeal, uDis, uTpool, uCtop, uCtlo, uCthi, uCmid; uniform float uVolFix[${MAXL}];
+void main(){ LAMP
+  vec2 uv = vUv; bool ghostSide = d < 0. && sideWall(p);
+  if (d < 0.) { if (d < -8.) { o = vec4(0., 0., 0., 1.); return; } uv = ATLAS(simUv(inward(p, d))); p = lampPos(vec2(uv.x * uCount - lampId, uv.y)); }
+  int k = int(lampId);
+  vec4 s = texture(uS, uv), sl = texture(uS, uv - vec2(tx.x, 0.)), sr = texture(uS, uv + vec2(tx.x, 0.)), sb = texture(uS, uv - vec2(0., tx.y)), st = texture(uS, uv + vec2(0., tx.y));
+  float nl = texture(uN, uv - vec2(tx.x, 0.)).x, nr = texture(uN, uv + vec2(tx.x, 0.)).x, nb = texture(uN, uv - vec2(0., tx.y)).y, nt = texture(uN, uv + vec2(0., tx.y)).y;
+  float c = s.r;
+  float lapC = sl.r + sr.r + sb.r + st.r - 4. * c;
+  float flux = .5 * (sr.r * (1. - sr.r) * nr - sl.r * (1. - sl.r) * nl + st.r * (1. - st.r) * nt - sb.r * (1. - sb.r) * nb);
+  float c2 = clamp(c + uM * (uEps * lapC - flux) + uVolFix[k] * texture(uN, uv).z, 0., 1.);   // volume trim acts on the interface only
+  float deep = texture(uB2, uv).r; c2 = min(1., c2 + uHeal * smoothstep(.72, 1., deep) * (1. - c2));   // small pockets of liquid caught inside the wax close up
+  c2 -= uDis * c2 * (1. - smoothstep(.05, .16, deep));   // specks far smaller than a blob melt into the liquid (the volume trim puts that wax back on real blobs)
+  float T = s.g + uKT * (.15 + .85 * c) * (sl.g + sr.g + sb.g + st.g - 4. * s.g);
+  float hz = smoothstep(Y0 + uHz, Y0 + .012, p.y);
+    T += uHeat * hz * max(uTpool - T, 0.) * (.08 + .92 * c);              // the bulb keeps the pool just under floating temperature
+  float cool = uCmid + 1. * smoothstep(Y0 + .26, Y0 + .16, p.y) + uCtop * smoothstep(uCtlo, uCthi, p.y) + .5 * smoothstep(6., 0., d) * step(Y0 + .2, p.y);
+  T -= uCool * cool * (T - .30);                                         // the liquid carries heat away, most at the top
+  // liquid right next to wax takes the wax's temperature (a thin warm skin), so carrying the fields does not chill small blobs
+  vec2 bw = texture(uB, uv).rg; if (bw.r > .02) T = mix(T, bw.g / bw.r, (1. - smoothstep(.3, .6, c)) * .5 * smoothstep(.02, .2, bw.r));
+  vec2 cells = uSim * vec2(uCount, 1.);
+  for (int i = 0; i < ${MAXI}; i++) { if (uImpH[i] == 0.) continue; vec2 dd = (vUv - uImp[i].xy) * cells; T += uImpH[i] * exp(-dot(dd, dd) / (uImpR[i] * uImpR[i])) * (.25 + .75 * c) * max(1.2 - T, 0.); }
+  o = vec4(ghostSide ? 0. : c2, clamp(T, 0., 1.6), 0., 1.);
+}`),
+    // 4. velocity: advect, viscosity, buoyancy, surface tension, pushes, no-slip glass
+    vel: F.program(COMMON + IMP + `uniform sampler2D uV, uS, uN, uB; uniform float uBuoy, uT0, uBuoyW, uSigma, uViscW, uViscX, uViscH, uDamp, uCoh, uHold;
+void main(){ LAMP
+  if (d <= 0.) { o = vec4(0.); return; }
+  vec2 back = vUv - texture(uV, vUv).xy * tx;
+  vec2 v = texture(uV, back).xy;
+  vec2 va = .25 * (texture(uV, back + vec2(tx.x, 0.)).xy + texture(uV, back - vec2(tx.x, 0.)).xy + texture(uV, back + vec2(0., tx.y)).xy + texture(uV, back - vec2(0., tx.y)).xy);
+  vec4 s = texture(uS, vUv); float c = s.r, T = s.g;
+  v = mix(v, va, mix(uViscW, mix(uViscX, uViscH, smoothstep(.45, .9, T)), c));   // cold wax is stiff, hot wax runs
+  v.y += uBuoy * c * (T - uT0) + uBuoyW * (1. - c) * (T - .30);
+  vec2 grad = .5 * vec2(texture(uS, vUv + vec2(tx.x, 0.)).r - texture(uS, vUv - vec2(tx.x, 0.)).r, texture(uS, vUv + vec2(0., tx.y)).r - texture(uS, vUv - vec2(0., tx.y)).r);
+  float kappa = -.5 * (texture(uN, vUv + vec2(tx.x, 0.)).x - texture(uN, vUv - vec2(tx.x, 0.)).x + texture(uN, vUv + vec2(0., tx.y)).y - texture(uN, vUv - vec2(0., tx.y)).y);
+  v += uSigma * clamp(kappa, -.6, .6) * grad * smoothstep(.01, .06, texture(uN, vUv).z);
+  v += uCoh * c * .25 * vec2(texture(uB, vUv + vec2(2. * tx.x, 0.)).r - texture(uB, vUv - vec2(2. * tx.x, 0.)).r, texture(uB, vUv + vec2(0., 2. * tx.y)).r - texture(uB, vUv - vec2(0., 2. * tx.y)).r);
+  vec2 cells = uSim * vec2(uCount, 1.);
+  for (int i = 0; i < ${MAXI}; i++) { vec2 dd = (vUv - uImp[i].xy) * cells; v += uImp[i].zw * exp(-dot(dd, dd) / (uImpR[i] * uImpR[i])); }
+  v *= uDamp * smoothstep(0., 2.5, d) * (1. - uHold * c * smoothstep(Y0 + .12, Y0 + .03, p.y));   // the wax on the floor is held (the coil in a real lamp)
+  float sp = length(v); if (sp > .9) v *= .9 / sp;
+  o = vec4(v, 0., 1.);
+}`),
+    // 5. divergence + which neighbours are glass
+    div: F.program(COMMON + `uniform sampler2D uV;
+void main(){ LAMP
+  float l = texture(uV, vUv - vec2(tx.x, 0.)).x, r = texture(uV, vUv + vec2(tx.x, 0.)).x, b = texture(uV, vUv - vec2(0., tx.y)).y, t = texture(uV, vUv + vec2(0., tx.y)).y;
+  float bits = step(wallD(p - vec2(CELL, 0.)), 0.) + 2. * step(wallD(p + vec2(CELL, 0.)), 0.) + 4. * step(wallD(p - vec2(0., CELL)), 0.) + 8. * step(wallD(p + vec2(0., CELL)), 0.);
+  o = vec4(d <= 0. ? 0. : .5 * (r - l + t - b), bits, 0., 1.);
+}`),
+    // 6. pressure (Jacobi, warm-started from the last step)
+    jac: F.program(`uniform sampler2D uP, uD; uniform vec2 uTx;
+void main(){ vec2 dv = texture(uD, vUv).xy; float pc = texture(uP, vUv).x, b = floor(dv.y + .5);
+  float l = mix(texture(uP, vUv - vec2(uTx.x, 0.)).x, pc, mod(b, 2.)), r = mix(texture(uP, vUv + vec2(uTx.x, 0.)).x, pc, mod(floor(b / 2.), 2.));
+  float bb = mix(texture(uP, vUv - vec2(0., uTx.y)).x, pc, mod(floor(b / 4.), 2.)), t = mix(texture(uP, vUv + vec2(0., uTx.y)).x, pc, floor(b / 8.));
+  o = vec4((l + r + bb + t - dv.x) * .25, 0., 0., 1.);
+}`),
+    // 7. make the flow incompressible
+    proj: F.program(COMMON + `uniform sampler2D uP, uV, uD;
+void main(){ LAMP
+  if (d <= 0.) { o = vec4(0.); return; }
+  float pc = texture(uP, vUv).x, b = floor(texture(uD, vUv).y + .5);
+  float l = mix(texture(uP, vUv - vec2(tx.x, 0.)).x, pc, mod(b, 2.)), r = mix(texture(uP, vUv + vec2(tx.x, 0.)).x, pc, mod(floor(b / 2.), 2.));
+  float bb = mix(texture(uP, vUv - vec2(0., tx.y)).x, pc, mod(floor(b / 4.), 2.)), t = mix(texture(uP, vUv + vec2(0., tx.y)).x, pc, floor(b / 8.));
+  o = vec4(texture(uV, vUv).xy - .5 * vec2(r - l, t - bb), 0., 1.);
+}`),
+    // separable Gaussian; uFirst packs (wax, wax × temperature); samples never cross into the next lamp's column
+    blur: F.program(`uniform sampler2D uSrc; uniform vec2 uDir; uniform float uFirst, uCount;
+void main(){ const float W[5] = float[5](.227027, .1945946, .1216216, .054054, .016216);
+  float id = min(floor(vUv.x * uCount), uCount - 1.), lo = (id + .002) / uCount, hi = (id + .998) / uCount; vec4 acc = vec4(0.);
+  for (int i = -4; i <= 4; i++) { vec2 q = vUv + uDir * float(i); q.x = clamp(q.x, lo, hi); vec4 s = texture(uSrc, q); if (uFirst > .5) s = vec4(s.r, s.r * s.g, 0., 1.); acc += s * W[i < 0 ? -i : i]; }
+  o = acc;
+}`),
+    scene: F.program(COMMON + G.bicubic + `
+uniform sampler2D uS, uB1, uB2, uB3; uniform vec2 uCenter; uniform float uScale, uSpacing, uLight, uRoom, uDome;
+uniform vec3 uWax[${MAXL}]; uniform vec3 uLiq[${MAXL}]; uniform vec3 uFin[${MAXL}];
+float baseR(float y){ float t = clamp((y + 1.) / .38, 0., 1.), u = clamp((y + .62) / .22, 0., 1.); return .150 + .150 * pow(1. - t, 1.6) + .095 * pow(u, 1.5); }
+float capR(float y){ float t = clamp((y - .775) / .185, 0., 1.); return mix(.131, .090, t) * sqrt(max(1. - pow(max(t - .80, 0.) / .20, 2.), 0.)); }
+vec3 metal(float s, float slope, vec3 glow, vec3 fin){
+  float z = sqrt(max(1. - s * s, 0.)); vec3 n = normalize(vec3(s, -slope, z));
+  float key = exp(-pow((n.x + .50) / .16, 2.)) * (.55 + .45 * n.z), key2 = exp(-pow((n.x + .50) / .045, 2.)), fill = exp(-pow((n.x - .66) / .10, 2.));
+  vec3 c = fin * (.045 + .05 * n.y + .50 * key + .55 * key2 + .15 * fill) * uRoom;
+  c += glow * max(n.y, 0.) * (.35 + .65 * sqrt(z));                    // the up-facing lower flare mirrors the lit bottle
+  return c * (.30 + .70 * pow(z, .35));
+}
+float hAt(vec2 a){ return .15 * texture(uB1, a).r + .27 * texture(uB2, a).r + .58 * texture(uB3, a).r; }
+vec3 glassIn(vec2 P, float s, float kf, vec3 wax, vec3 liq, float px){
+  float z = sqrt(max(1. - s * s, 0.)), as = abs(s); vec3 col;
+  float sf = YTOP - .007 * z, sb = YTOP + .007 * z;
+  if (P.y > sf) col = P.y > sb ? liq * uLight * .010 : liq * uLight * (.06 + .22 * z);
+  else {
+    #define AT(q) vec2((kf + clamp((q).x / (2. * XW) + .5, .001, .999)) / uCount, ((q).y - Y0) / (Y1 - Y0))
+    vec2 pc = vec2(s * (.74 + .26 * s * s * s * s) * rIn(P.y), P.y), auv = AT(pc);
+    vec4 sv = texBicubic(uS, auv, uSim * vec2(uCount, 1.));
+    float c = sv.r, T = sv.g, w = clamp(.20 * px / CELL, .02, .30), m = smoothstep(.5 - w, .5 + w, c);
+    vec2 e = vec2(2. * CELL, 0.);
+    vec2 gh = vec2(hAt(AT(pc + e.xy)) - hAt(AT(pc - e.xy)), hAt(AT(pc + e.yx)) - hAt(AT(pc - e.yx))) / (4. * CELL);
+    vec3 n = normalize(vec3(-gh * uDome, 1.));
+    vec2 tb = vec2(0., Y0 - .05) - pc; float db = length(tb); vec2 tbn = tb / max(db, 1e-4);
+    float fall = 1. / (1. + 2.6 * db * db);
+    float occ = (texture(uB3, AT(pc + tb * .10)).r + texture(uB3, AT(pc + tb * .25)).r + texture(uB3, AT(pc + tb * .45)).r) / 3.;
+    float sh = mix(1., exp(-2.4 * occ), .65), I = uLight * fall * sh;
+    vec3 b2 = texture(uB2, auv).rgb, b3 = texture(uB3, auv).rgb;
+    // Paraffin in the liquid has nearly the same refractive index, so it shows no gloss and no dark rim: it is a soft,
+    // translucent mass lit from the bulb below. Light enters the side that faces the bulb and fades with the depth of
+    // wax it has crossed; deeper wax is darker and more saturated, thin wax glows through.
+    float path = 0.;
+    for (int i = 1; i <= 5; i++) path += texture(uB1, AT(pc + tbn * CELL * 2.2 * float(i))).r;
+    path *= 2.2;                                                         // wax crossed toward the bulb, in cells
+    float facing = smoothstep(-1., 1., dot(-gh, tbn) * .045);           // the surface that faces the bulb
+    vec3 tint = pow(wax, vec3(1. + .09 * path));
+    vec3 wc = tint * I * (.36 + 2.4 * exp(-path / 5.5)) * mix(.75, 1.2, facing);
+    wc += wax * .03 * uLight;
+    wc += wax * vec3(1., .8, .5) * T * T * .26 * uLight;                 // hot wax glows through
+    wc += wax * I * (1. - smoothstep(.10, .80, b2.r)) * .9;             // light bleeding through thin wax
+    wc *= .85 + .15 * n.z;
+    wc = mix(wc, wc * liq * 1.4, .12);                                   // seen through the coloured liquid
+    // room light from the upper left: with the bulb off the wax is an opaque, pastel, waxy lump modelled by it
+    float off = clamp(1. - uLight, 0., 1.), rl = smoothstep(-1., 1., dot(-gh, vec2(-.53, .85)) * .045);
+    float hc = hAt(auv);                                                 // thicker middle of a lump catches more room light
+    wc += mix(wax, vec3(.85), .25) * uRoom * (.012 + .07 * off) * (.15 + 1.1 * rl) * (.55 + .45 * smoothstep(.2, .9, hc)) * (.75 + .25 * z);
+    vec3 lc = liq * uLight * (.02 + .50 * fall * mix(1., sh, .8)) * (.45 + .55 * z);
+    lc = mix(lc, (liq * .04 + .006) * uRoom * (.5 + .5 * z), off * .45);  // cold liquid is a little cloudy
+    lc += wax * b3.g * .22 * uLight;                                     // glow scattered from warm wax nearby
+    col = mix(lc, wc, m);
+  }
+  // the glass itself: edge reflection, soft-box streaks, dark silhouette edge
+  col = mix(col, vec3(.10, .11, .13) * uRoom * .5 + col * .6, pow(as, 5.) * .6);
+  float yf = smoothstep(-.40, -.22, P.y) * smoothstep(.79, .55, P.y);
+  col += vec3(.90, .95, 1.) * uRoom * yf * (.085 * exp(-pow((s + .50) / .085, 2.)) + .05 * exp(-pow((s - .70) / .03, 2.)) + .22 * exp(-pow((s + .50) / .03, 2.)) * exp(-pow((P.y - .40) / .12, 2.)));
+  return col * (1. - .55 * smoothstep(.90, 1., as));
+}
+vec4 lampAt(vec2 P, float px, float kf){
+  vec4 res = vec4(0.); float ax = abs(P.x);
+  if (ax > .33 || P.y > .98 || P.y < -1.06) return res;
+  int k = int(kf); vec3 wax = uWax[k], liq = uLiq[k], glowC = mix(liq, wax, .3) * uLight;
+  if (P.y > -.45 && P.y < .80) {
+    float r = rOut(P.y), a = smoothstep(r + px * .75, r - px * .75, ax);
+    if (a > 0.) res = vec4(glassIn(P, clamp(P.x / r, -1., 1.), kf, wax, liq, px), a);
+  }
+  if (P.y < -.38) {
+    float yy = max(P.y, -1.), r = baseR(yy), s = clamp(P.x / r, -1., 1.), z = sqrt(max(1. - s * s, 0.));
+    float top = -.40 - .016 * z, bot = -1. - .030 * z;
+    float a = smoothstep(r + px * .75, r - px * .75, ax) * smoothstep(top + px * .75, top - px * .75, P.y) * smoothstep(bot - px * .75, bot + px * .75, P.y);
+    if (a > 0.) {
+      float slope = (baseR(yy + .002) - baseR(yy - .002)) / .004;
+      vec3 c = metal(s, slope, glowC * .22 * smoothstep(-1., -.62, yy), uFin[k]);
+      c += glowC * .30 * exp(-(top - P.y) / .010);                     // light spilling over the cup's lip
+      res = vec4(mix(res.rgb, c, a), max(res.a, a));
+    }
+  }
+  if (P.y > .76) {
+    float r = capR(P.y), s = clamp(P.x / max(r, 1e-3), -1., 1.), z = sqrt(max(1. - s * s, 0.)), bot = .775 - .010 * z;
+    float a = smoothstep(r + px * .75, r - px * .75, ax) * smoothstep(bot - px * .75, bot + px * .75, P.y);
+    if (a > 0.) {
+      float slope = (capR(P.y + .002) - capR(P.y - .002)) / .004;
+      vec3 c = metal(s, clamp(slope, -2., 2.), vec3(0.), uFin[k]) + glowC * .12 * exp(-(P.y - bot) / .012);
+      res = vec4(mix(res.rgb, c, a), max(res.a, a));
+    }
+  }
+  return res;
+}
+void main(){
+  vec2 P = (gl_FragCoord.xy - uCenter) / uScale; float px = 1. / uScale;
+  float kf = clamp(floor(P.x / uSpacing + uCount * .5), 0., uCount - 1.);
+  vec2 Pl = vec2(P.x - (kf - (uCount - 1.) * .5) * uSpacing, P.y);
+  vec3 col = vec3(.020, .018, .024) * uRoom, pool = vec3(0.);
+  for (int i = 0; i < ${MAXL}; i++) {
+    if (float(i) >= uCount) break;
+    float cx = (float(i) - (uCount - 1.) * .5) * uSpacing; vec3 g = mix(uLiq[i], uWax[i], .3) * uLight;
+    vec2 q = (P - vec2(cx, .10)) * vec2(1., .62); col += g * (.050 * exp(-dot(q, q) / .30) + .012 * exp(-dot(q, q) / 1.6));
+    vec2 t = vec2(P.x - cx, (P.y + 1.02) * 3.0); pool += g * (.15 * exp(-dot(t, t) / .15) + .08 * exp(-dot(t, t) / .035));   // light pool on the table
+  }
+  float ty = -.955;
+  if (P.y < ty + px) {
+    vec3 tc = vec3(.030, .022, .018) * uRoom + pool;
+    vec4 rf = lampAt(vec2(Pl.x, -2.03 - Pl.y), px, kf);
+    tc += rf.rgb * rf.a * .20 * exp(-(ty - P.y) * 3.);
+    vec2 sq = vec2(Pl.x / .34, (P.y + 1.03) / .040); tc *= 1. - .65 * exp(-dot(sq, sq));
+    col = mix(col, tc, smoothstep(ty + px, ty - px, P.y));
+  }
+  vec4 L = lampAt(Pl, px, kf);
+  o = vec4(mix(col, L.rgb, L.a), 1.);
+}`),
+    bright: F.program(`uniform sampler2D uSrc; uniform vec2 uTx;
+void main(){ vec3 c = .25 * (texture(uSrc, vUv + uTx * vec2(-1., -1.)).rgb + texture(uSrc, vUv + uTx * vec2(1., -1.)).rgb + texture(uSrc, vUv + uTx * vec2(-1., 1.)).rgb + texture(uSrc, vUv + uTx * vec2(1., 1.)).rgb);
+  float l = dot(c, vec3(.2126, .7152, .0722)); o = vec4(c * smoothstep(.10, .9, l), 1.); }`),
+    final: F.program(G.tonemap + `uniform sampler2D uScene, uBa, uBb; uniform float uGlow;
+void main(){ vec3 c = texture(uScene, vUv).rgb + uGlow * (.30 * texture(uBa, vUv).rgb + .55 * texture(uBb, vUv).rgb);
+  vec2 q = vUv - .5; c *= 1. - .55 * dot(q, q);
+  o = vec4(dither(toSrgb(aces(c * 1.15)), gl_FragCoord.xy), 1.); }`)
+  }
+}
+
+// ---- state ----
+let count = 0, S, V, Pr, D, N, B1a, B1, B2a, B2, B3a, B3, scene, q1a, q1, q2a, q2, frac = 1
+const U = {}, hot = new Float32Array(MAXL), volFix = new Float32Array(MAXL), waxNow = new Float32Array(MAXL * 3), liqNow = new Float32Array(MAXL * 3)
+const impA = new Float32Array(MAXI * 4), impH = new Float32Array(MAXI), impR = new Float32Array(MAXI).fill(8)
+const seeds = [1.3, 4.1, 2.7], amount = [1, 0.9, 1.08], stats = { vol: [0, 0, 0], target: [0, 0, 0], warm: [0, 0, 0], pool: [0, 0, 0], top: [0, 0, 0], steps: 0 }
+window.__lava = stats
+const sm = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t) }
+const rOut = y => 0.2 + 0.085 * sm((y + 0.5) / 0.28) - 0.165 * Math.pow(Math.min(1, Math.max(0, y + 0.22)), 1.25)
+const rIn = y => rOut(y) - 0.012
+function liquidArea(y1) { let a = 0; const n = 400, dy = (y1 - (Y0 + 0.006)) / n; for (let i = 0; i < n; i++) a += 2 * rIn(Y0 + 0.006 + (i + 0.5) * dy) * dy; return a }
+function build(n) {
+  for (const t of [S, V, Pr, D, N, B1a, B1, B2a, B2, B3a, B3]) F.dispose(t)
+  count = n
+  // 32-bit floats where the GPU can filter them: in 16-bit, the small per-step changes near wax = 1 round away and the wax slowly vanishes
+  const w = NX * n, vf = F.float32 && F.linear32 ? 'rg32f' : 'rg16f'
+  S = F.double(w, NY, { format: F.float32 && F.linear32 ? 'rgba32f' : 'rgba16f' }); V = F.double(w, NY, { format: vf }); Pr = F.double(w, NY, { format: 'r32f', filter: 'nearest' })
+  D = F.target(w, NY, { format: 'rg16f', filter: 'nearest' }); N = F.target(w, NY, { format: 'rgba16f' })
+  B1a = F.target(w, NY, { format: 'rgba16f' }); B1 = F.target(w, NY, { format: 'rgba16f' })
+  B2a = F.target(w / 2, NY / 2, { format: 'rgba16f' }); B2 = F.target(w / 2, NY / 2, { format: 'rgba16f' })
+  B3a = F.target(w / 4, NY / 4, { format: 'rgba16f' }); B3 = F.target(w / 4, NY / 4, { format: 'rgba16f' })
+  frac = liquidArea(YTOP) / (2 * XW * (Y1 - Y0))
+  // start warm: most of the wax in the pool, two blobs already under way in each lamp
+  const pool = new Float32Array(MAXL), blobs = new Float32Array(MAXL * 8)
+  for (let k = 0; k < n; k++) {
+    const area = pWax.value * amount[k] * liquidArea(YTOP), r1 = Math.sqrt(area * 0.11 / Math.PI), r2 = Math.sqrt(area * 0.08 / Math.PI)
+    let y = Y0 + 0.02; while (liquidArea(y) < area * 0.81 && y < 0.3) y += 0.004
+    pool[k] = y
+    const sx = k % 2 ? -1 : 1
+    blobs.set([0.035 * sx, y + 0.20 + 0.10 * k, r1, 0.85, -0.03 * sx, 0.50 - 0.07 * k, r2, 0.58], k * 8)
+  }
+  Object.assign(U, { uSim: [NX, NY], uCount: n })
+  F.draw(P.init, { ...U, uPool: pool, uBlob: blobs, uSeed: new Float32Array(seeds) }, S.write); S.swap()
+  F.draw(P.init, { ...U, uPool: pool, uBlob: blobs, uSeed: new Float32Array(seeds) }, S.write); S.swap()
+  impulses.length = 0; volFix.fill(0)
+  blurs()   // the speck-dissolve and hole-healing read the blurred wax: it must exist from the first step
+}
+// lr/life/burst: a launch is a broad, gentle heat bulge in the pool (radius in cells, steps, heat per step);
+// Tpool/hz: the bulb holds the pool just under floating temperature in a thin bottom layer; hold: the coil grips the pool;
+// cmid/ctop/ctlo/cthi: liquid cooling everywhere and in the band under the cap (from ctlo up to cthi), where blobs park;
+// coh/sigma: cohesion and surface tension keep blobs round (a stand-in for the second, around-the-axis curvature of a 3-D blob);
+// dis: specks far smaller than a blob melt away (their wax goes back to the real blobs through the volume trim)
+const SIM = { rate: 120, jacobi: 36, M: 0.15, eps: 0.9, heat: 0.004, cool: 0.0004, kT: 0.03, hz: 0.06, burst: 0.016, every: 10, buoy: 4.5e-3, T0: 0.5, buoyW: 4e-5, sigma: 0.12, viscW: 0.50, viscX: 0.92, viscH: 0.55, damp: 0.9995, dome: 0.12, trim: 0.15, coh: 0.09, heal: 0.006, dis: 0.02, lr: 17, life: 400, ly: 0.07, Tpool: 0.36, hold: 0.5, ctop: 3, ctlo: 0.52, cthi: 0.745, cmid: 0.5 }
+window.__lavaSim = SIM
+// tuning from the URL: ?sim=sigma:0.08,heat:0.006
+for (const kv of (FluidKit.query.get('sim') || '').split(',')) { const [k, v] = kv.split(':'); if (k in SIM && isFinite(+v)) SIM[k] = +v }
+// sliders from the URL for screenshots: ?p=zoom:1.6,lamps:1
+const PARAMS = { speed: pSpeed, heat: pHeat, wax: pWax, tension: pTension, glow: pGlow, room: pRoom, lamps: pLamps, zoom: pZoom }
+for (const kv of (FluidKit.query.get('p') || '').split(',')) { const [k, v] = kv.split(':'); if (PARAMS[k] && isFinite(+v)) PARAMS[k].value = +v }
+// ?music=0 makes the lamps ignore the music (quiet runs); ?seed=N makes the launches repeatable
+const MUSIC = Math.max(0, Math.min(2, +(FluidKit.query.get('music') ?? 1) || 0))
+let rs = (+(FluidKit.query.get('seed') ?? 0) || Math.floor(Math.random() * 2 ** 31)) >>> 0
+const rnd = () => { rs = (rs + 0x6D2B79F5) >>> 0; let t = rs; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+function step(heatMul, coolMul, damp) {
+  // pushes and heat spots that are alive this step
+  impA.fill(0); impH.fill(0)
+  let j = 0
+  for (let i = impulses.length - 1; i >= 0; i--) {
+    const m = impulses[i]
+    if (j < MAXI) { impA.set([m.x, m.y, m.vx, m.vy], j * 4); impH[j] = m.heat; impR[j] = m.r; j++ }
+    if (--m.life <= 0) impulses.splice(i, 1)
+  }
+  const base = { ...U, uImp: impA, uImpH: impH, uImpR: impR }
+  F.draw(P.advS, { ...U, uS: S, uV: V }, S.write); S.swap()
+  F.draw(P.nrm, { ...U, uS: S }, N)
+  F.draw(P.sharp, { ...base, uS: S, uN: N, uM: SIM.M, uEps: SIM.eps, uHeat: SIM.heat * heatMul, uCool: SIM.cool * coolMul, uKT: SIM.kT, uHz: SIM.hz, uB: B1, uB2: B2, uHeal: SIM.heal, uDis: SIM.dis, uTpool: SIM.Tpool, uCtop: SIM.ctop, uCtlo: SIM.ctlo, uCthi: SIM.cthi, uCmid: SIM.cmid, uVolFix: volFix }, S.write); S.swap()
+  F.draw(P.vel, { ...base, uV: V, uS: S, uN: N, uBuoy: SIM.buoy, uT0: SIM.T0, uBuoyW: SIM.buoyW, uSigma: SIM.sigma * pTension.value, uViscW: SIM.viscW, uViscX: SIM.viscX, uViscH: SIM.viscH, uDamp: damp, uB: B2, uCoh: SIM.coh, uHold: SIM.hold }, V.write); V.swap()
+  F.draw(P.div, { ...U, uV: V }, D)
+  const jt = { uP: Pr, uD: D, uTx: Pr.texel }
+  for (let i = 0; i < SIM.jacobi; i++) { F.draw(P.jac, jt, Pr.write); Pr.swap() }
+  F.draw(P.proj, { ...U, uP: Pr, uV: V, uD: D }, V.write); V.swap()
+  stats.steps++
+}
+function blurs() {
+  const b = (src, dst, dir, first) => F.draw(P.blur, { uSrc: src, uDir: dir, uFirst: first, uCount: count }, dst)
+  b(S, B1a, [1 / S.w, 0], 1); b(B1a, B1, [0, 1 / NY], 0)
+  b(B1, B2a, [1.6 / B2.w, 0], 0); b(B2a, B2, [0, 1.6 / B2.h], 0)
+  b(B2, B3a, [2 / B3.w, 0], 0); b(B3a, B3, [0, 2 / B3.h], 0)
+}
+function readStats() {
+  const px = F.read(B3), w = B3.w, h = B3.h, per = w / count
+  for (let k = 0; k < count; k++) {
+    let sc = 0, st = 0, sp = 0, su = 0
+    for (let y = 0; y < h; y++) {
+      const yw = Y0 + (y + 0.5) / h * (Y1 - Y0)
+      for (let x = k * per; x < (k + 1) * per; x++) { const i = (y * w + x) * 4; sc += px[i]; st += px[i + 1]; if (yw < Y0 + 0.12) sp += px[i]; if (yw > 0.30) su += px[i] }
+    }
+    stats.pool[k] = +(sp / Math.max(sc, 1e-6)).toFixed(3); stats.top[k] = +(su / Math.max(sc, 1e-6)).toFixed(3)   // share of the wax in the pool / in the top part
+    const vol = sc / (per * h), target = pWax.value * amount[k] * frac
+    stats.vol[k] = +vol.toFixed(4); stats.target[k] = +target.toFixed(4); stats.warm[k] = +(st / Math.max(sc, 1e-6)).toFixed(3)
+    volFix[k] = Math.max(-0.01, Math.min(0.01, SIM.trim * (target - vol) / target))
+  }
+}
+// ---- interactions ----
+function push(m) { if (impulses.length < 24) impulses.push(Object.assign({ vx: 0, vy: 0, heat: 0, r: 9, life: 1 }, m)) }
+const atlasX = (k, x) => (k + x / (2 * XW) + 0.5) / count, atlasY = y => (y - Y0) / (Y1 - Y0)
+// a blob is born from a burst of heat low in the pool: that parcel of wax becomes lighter than the liquid and climbs out
+function launchAt(k, x, v, hm = 1) { push({ x: atlasX(k, x), y: atlasY(Y0 + SIM.ly), heat: SIM.burst * hm, r: SIM.lr * (0.8 + 0.4 * v), life: SIM.life }) }
+function launch(x, v) { launchAt(launchN++ % count, x, 0.5 + 0.5 * v, 1.6) }   // a pad warms a little harder, so the bulge shows within seconds
+function stir(dir, v) { for (let k = 0; k < count; k++) { push({ x: atlasX(k, 0), y: atlasY(0.30), vx: 0.02 * dir * (0.5 + v), r: 16, life: 50 }); push({ x: atlasX(k, 0), y: atlasY(-0.15), vx: -0.02 * dir * (0.5 + v), r: 16, life: 50 }) } }
+function shake(v) { for (let k = 0; k < count; k++) for (let i = 0; i < 2; i++) push({ x: atlasX(k, (Math.random() - 0.5) * 0.2), y: atlasY(-0.3 + Math.random() * 0.8), vx: (Math.random() - 0.5) * 0.08 * (0.5 + v), vy: (Math.random() - 0.5) * 0.05, r: 12, life: 24 }) }
+let scale = 100, cx = 0, cy = 0
+const SPACING = 0.94
+// each lamp's base and cap has its own finish: black chrome, brushed silver, gold
+const FINISH = new Float32Array([0.25, 0.256, 0.27, 0.42, 0.43, 0.45, 0.52, 0.38, 0.20])
+function pointerPush(p, nSteps) {
+  const X = (p.x * canvas.width - cx) / scale, Y = (p.y * canvas.height - cy) / scale
+  const k = Math.min(count - 1, Math.max(0, Math.floor(X / SPACING + count / 2))), lx = X - (k - (count - 1) / 2) * SPACING
+  if (Y < Y0 || Y > YTOP) return
+  const r = rOut(Y), s = lx / r; if (Math.abs(s) > 1.05) return
+  const sc = Math.max(-1, Math.min(1, s)), xc = sc * (0.74 + 0.26 * sc * sc * sc * sc) * rIn(Y)
+  const lim = v => Math.max(-0.16, Math.min(0.16, v))
+  push({ x: atlasX(k, xc), y: atlasY(Y), vx: lim(p.dx * canvas.width / scale / CELL * 0.03), vy: lim(p.dy * canvas.height / scale / CELL * 0.03), heat: p.down ? 0.004 : 0, r: 9, life: Math.max(1, nSteps) })
+}
+function resize() {
+  for (const t of [scene, q1a, q1, q2a, q2]) F.dispose(t)
+  const w = canvas.width, h = canvas.height
+  scene = F.target(w, h, { format: 'rgba16f' })
+  q1a = F.target(w / 4, h / 4, { format: 'rgba16f' }); q1 = F.target(w / 4, h / 4, { format: 'rgba16f' })
+  q2a = F.target(w / 8, h / 8, { format: 'rgba16f' }); q2 = F.target(w / 8, h / 8, { format: 'rgba16f' })
+}
+if (F) {
+  programs()
+  const ptr = F.pointers(), steps = FluidKit.stepper(SIM.rate, 8)
+  // each lamp keeps its own rhythm, so side-by-side lamps never move in step
+  const PERIOD = [0.8, 1.15, 1.4], nextLaunch = [0.5 + 2 * rnd(), 5 + 4 * rnd(), 10 + 6 * rnd()]
+  let warmLeft = FluidKit.warm, frame = 0, heatSm = 1, lastRead = 0
+  kit.loop(a => {
+    if (F.fit(1.5) || !scene) resize()
+    F.tick()
+    const W = canvas.width, H = canvas.height, asp = W / H
+    const want = pLamps.value >= 1 ? Math.round(pLamps.value) : asp > 1.5 ? 3 : asp > 0.95 ? 2 : 1
+    if (want !== count) build(want)
+    scale = Math.min(H / 2.22, W / ((count - 1) * SPACING + 0.86)) * pZoom.value; cx = W / 2; cy = H / 2 + 0.03 * scale
+    // colours ease toward the chosen sets; the lamp's light eases on and off
+    const e = Math.min(1, a.dt * 1.5)
+    for (let k = 0; k < MAXL; k++) { const th = THEMES[(themeBase + k * 2) % THEMES.length]; for (let c = 0; c < 3; c++) { waxNow[k * 3 + c] += (th.wax[c] - waxNow[k * 3 + c]) * e; liqNow[k * 3 + c] += (th.liq[c] - liqNow[k * 3 + c]) * e } }
+    light += ((lampOn ? 1 : 0.04) - light) * Math.min(1, a.dt * 1.2)
+    beatEnv *= Math.exp(-a.dt * 6); chill = Math.max(0, chill - a.dt); surge = Math.max(0, surge - a.dt); calm = Math.max(0, calm - a.dt)
+    heatSm += ((1 + 1.2 * MUSIC * a.bass) - heatSm) * Math.min(1, a.dt * 2)
+    // simulation
+    steps.rate = SIM.rate * pSpeed.value * (1 + 0.3 * MUSIC * a.level)
+    let n = steps(a.dt)
+    if (warmLeft > 0) { const k = Math.min(warmLeft, 60); warmLeft -= k; n = k }
+    const simT = stats.steps / SIM.rate
+    for (let k = 0; k < count; k++) {
+      hot[k] = 0.09 * Math.sin(simT * 0.21 + seeds[k] * 3) + 0.05 * Math.sin(simT * 0.57 + seeds[k])   // the hot spot wanders
+      if (lampOn && simT > nextLaunch[k]) { launchAt(k, hot[k], 0.3 + 0.7 * rnd()); nextLaunch[k] = simT + SIM.every * PERIOD[k] * (0.6 + 0.8 * rnd()) / (pHeat.value * heatSm) }
+    }
+    for (const p of ptr.update()) if (p.down) pointerPush(p, n)
+    const heatMul = (lampOn ? pHeat.value * heatSm * (surge > 0 ? 3 : 1) : 0), coolMul = chill > 0 ? 9 : lampOn ? 1 : 2.5, damp = calm > 0 ? 0.97 : SIM.damp
+    for (let i = 0; i < n; i++) { step(heatMul, coolMul, damp); if (i % 10 === 9) blurs() }
+    blurs()
+    if (stats.steps - lastRead >= 60 || frame === 0) { lastRead = stats.steps; readStats() }
+    frame++
+    // picture
+    F.draw(P.scene, { ...U, uS: S, uB1: B1, uB2: B2, uB3: B3, uCenter: [cx, cy], uScale: scale, uSpacing: SPACING, uLight: light * (1 + 0.035 * beatEnv), uRoom: pRoom.value, uDome: SIM.dome, uWax: waxNow, uLiq: liqNow, uFin: FINISH }, scene)
+    F.draw(P.bright, { uSrc: scene, uTx: scene.texel }, q1a)
+    F.draw(P.blur, { uSrc: q1a, uDir: [1.4 / q1.w, 0], uFirst: 0, uCount: 1 }, q1); F.draw(P.blur, { uSrc: q1, uDir: [0, 1.4 / q1.h], uFirst: 0, uCount: 1 }, q1a)
+    F.draw(P.blur, { uSrc: q1a, uDir: [2 / q2.w, 0], uFirst: 0, uCount: 1 }, q2a); F.draw(P.blur, { uSrc: q2a, uDir: [0, 2 / q2.h], uFirst: 0, uCount: 1 }, q2)
+    F.draw(P.final, { uScene: scene, uBa: q1a, uBb: q2, uGlow: pGlow.value }, null)
+  })
+}
+</script></body></html>

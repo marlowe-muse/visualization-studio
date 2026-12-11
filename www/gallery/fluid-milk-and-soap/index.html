@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Milk and Soap · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Milk and Soap — Eco original, 2026-12-10, MIT.
+   The classroom experiment, seen from above: a shallow white dish of whole milk with drops of food colouring on it.
+   A cotton swab dipped in dish soap touches the surface and the colours burst away from that point, then keep
+   rolling for a long time while the soap dissolves into the milk fat.
+
+   Physical model (2D, top view, a round dish):
+   - The milk is two stacked layers, a thin surface layer (a fifth of the depth) over a thick bottom layer, each with
+     its own horizontal velocity on a staggered (MAC) grid. The depth-weighted sum of the two is incompressible (flat
+     surface, fixed depth): one multigrid pressure solve per substep, the round wall as closed faces. Each layer
+     alone may diverge: where the surface layer spreads, milk wells up from below; where it is squeezed, it sinks.
+     That overturning is the burst, and the slow return along the bottom is why colour keeps coming back.
+   - Surface pressure (the drop in surface tension) has two parts. Soap: a film on the surface, saturating,
+     G / (1 + G), carried by the surface layer and thinned or compressed by it like an insoluble film. And the milk's
+     own protein skin, which resists being squeezed: it is what lets the soap push colour far ahead of itself, and
+     what pushes back once the soap is gone. Marangoni force on the surface layer: -A * grad(pressure), away from the
+     soap toward clean milk; the lid pressure makes the bottom layer run the other way.
+   - Milk fat takes the soap film off the surface within seconds (unevenly: cream is patchy). The swab leaves a
+     deposit on the dish floor that keeps the surface above it soapy and dissolves over about half a minute, in
+     shifting patches, so the pull decays slowly and the plumes go on rolling instead of settling into one steady
+     radial outflow.
+   - Friction between the two layers and on the dish floor (stronger near the rim, where the dish is shallow), a
+     little real viscosity. Milk that changes layer takes its momentum along, which tilts the overturning roll into
+     the flat curls seen from above. The small up- and downdraughts a two-layer model cannot resolve are put back as
+     a slowly changing random pattern that only acts where the layers move differently (a turbulence closure, not
+     physics from first principles), and the overturning part is damped at the grid scale to keep it stable.
+   - Four food colours in each layer, MacCormack advection with a min / max limiter on a grid three times finer than
+     the velocity. Food colouring floats: where the surface is squeezed most of it stays on top and thickens into
+     dark bands (up to a limit; past it the excess is pushed down), the rest goes under and comes back up near the
+     soap as streaks. The bottom layer stands for all the milk below, so what sank slowly fades into the depth.
+     Under a strong soap film the upwelling is a fast jet of clean milk from deep down, and the thin smear of colour
+     left behind a burst front is rolled under: the area the soap has just taken over is white, not tinted. Dye
+     pushed into the meniscus at the glaze creeps up the wall and out of sight.
+   - A fresh drop sits for a moment as a crisp disc with a slightly darker, rounded rim before it flattens out.
+   - Fresh milk: a stream lands at a point that sweeps across the dish (a volume source in the pressure solve) while
+     the old milk leaves over the rim, mostly on the far side (a sink there); clean milk displaces and dilutes the
+     coloured milk: the old surface is pushed outward and thinned where the stream lands, and the fresh milk plunges
+     and fills the depth, so what wells up meanwhile is clean. Seen from straight above the falling stream is short
+     and foreshortened, a glossy column rising out of focus toward the camera, with a churning, frothy mound and
+     rings where it lands and a long soft shadow; the overflow at the rim is not drawn. The dish is refreshed this
+     way when it has gone to mud (little contrast or most colour washed out) or after ~95 s.
+   - Picture: Kubelka–Munk colour. Milk is a strong white scatterer; each dye only absorbs. The surface layer is a
+     scattering layer of finite optical thickness over the bottom layer, so thick dye is deep, thin dye is pastel,
+     blue over yellow is green and the lower layer shows through as a soft ghost. A little sideways light transport
+     in the milk, a fairly crisp mirror image of a tall window bent by the surface slope, glazed ceramic dish, oak table, the
+     cotton swab on its stick (out of focus where it rises toward the camera), a soft film curve.
+
+   Pads: A S D F = a drop of colour 1 / 2 / 3 / 4. G H J K L = the swab touches centre / left / right / top / bottom.
+   ; = a line of drops. Q = a cluster of drops in the middle. W = fresh milk. E R T Y = colour set 1–4 (with fresh
+   milk). Pointer / touch: your finger is the soapy swab, drag it through the milk.
+   Music: onsets are small dabs of soap, bass is a slow swell of the pull. ?music=0 on the URL turns that off.
+   For tuning and screenshots: ?sim=key:value,... overrides a physics constant, ?warm=N runs N steps first, ?stop=T
+   freezes the dish at simulated time T. */
+const info = { try: 'Milk, food colouring and dish soap as a real surface-tension simulation: touch the milk and the colours burst away, then keep rolling. A S D F add a drop of each colour, G H J K L touch the swab at five places, ; lays a line of drops, Q a cluster, W pours fresh milk, E R T Y change the colour set. Your finger is the soapy swab.', origin: 'Eco original (the classroom milk, food colouring and dish soap experiment)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+
+// Colour sets: per dye the absorption (Kubelka–Munk K / S at concentration 1) for red, green, blue light.
+const COLOUR_SETS = [
+  { name: 'Food colours: red, yellow, green, blue', k: [[.02, .95, .60], [.002, .008, .95], [.85, .07, .75], [1.5, .80, .04]] },
+  { name: 'Neon: magenta, turquoise, orange, violet', k: [[.03, 1., .22], [1., .10, .14], [.002, .40, 1.], [.50, .90, .04]] },
+  { name: 'Sunset: crimson, tangerine, plum, teal', k: [[.05, 1., .75], [.003, .30, 1.], [.55, 1., .22], [1., .18, .36]] },
+  { name: 'Printer inks: cyan, magenta, yellow, black', k: [[1., .08, .03], [.04, 1., .14], [.002, .03, 1.], [.80, .82, .85]] }
+]
+const padQueue = []
+const kit = VizKit.create({ slug: 'fluid-milk-and-soap', title: 'Milk and Soap', info, onHit(i, vel) { padQueue.push([i, vel]) } })
+const pSoapP = kit.param({ id: 'soap', label: 'Soap strength', min: 0.3, max: 1.6, step: 0.01, value: 1 })
+const pLast = kit.param({ id: 'last', label: 'Soap keeps working for (seconds)', min: 8, max: 80, step: 1, value: 28 })
+const pInk = kit.param({ id: 'ink', label: 'Colour per drop', min: 0.3, max: 2.5, step: 0.01, value: 1 })
+const pTouch = kit.param({ id: 'touch', label: 'Swab touches per minute', min: 0, max: 20, step: 0.5, value: 5 })
+const pThick = kit.param({ id: 'thick', label: 'Milk thickness (drag)', min: 0.4, max: 3, step: 0.01, value: 1 })
+const pMusic = kit.param({ id: 'music', label: 'Music response', min: 0, max: 2, step: 0.01, value: 1 })
+
+const cv = document.getElementById('c'), F = FluidKit.create(cv)
+if (F) (function () {
+  const G = FluidKit.glsl, ptr = F.pointers(), Q = FluidKit.query
+  const small = Math.min(innerWidth, innerHeight) * Math.min(devicePixelRatio || 1, 1.5) < 700   // a phone: a coarser dye grid is enough
+  const N = 256, DN = Math.max(256, Math.min(1024, +(Q.get('dn') || (small ? 512 : 768)))), RC = 0.47 * N, DT = 1 / 60, MAXS = 4, MAXD = 8, MAXR = 6
+  const RM = 0.868   // milk radius in the picture, as a fraction of the dish's outer radius
+  // Physics constants (lengths in velocity cells: the dish is 2 * RC = 240 cells across, about 0.9 mm each; times
+  // in seconds). Each can be overridden from the URL: ?sim=A:6000,kap:.4
+  const SIM = { A: 40000, al: 0.2, phi: 0.93, kap: 0.6, beta: 0.8, nu: 2.5, kfat: 0.22, ep: 0.2, kp: 0.06, nd: 0.08, sub: 3, dabs: 1, dg: 6, gsat: 9, dpatch: 0.22, grate: 60, rrate: 0.2, turb: 3, turbd: 0.2, mix: 0.0005, maxv: 110, peak: 30, sunk: 0, dropg: 0.06, gp: 0.015, gg: 0.08, refg: 1, sheen: 0.36, soft: 0.08, X: 5, expo: 0.63, pourq: 5.6, pourr: 22, pourt: 8.5, pmix: 0.6, mud: 0.9, fade: 0.35, cycle: 95, kind: -1, pre: 100, upc: 0.7, bdec: 0.03, cmax: 120, wall: 1.5, wallp: 4, lens: 0.05, clr: 6, wine: 0.3, winb: 0.2, pourg: 0.25 }
+  for (const kv of (Q.get('sim') || '').split(',')) { const [k, v] = kv.split(':'); if (k in SIM && isFinite(+v)) SIM[k] = +v }
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v
+  // ?music=0 silences the music response (any number scales it; the slider is used when it is absent)
+  const MUSQ = Q.get('music'), musicGain = () => MUSQ !== null && MUSQ !== '' && isFinite(+MUSQ) ? Math.max(0, +MUSQ) : pMusic.value
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
+  const STOP = +(Q.get('stop') || Infinity) || Infinity
+  let seed = (+(Q.get('seed') || 20261210)) >>> 0
+  const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+
+  // ---------- shaders: the flow ----------
+  // Velocity texture, (N+1) x (N+1) texels, staggered: .r / .b = u of the surface / bottom layer on the left face of
+  // cell (i,j), at (i, j+.5); .g / .a = v of the surface / bottom layer on the bottom face, at (i+.5, j).
+  const COMMON = `uniform sampler2D uVel; uniform vec2 uN; uniform float uR, uDt, uAl, uRl;
+vec4 V4(vec2 p){ vec2 s = 1. / (uN + 1.); vec4 a = texture(uVel, (p + vec2(.5, 0.)) * s), b = texture(uVel, (p + vec2(0., .5)) * s); return vec4(a.r, b.g, a.b, b.a); }
+vec2 inDom(vec2 p){ vec2 d = p - .5 * uN; float l = length(d), m = uR - .75; return l > m ? .5 * uN + d * (m / l) : p; }
+bool fluidC(ivec2 c){ vec2 d = vec2(c) + .5 - .5 * uN; return dot(d, d) < uR * uR; }
+// where the milk at p came from (s = 1) or goes to (s = -1) in one step, for layer L (0 surface, 1 bottom): midpoint rule
+vec2 trace(vec2 p, vec2 v0, int L, float s){ vec4 q = V4(inDom(p - .5 * s * uDt * v0)); return inDom(p - s * uDt * (L == 0 ? q.xy : q.zw)); }
+float sU(sampler2D t, vec2 p, int k){ return texture(t, (p + vec2(.5, 0.)) / (uN + 1.))[k]; }
+float sV(sampler2D t, vec2 p, int k){ return texture(t, (p + vec2(0., .5)) / (uN + 1.))[k]; }
+`
+  // Small up- and downdraughts that the two layers cannot resolve (the overturning roll is unstable in three
+  // dimensions): a slowly changing random pattern, about a centimetre across. It only matters where the layers
+  // move differently, because all it does is move milk (momentum, dye) between them.
+  const ETA = `uniform float uT;
+float eta(vec2 p){ vec2 q = p * .10; float t = uT * .3; return 2. * (vnoise(q + vec2(t, -.7 * t)) - vnoise(q * 1.07 + vec2(-.6 * t, t) + 31.7)) + (vnoise(q * 2.3 + vec2(-t, .4 * t) + 5.) - vnoise(q * 2.1 + vec2(.5 * t, t) + 77.)); }
+`
+  const FACES = `  ivec2 ij = ivec2(gl_FragCoord.xy), n = ivec2(uN);
+  ivec2 iu = ivec2(ij.x, min(ij.y, n.y - 1)), iv = ivec2(min(ij.x, n.x - 1), ij.y);
+  vec2 pu = vec2(iu) + vec2(0., .5), pv = vec2(iv) + vec2(.5, 0.);
+  bool openU = fluidC(iu - ivec2(1, 0)) && fluidC(iu), openV = fluidC(iv - ivec2(0, 1)) && fluidC(iv);
+`
+  const TRACES = `  vec4 a = V4(pu), b = V4(pv);
+  vec2 q0 = trace(pu, a.xy, 0, 1.), q1 = trace(pv, b.xy, 0, 1.), q2 = trace(pu, a.zw, 1, 1.), q3 = trace(pv, b.zw, 1, 1.);
+`
+  // MacCormack step 1: plain semi-Lagrangian estimate (each layer carries its own momentum)
+  const pVelA = F.program(COMMON + `void main(){
+${FACES}${TRACES}  o = vec4(sU(uVel, q0, 0), sV(uVel, q1, 1), sU(uVel, q2, 2), sV(uVel, q3, 3));
+}`)
+  // MacCormack step 2: trace the estimate forward again, add half the error, limit to the values around the departure point
+  const pVelB = F.program(COMMON + `uniform sampler2D uHat;
+float lim(float x, vec2 q, vec2 off, int k){ ivec2 c = clamp(ivec2(floor(q - off)), ivec2(0), ivec2(uN) - 1);
+  float a = texelFetch(uVel, c, 0)[k], b = texelFetch(uVel, c + ivec2(1, 0), 0)[k], d = texelFetch(uVel, c + ivec2(0, 1), 0)[k], e = texelFetch(uVel, c + ivec2(1, 1), 0)[k];
+  return clamp(x, min(min(a, b), min(d, e)), max(max(a, b), max(d, e))); }
+void main(){
+${FACES}${TRACES}  vec2 f0 = trace(pu, a.xy, 0, -1.), f1 = trace(pv, b.xy, 0, -1.), f2 = trace(pu, a.zw, 1, -1.), f3 = trace(pv, b.zw, 1, -1.);
+  vec4 cu = texelFetch(uVel, iu, 0), cw = texelFetch(uVel, iv, 0), hu = texelFetch(uHat, iu, 0), hw = texelFetch(uHat, iv, 0);
+  float us = lim(hu.r + .5 * (cu.r - sU(uHat, f0, 0)), q0, vec2(0., .5), 0);
+  float vs = lim(hw.g + .5 * (cw.g - sV(uHat, f1, 1)), q1, vec2(.5, 0.), 1);
+  float ub = lim(hu.b + .5 * (cu.b - sU(uHat, f2, 2)), q2, vec2(0., .5), 2);
+  float vb = lim(hw.a + .5 * (cw.a - sV(uHat, f3, 3)), q3, vec2(.5, 0.), 3);
+  o = vec4(openU ? us : 0., openV ? vs : 0., openU ? ub : 0., openV ? vb : 0.);
+}`)
+  // Forces. uSurf.r = W, the rate at which bottom milk wells up into the surface layer (1/s, negative = sinking).
+  const pForce = F.program(COMMON + G.noise + ETA + `uniform sampler2D uSoap, uSurf, uSurfS; uniform float uA, uKap, uBeta, uNu, uMaxV, uEp, uNd, uTurb;
+uniform vec4 uSw[${MAXS}], uSwQ[${MAXS}], uSwV[${MAXS}];
+vec4 fv(ivec2 c){ return texelFetch(uVel, clamp(c, ivec2(0), ivec2(uN)), 0); }
+// surface pressure (the drop in surface tension): soap, saturating, plus the milk's own protein skin, which stiffens when squeezed
+// (read through a 3 x 3 binomial filter: the film's compression waves stay stable at the grid scale)
+float pres(ivec2 c){ vec2 k = (vec2(clamp(c, ivec2(0), ivec2(uN) - 1)) + .5) / uN, h = .5 / uN;
+  vec4 s = .25 * (texture(uSoap, k + h) + texture(uSoap, k - h) + texture(uSoap, k + vec2(h.x, -h.y)) + texture(uSoap, k + vec2(-h.x, h.y))); float g = max(s.r, 0.), q = max(s.a, 0.); return g / (1. + g) + uEp * log(1. + q * q); }
+vec2 W(ivec2 c){ return texelFetch(uSurfS, clamp(c, ivec2(0), ivec2(uN) - 1), 0).ra; }
+float Wr(ivec2 c){ return texelFetch(uSurf, clamp(c, ivec2(0), ivec2(uN) - 1), 0).r; }
+void main(){
+${FACES}  vec4 cu = fv(iu), cw = fv(iv);
+  vec2 lapU = fv(iu - ivec2(1, 0)).rb + fv(iu + ivec2(1, 0)).rb + fv(iu - ivec2(0, 1)).rb + fv(iu + ivec2(0, 1)).rb - 4. * cu.rb;
+  vec2 lapV = fv(iv - ivec2(1, 0)).ga + fv(iv + ivec2(1, 0)).ga + fv(iv - ivec2(0, 1)).ga + fv(iv + ivec2(0, 1)).ga - 4. * cw.ga;
+  float us = cu.r, ub = cu.b, vs = cw.g, vb = cw.a;
+  // milk that changes layer takes its momentum with it
+  vec2 xu = .5 * (W(iu - ivec2(1, 0)) + W(iu)), xv = .5 * (W(iv - ivec2(0, 1)) + W(iv));
+  float wu = xu.x + uTurb * eta(pu) * xu.y / (xu.y + 6.), wv = xv.x + uTurb * eta(pv) * xv.y / (xv.y + 6.);
+  float t0 = mix(us, ub, 1. - exp(-max(wu, 0.) * uDt)), t1 = mix(ub, us, 1. - exp(-uRl * max(-wu, 0.) * uDt)); us = t0; ub = t1;
+  t0 = mix(vs, vb, 1. - exp(-max(wv, 0.) * uDt)); t1 = mix(vb, vs, 1. - exp(-uRl * max(-wv, 0.) * uDt)); vs = t0; vb = t1;
+  // viscosity, and the Marangoni pull on the surface layer: toward higher surface tension, away from the soap
+  us += uDt * (uNu * lapU.x - uA * (pres(iu) - pres(iu - ivec2(1, 0))));
+  vs += uDt * (uNu * lapV.x - uA * (pres(iv) - pres(iv - ivec2(0, 1))));
+  ub += uDt * uNu * lapU.y; vb += uDt * uNu * lapV.y;
+  // damping of the overturning (divergent) part at the grid scale only: keeps the layer exchange from feeding on itself
+  float du = uNd * (Wr(iu) - Wr(iu - ivec2(1, 0))), dv = uNd * (Wr(iv) - Wr(iv - ivec2(0, 1)));
+  us += du; ub -= uRl * du; vs += dv; vb -= uRl * dv;
+  // friction between the layers and on the dish floor; the dish is shallower toward the rim
+  float su = 1. + 3. * smoothstep(.70, 1., length(pu - .5 * uN) / uR), sw = 1. + 3. * smoothstep(.70, 1., length(pv - .5 * uN) / uR);
+  float ku = min(uKap * su * uDt, .4), kw = min(uKap * sw * uDt, .4), d;
+  d = us - ub; us -= ku * d; ub += uRl * ku * d; ub *= exp(-uBeta * su * uDt);
+  d = vs - vb; vs -= kw * d; vb += uRl * kw * d; vb *= exp(-uBeta * sw * uDt);
+  // the swab drags the milk it stands in
+  for (int k = 0; k < ${MAXS}; k++) { vec4 s = uSw[k]; if (s.w <= 0.) continue;
+    vec2 e = (pu - s.xy) / (s.z * 1.5); float g = uSwQ[k].w * s.w * exp(-dot(e, e)); us += g * (uSwV[k].x - us); ub += g * (uSwV[k].x - ub);
+    e = (pv - s.xy) / (s.z * 1.5); g = uSwQ[k].w * s.w * exp(-dot(e, e)); vs += g * (uSwV[k].y - vs); vb += g * (uSwV[k].y - vb); }
+  us = clamp(us, -uMaxV, uMaxV); vs = clamp(vs, -uMaxV, uMaxV); ub = clamp(ub, -uMaxV, uMaxV); vb = clamp(vb, -uMaxV, uMaxV);
+  o = vec4(openU ? us : 0., openV ? vs : 0., openU ? ub : 0., openV ? vb : 0.);
+}`)
+  // Fresh milk: a stream landing at uPq.xy adds volume, the far rim (direction uPs.xy) lets the same volume out.
+  const POUR = `uniform vec4 uPq, uPs;
+float pourNet(vec2 p){ if (uPq.w <= 0.) return 0.; vec2 e = (p - uPq.xy) / uPq.z, d = p - .5 * uN; float l = length(d);
+  float c = max(dot(d / max(l, 1e-3), uPs.xy), 0.), w = smoothstep(.78 * uR, .97 * uR, l) * (.3 + .7 * c * c);
+  return uPq.w * exp(-dot(e, e)) - uPs.z * w; }
+`
+  // right-hand side of the pressure equation: the divergence of the depth-weighted sum of the two layers, minus the net volume source
+  const pDiv = F.program(COMMON + POUR + `void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); if (!fluidC(ij)) { o = vec4(0.); return; }
+  vec4 c = texelFetch(uVel, ij, 0), r = texelFetch(uVel, ij + ivec2(1, 0), 0), t = texelFetch(uVel, ij + ivec2(0, 1), 0);
+  o = vec4(uAl * (r.r - c.r + t.g - c.g) + (1. - uAl) * (r.b - c.b + t.a - c.a) - pourNet(vec2(ij) + .5), 0., 0., 1.); }`)
+  // Multigrid for sum over open neighbours (p_n - p) = b. Pressure textures hold (p, 1 where there is milk).
+  const MG = `uniform sampler2D uP, uB;
+float lap(ivec2 c, ivec2 m, float pc){ float s = 0.; vec2 q;
+  if (c.x < m.x) { q = texelFetch(uP, c + ivec2(1, 0), 0).rg; s += q.g * (q.r - pc); }
+  if (c.x > 0) { q = texelFetch(uP, c - ivec2(1, 0), 0).rg; s += q.g * (q.r - pc); }
+  if (c.y < m.y) { q = texelFetch(uP, c + ivec2(0, 1), 0).rg; s += q.g * (q.r - pc); }
+  if (c.y > 0) { q = texelFetch(uP, c - ivec2(0, 1), 0).rg; s += q.g * (q.r - pc); }
+  return s; }
+`
+  const pMask0 = F.program(COMMON + `void main(){ o = vec4(0., fluidC(ivec2(gl_FragCoord.xy)) ? 1. : 0., 0., 1.); }`)
+  const pMaskDown = F.program(`uniform sampler2D uP;
+void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2;
+  o = vec4(0., max(max(texelFetch(uP, c, 0).g, texelFetch(uP, c + ivec2(1, 0), 0).g), max(texelFetch(uP, c + ivec2(0, 1), 0).g, texelFetch(uP, c + ivec2(1, 1), 0).g)), 0., 1.); }`)
+  const pSmooth = F.program(MG + `uniform float uZero;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uP, 0) - 1; vec2 me = texelFetch(uP, ij, 0).rg;
+  if (me.g < .5) { o = vec4(0., 0., 0., 1.); return; }
+  float b = texelFetch(uB, ij, 0).r;
+  if (uZero > .5) { o = vec4(-.2 * b, 1., 0., 1.); return; }
+  o = vec4(me.r + .2 * (lap(ij, m, me.r) - b), 1., 0., 1.); }`)
+  const pRestrict = F.program(MG + `float res(ivec2 c, ivec2 m){ vec2 me = texelFetch(uP, c, 0).rg; return me.g < .5 ? 0. : texelFetch(uB, c, 0).r - lap(c, m, me.r); }
+void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2, m = textureSize(uP, 0) - 1;
+  o = vec4(res(c, m) + res(c + ivec2(1, 0), m) + res(c + ivec2(0, 1), m) + res(c + ivec2(1, 1), m), 0., 0., 1.); }`)
+  const pProlong = F.program(`uniform sampler2D uP, uC;
+vec2 C(ivec2 c, ivec2 m){ if (c.x < 0 || c.y < 0 || c.x > m.x || c.y > m.y) return vec2(0.); return texelFetch(uC, c, 0).rg; }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uC, 0) - 1, c = ij >> 1; vec2 me = texelFetch(uP, ij, 0).rg;
+  if (me.g < .5) { o = vec4(0., 0., 0., 1.); return; }
+  ivec2 s = ivec2((ij.x & 1) == 1 ? 1 : -1, (ij.y & 1) == 1 ? 1 : -1);
+  vec2 a = C(c, m), b = C(c + ivec2(s.x, 0), m), d = C(c + ivec2(0, s.y), m), e = C(c + s, m);
+  float w = .5625 * a.g + .1875 * (b.g + d.g) + .0625 * e.g;
+  float v = (.5625 * a.g * a.r + .1875 * (b.g * b.r + d.g * d.r) + .0625 * e.g * e.r) / max(w, 1e-4);
+  o = vec4(me.r + v, 1., 0., 1.); }`)
+  const pGrad = F.program(COMMON + `uniform sampler2D uP;
+float P(ivec2 c){ return texelFetch(uP, clamp(c, ivec2(0), ivec2(uN) - 1), 0).r; }
+void main(){
+${FACES}  vec4 cu = texelFetch(uVel, iu, 0), cw = texelFetch(uVel, iv, 0);
+  float gu = P(iu) - P(iu - ivec2(1, 0)), gv = P(iv) - P(iv - ivec2(0, 1));
+  o = vec4(openU ? cu.r - gu : 0., openV ? cw.g - gv : 0., openU ? cu.b - gu : 0., openV ? cw.a - gv : 0.);
+}`)
+  // after the projection: .r = W, upwelling rate into the surface layer; .g = pressure; .b = net volume source
+  const pSurf = F.program(COMMON + `uniform sampler2D uP;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); if (!fluidC(ij)) { o = vec4(0.); return; }
+  vec4 c = texelFetch(uVel, ij, 0), r = texelFetch(uVel, ij + ivec2(1, 0), 0), t = texelFetch(uVel, ij + ivec2(0, 1), 0);
+  float ds = r.r - c.r + t.g - c.g, db = r.b - c.b + t.a - c.a;
+  vec2 sh = .5 * vec2(c.r + r.r - c.b - r.b, c.g + t.g - c.a - t.a);   // how differently the two layers move here
+  o = vec4((1. - uAl) * (ds - db), texelFetch(uP, ij, 0).r, uAl * ds + (1. - uAl) * db, length(sh)); }`)
+
+  // the upwelling rate with the grid scale taken out (3 x 3 binomial), used wherever milk changes layer
+  const pSurfS = F.program(`uniform sampler2D uSurf; uniform vec2 uTexel;
+void main(){ vec4 c = texture(uSurf, vUv), a = .25 * (texture(uSurf, vUv + .5 * uTexel) + texture(uSurf, vUv - .5 * uTexel) + texture(uSurf, vUv + .5 * vec2(uTexel.x, -uTexel.y)) + texture(uSurf, vUv + .5 * vec2(-uTexel.x, uTexel.y))); o = vec4(a.r, c.g, c.b, a.a); }`)
+
+  // ---------- shaders: soap and dye ----------
+  // Soap texture (cell centred): .r = film on the surface, .b = deposit on the dish floor, .a = the milk's protein skin (1 at rest).
+  const pSoap = F.program(COMMON + POUR + G.noise + `uniform sampler2D uSoap, uSurf; uniform float uKfat, uKr, uDg, uWash, uKp, uGsat, uT, uDp;
+uniform vec4 uSw[${MAXS}], uSwQ[${MAXS}], uSwV[${MAXS}], uDr[${MAXD}];
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = ivec2(uN) - 1; vec2 p = vec2(ij) + .5; vec4 v = V4(p);
+  vec4 here = texelFetch(uSoap, ij, 0), sf = texelFetch(uSurf, ij, 0), adv = texture(uSoap, trace(p, v.xy, 0, 1.) / uN);
+  float g = max(adv.r, 0.), skin = max(adv.a, 0.), dep = max(here.b, 0.);
+  float W = sf.r, src = max(pourNet(p), 0.);
+  // the film is insoluble: thinned where the surface spreads, compressed where it converges; a little surface diffusion
+  g *= exp(-clamp(W + src, -30., 30.) * uDt);
+  // the protein skin of the milk is carried and squeezed the same way; it grows back slowly from the milk below
+  skin *= exp(-clamp(W, -30., 30.) * uDt); skin += min((uKp + 2. * src) * uDt, 1.) * (1. - skin);
+  g += uDg * uDt * (texelFetch(uSoap, min(ij + ivec2(1, 0), m), 0).r + texelFetch(uSoap, max(ij - ivec2(1, 0), ivec2(0)), 0).r + texelFetch(uSoap, min(ij + ivec2(0, 1), m), 0).r + texelFetch(uSoap, max(ij - ivec2(0, 1), ivec2(0)), 0).r - 4. * here.r);
+  g = max(g, 0.);
+  // milk fat takes the film off the surface (cream is patchy)
+  g *= exp(-uKfat * (.55 + .9 * vnoise(p * .05 + 3.1)) * uDt);
+  dep *= exp(-(uKr + uWash * src) * uDt);
+  // the deposit on the floor keeps the surface above it soapy for as long as it lasts; it dissolves in shifting
+  // patches (soap and fat do not mix evenly), so the pull never settles into one steady radial outflow
+  float patchy = .35 + 1.3 * vnoise(p * uDp + vec2(.37, -.29) * uT) * vnoise(p * uDp * 1.9 + vec2(-.21, .33) * uT + 17.);
+  g += min(20. * uDt, 1.) * max(uGsat * dep * patchy - g, 0.);
+  // the swab: soap straight onto the surface, and a deposit that goes on dissolving after it has left
+  for (int k = 0; k < ${MAXS}; k++) { vec4 s = uSw[k]; if (s.w <= 0.) continue; vec4 q = uSwQ[k];
+    // the cotton tip lies along its stick and gives its soap off unevenly, more on some sides than on others
+    vec2 e = (p - s.xy) / s.z; e = vec2(dot(e, vec2(.2425, -.9701)) / 1.45, (e.x * -.9701 - e.y * .2425) / .85);
+    float w = s.w * exp(-dot(e, e)), lobes = .35 + 1.3 * vnoise(normalize(e + 1e-4) * 1.9 + uSwV[k].z + .25 * uT);
+    g += min(q.x * uDt * w, 1.) * max(q.z * lobes - g, 0.); dep += min(3. * uDt, 1.) * max(q.y * w - dep, 0.); }
+  // a drop of food colouring spreads a little by itself (it lowers the surface tension slightly)
+  for (int k = 0; k < ${MAXD}; k++) { vec4 s = uDr[k]; if (s.z <= 0.) continue; vec2 e = (p - s.xy) / (s.z * 1.3); g += s.w * uDt * exp(-dot(e, e)); }
+  o = vec4(clamp(g, 0., 30.), 0., clamp(dep, 0., 4.), clamp(skin, 0., 12.));
+}`)
+  const DYE = `uniform sampler2D uCs, uCb;
+`
+  const pDyeA = F.program(COMMON + DYE + `void main(){ vec2 p = vUv * uN; vec4 v = V4(p);
+  o0 = texture(uCs, trace(p, v.xy, 0, 1.) / uN); o1 = texture(uCb, trace(p, v.zw, 1, 1.) / uN); }`, { mrt: 2 })
+  const pDyeB = F.program(COMMON + POUR + DYE + G.noise + ETA + `uniform sampler2D uHs, uHb, uSurf, uSoap; uniform float uMix, uSunk, uTurbD, uPhi, uPmix, uPourG, uClr, uUpc, uBdec, uCmax, uWall, uWallP;
+uniform vec4 uDr[${MAXD}], uDrC[${MAXD}];
+vec4 lim(sampler2D t, vec4 x, vec2 q){ ivec2 m = textureSize(t, 0) - 1, c = clamp(ivec2(floor(q / uN * vec2(m + 1) - .5)), ivec2(0), m - 1);
+  vec4 a = texelFetch(t, c, 0), b = texelFetch(t, c + ivec2(1, 0), 0), d = texelFetch(t, c + ivec2(0, 1), 0), e = texelFetch(t, c + ivec2(1, 1), 0);
+  return clamp(x, min(min(a, b), min(d, e)), max(max(a, b), max(d, e))); }
+void main(){ vec2 p = vUv * uN; ivec2 ij = ivec2(gl_FragCoord.xy); vec4 v = V4(p);
+  vec2 qs = trace(p, v.xy, 0, 1.), qb = trace(p, v.zw, 1, 1.), fs = trace(p, v.xy, 0, -1.), fb = trace(p, v.zw, 1, -1.);
+  vec4 cs = lim(uCs, texelFetch(uHs, ij, 0) + .5 * (texelFetch(uCs, ij, 0) - texture(uHs, fs / uN)), qs);
+  vec4 cb = lim(uCb, texelFetch(uHb, ij, 0) + .5 * (texelFetch(uCb, ij, 0) - texture(uHb, fb / uN)), qb);
+  vec4 sf = texture(uSurf, vUv);
+  // the bottom layer stands for all the milk below the surface: what sank slowly spreads down into the depth
+  cb *= exp(-uBdec * uDt);
+  // upwelling brings bottom milk into the surface layer, sinking takes surface milk down; a trace of mixing between them
+  float up = 1. - exp(-max(sf.r, 0.) * uDt), dn = 1. - exp(-uRl * max(-sf.r, 0.) * uDt);
+  // under a strong soap film the upwelling is a fast jet from deep down, where the milk is still clean
+  float gs = max(texture(uSoap, vUv).r, 0.); gs /= 1. + gs;
+  // (food colouring floats: where the surface is squeezed most of it stays on top and thickens, the rest goes under;
+  // a surface that already carries a thick film of dye cannot thicken further: the excess is pushed down into the depth)
+  float tot = cs.r + cs.g + cs.b + cs.a, keep = uPhi * clamp(1. - tot / uCmax, 0., 1.);
+  // (and while fresh milk pours in, it plunges under and fills the depth: what wells up then is fresh milk)
+  vec4 s1 = mix(cs, cb * (1. - uUpc * smoothstep(.08, .4, gs)) * (1. - min(4. * uPourG, 1.)), up) * exp(keep * max(-sf.r, 0.) * uDt), b1 = mix(cb, (1. - uPhi) * cs, dn);
+  // the soap film itself is clean: the thin smear of colour left behind the burst front is rolled under by the strong
+  // overturning beneath a fresh film and lost in the depth, so the area the soap has just taken over turns white
+  s1 *= exp(-uClr * smoothstep(.45, .75, gs) * uDt);
+  float pt = max(vnoise(p * .33 + vec2(.21, -.13) * uT) - .42, 0.) * 1.9; pt *= pt;   // sparse, fine patches: what comes back up comes as streaks
+  float e = min((uMix + uTurbD * pt * sf.a / (sf.a + 6.)) * uDt, .5); cs = s1 + e * (b1 - s1); cb = b1 + uRl * e * (s1 - b1);
+  // fresh milk dilutes both layers where the stream lands
+  float fresh = exp(-uPmix * max(pourNet(p), 0.) * uDt); cs *= fresh; cb *= fresh;
+  // while fresh milk pours in, the old milk is stirred up and carried off over the rim: all of it slowly clears
+  cs *= exp(-uPourG * uDt); cb *= exp(-2.5 * uPourG * uDt);
+  // the meniscus against the glaze: dye pushed into it slowly creeps up the wall and out of sight (fast while the dish overflows)
+  float wl = smoothstep(uR - 3.5, uR - 1., length(p - .5 * uN)); cs *= exp(-(uWall + uWallP) * wl * uDt); cb *= exp(-(uWall + uWallP) * wl * uDt);
+  // drops of food colouring: a blob with an uneven edge, most of it floating, a little sinking
+  for (int k = 0; k < ${MAXD}; k++) { vec4 s = uDr[k]; if (s.z <= 0.) continue;
+    vec2 d = (p - s.xy) / s.z; float d2 = dot(d, d); if (d2 > 9.) continue;
+    d2 *= 1. + .34 * (vnoise(d * 1.1 + uDrC[k].a * 13.) - .5) + .06 * (vnoise(d * 3.1 + uDrC[k].a * 7.) - .5);
+    // a crisp-edged disc, a little darker toward its rim (the drop's edge holds more dye), and a thin, uneven fringe where the dye creeps out
+    float w = exp(-d2 * d2 * d2 * d2) * (1. + .3 * smoothstep(.55, 1., d2)) + .012 * exp(-d2 / 1.1) * vnoise(d * 2.3 + uDrC[k].a * 5.);
+    vec4 add = vec4(0.); add[int(uDrC[k].r)] = uDrC[k].g * uDt * w;
+    cs += add * (1. - uSunk); cb += add * uSunk * uRl; }
+  o0 = clamp(cs, 0., 2. * uCmax); o1 = clamp(cb, 0., 2. * uCmax);
+}`, { mrt: 2 })
+  const pProbe = F.program(`uniform sampler2D uSrc;
+void main(){ vec4 s = vec4(0.); for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) s += texture(uSrc, vUv + (vec2(float(i), float(j)) - 3.5) / (8. * 16.)); o = s / 64.; }`)
+
+  // ---------- shaders: the picture ----------
+  // Kubelka–Munk: milk scatters (S = 1 in every band, a trace of absorption in the blue: cream), dye only absorbs.
+  // Reflectance of the surface layer (optical thickness X) lying on the bottom layer (taken as infinitely deep).
+  const pRefl = F.program(`uniform sampler2D uCs, uCb; uniform vec3 uK0, uK1, uK2, uK3, uKm; uniform float uX;
+vec3 kmInf(vec3 ks){ return 1. + ks - sqrt(ks * ks + 2. * ks); }
+vec3 kmLayer(vec3 ks, float X, vec3 Rg){ vec3 a = 1. + ks, b = sqrt(max(a * a - 1., 1e-6)), bc = b / tanh(min(b * X, 12.)); return (1. - Rg * (a - bc)) / (a - Rg + bc); }
+void main(){ vec4 cs = max(texture(uCs, vUv), 0.), cb = max(texture(uCb, vUv), 0.);
+  vec3 ks = uKm + uK0 * cs.r + uK1 * cs.g + uK2 * cs.b + uK3 * cs.a, kb = uKm + uK0 * cb.r + uK1 * cb.g + uK2 * cb.b + uK3 * cb.a;
+  o = vec4(kmLayer(ks, uX, kmInf(kb)), 1.); }`)
+  // ?dbg=1: soap film (red), sinking and squeezed skin (green), upwelling and stretched skin (blue), on the velocity grid's own cells
+  const pDbg = F.program(`uniform sampler2D uSoap, uSurf; uniform vec2 uN;
+void main(){ ivec2 c = ivec2(vUv * uN); vec4 s = texelFetch(uSoap, c, 0), f = texelFetch(uSurf, c, 0); float g = max(s.r, 0.);
+  o = vec4(.05 + g / (1. + g) + max(f.r, 0.) / 12., .05 + max(-f.r, 0.) / 12. + .25 * max(s.a - 1., 0.), .05 + max(f.r, 0.) / 12. + .5 * max(1. - s.a, 0.), 1.); }`)
+  const pDown = F.program(`uniform sampler2D uSrc; uniform vec2 uTexel;
+void main(){ o = .25 * (texture(uSrc, vUv + uTexel * vec2(1., 1.)) + texture(uSrc, vUv + uTexel * vec2(-1., 1.)) + texture(uSrc, vUv + uTexel * vec2(1., -1.)) + texture(uSrc, vUv - uTexel)); }`)
+  const pBlur = F.program(`uniform sampler2D uSrc; uniform vec2 uDir;
+void main(){ vec4 s = texture(uSrc, vUv) * .2270270; s += (texture(uSrc, vUv + uDir * 1.3846154) + texture(uSrc, vUv - uDir * 1.3846154)) * .3162162; s += (texture(uSrc, vUv + uDir * 3.2307692) + texture(uSrc, vUv - uDir * 3.2307692)) * .0702703; o = s; }`)
+  // slope of the liquid surface: the lid pressure (a dip where the surface is pulled apart; the big push of a pour saturates,
+// the surface only bulges a little) and the thinning under the soap film
+  const pSlope = F.program(COMMON + `uniform sampler2D uSurf, uSoap; uniform float uGp, uGg;
+float H(ivec2 c, float self){ if (!fluidC(c)) return self; float g = max(texelFetch(uSoap, c, 0).r, 0.); float p = texelFetch(uSurf, c, 0).g; return 1.4 * uGp * p / (1. + abs(p) / 4.) - uGg * g / (1. + g); }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); if (!fluidC(ij)) { o = vec4(0.); return; }
+  float h = H(ij, 0.); o = vec4(.5 * (H(ij + ivec2(1, 0), h) - H(ij - ivec2(1, 0), h)), .5 * (H(ij + ivec2(0, 1), h) - H(ij - ivec2(0, 1), h)), h, 1.); }`)
+
+  // The room, shared by the table picture (drawn once per canvas size) and the frame shader.
+  const SCENE = `uniform vec2 uRes, uCtr; uniform float uRo;
+const float RM = ${RM}, RW = .93, AMB = .42;
+const vec3 LD = vec3(-.6387, .3992, .6587);   // toward the window: upper left, about 40 degrees up
+// what a mirror at P with normal n shows of the room: a tall window on the wall to the left, out of focus
+// (e = how soft its edges are, bars = how dark the glazing bars)
+float windowAt(vec3 P, vec3 n, float e, float bars){ vec3 r = reflect(normalize(P - vec3(1.5, -.55, 4.3)), n);
+  const mat2 TURN = mat2(.9336, .3584, -.3584, .9336); P.xy = TURN * P.xy; r.xy = TURN * r.xy;   // the wall is not square to the picture
+  if (r.x > -1e-3) return 0.;
+  float t = (-4.2 - P.x) / r.x; vec2 h = P.yz + t * r.yz;
+  float w = smoothstep(-3.6 - e, -3.6 + e, h.x) * smoothstep(3.9 + e, 3.9 - e, h.x) * smoothstep(1.0 - e, 1.0 + e, h.y) * smoothstep(10.2 + e, 10.2 - e, h.y);
+  w *= 1. - bars * smoothstep(.42, .05, abs(h.x - .7)); w *= 1. - bars * smoothstep(.42, .05, abs(h.y - 8.2));
+  return w * (.7 + .3 * smoothstep(1., 10., h.y)); }
+float key(vec3 n){ return clamp((dot(n, LD) + .25) / (LD.z + .25), 0., 1.5); }   // a big soft source: 1 on a level surface
+`
+  // The table top: oak boards, the dish's contact shadow and its soft cast shadow away from the window.
+  const pTable = F.program(G.hash + G.noise + SCENE + `vec3 wood(vec2 p){
+  p = mat2(.9968, -.0799, .0799, .9968) * p + vec2(3.1, 1.74);
+  float pw = 1.06, row = floor(p.y / pw), fy = fract(p.y / pw), id = hash11(row * 1.37 + 5.);
+  vec2 w = vec2(p.x * .16 + id * 37., (fy - .5) * pw * 1.6 + id * 9.);
+  float warp = fbm(w * vec2(1., 1.2) + 7.), slow = fbm(w * vec2(.5, .8) + 21.);
+  float bands = fbm(vec2(w.x * .5 + warp * .7, w.y * 9. + warp * 3.2));                 // broad early and late wood
+  float ph = w.y * 2.3 + warp * 2.6 + bands * .7, rings = .5 + .5 * sin(6.2832 * ph);    // the figure of the growth rings
+  float lines = vnoise(vec2(w.x * 1.6 + warp * 2., ph * 26.)) * .6 + vnoise(vec2(w.x * 3.1, ph * 61. + 3.)) * .4;   // fine grain lines following the figure
+  float pores = vnoise(vec2(p.x * 9., p.y * 230.)) * vnoise(vec2(p.x * 2.3, p.y * 61. + 9.));
+  vec3 col = mix(vec3(.31, .185, .09), vec3(.50, .33, .17), smoothstep(.2, .8, bands));
+  col = mix(col, vec3(.19, .105, .05), .30 * smoothstep(.5, .97, rings) * (.35 + .65 * bands));
+  col *= 1. - .26 * smoothstep(.52, .8, lines);
+  col *= (.88 + .22 * id) * (.9 + .2 * slow) * (1. - .22 * pores);
+  // the joint between two boards: a shallow groove, its far edge catching the light
+  float d = min(fy, 1. - fy) * pw;
+  col *= 1. - .5 * smoothstep(.012, .002, d);
+  col *= 1. + .10 * smoothstep(.03, .012, d) * smoothstep(.006, .012, d) * step(.5, fy);
+  return col; }
+void main(){
+  vec2 q = (gl_FragCoord.xy - uCtr) / uRo, l2 = normalize(LD.xy); float r = length(q);
+  vec3 col = wood(q) * (1.0 + .16 * dot(q, l2)) * (1. + AMB);
+  col += vec3(.90, .95, 1.) * .085 * windowAt(vec3(q, -.22), vec3(0., 0., 1.), 2.2, .25);   // satin varnish: a blurred mirror of the window
+  float shd = 1. - smoothstep(.80, 1.26, length(q + l2 * .20)), contact = exp(-max(r - 1., 0.) / .05);
+  o = vec4(col * (1. - .70 * shd) * (1. - .45 * contact), 1.);
+}`)
+
+  const pShow = F.program(G.hash + G.noise + G.bicubic + G.tonemap + SCENE + `uniform sampler2D uRefl, uSoftT, uSlope, uBack;
+uniform vec2 uDRes, uSRes; uniform float uT, uUvS, uSheen, uSoft, uExpo, uGrain, uRefG;
+uniform vec4 uRip[${MAXR}], uStick[2], uPourS, uLens[${MAXD}]; uniform float uLensA, uWinE, uWinB;
+// a fresh drop sits on the milk for a moment with a rounded edge before it flattens out: the slope its rim adds
+vec2 lenses(vec2 q){ vec2 g = vec2(0.);
+  for (int k = 0; k < ${MAXD}; k++) { vec4 l = uLens[k]; float age = uT - l.z; if (l.w <= 0. || age < 0. || age > 1.6) continue;
+    vec2 d = q - l.xy; float u = dot(d, d) / (l.w * l.w); if (u > 1.4) continue;
+    g -= d / (l.w * l.w) * uLensA * exp(-3. * age) * smoothstep(0., .12, age) * smoothstep(.5, .85, u) * smoothstep(1.08, .9, u); }
+  return g; }
+// capillary rings from a drop landing or the swab touching: the slope they add
+vec2 ripples(vec2 q){ vec2 g = vec2(0.);
+  for (int k = 0; k < ${MAXR}; k++) { vec4 rp = uRip[k]; float age = uT - rp.z; if (rp.w <= 0. || age < 0. || age > 4.) continue;
+    vec2 d = q - rp.xy; float l = length(d) + 1e-4, front = .04 + .40 * age;
+    g += d / l * rp.w * exp(-2.2 * age) * smoothstep(front, front - .12, l) * smoothstep(0., .03, l) / (1. + 14. * l) * cos(120. * (l - .30 * age)); }
+  return g; }
+// film curve: straight up to .62, then a soft shoulder toward white
+float film(float x){ const float a = .62; return x < a ? x : 1. - (1. - a) * exp(-(x - a) / (1. - a)); }
+// The cotton-tipped stick that carries the soap, seen from above: its handle rises toward the camera and goes out of
+// focus. Returns how much of the pixel it covers; z = its height over the milk here, sc = (distance along it from the
+// tip, position across it from -1 to 1). extra = more blur (for its shadow).
+const vec2 SD = vec2(.2425, -.9701);
+float swabCov(vec2 q, vec2 tip, float lift, float extra, out float z, out vec2 sc){
+  vec2 d = q - tip; float s = dot(d, SD), t = d.x * SD.y - d.y * SD.x;
+  z = lift * .45 + max(s, 0.) * .55;
+  float blur = .004 + .05 * z + extra, grow = 1. + .22 * z;
+  float u = clamp((s - .045) / .05, -1., 1.), cot = .026 * sqrt(max(1. - u * u, 0.)) * step(-.006, s) * step(s, .096);
+  float rad = max(cot, s > .07 ? .0115 : 0.) * grow;
+  sc = vec2(s, clamp(t / max(rad, 1e-3), -1., 1.));
+  return smoothstep(blur, -blur, abs(t) - rad) * smoothstep(-.006 - blur, -.006 + blur, s) * min(1., 2.4 * rad / (rad + blur)); }
+// The stream of fresh milk, falling from a jug held high and a little off to the side: from straight above it is
+// strongly foreshortened, a short glossy column from where it lands (L) toward the jug (direction dir) that widens
+// and goes out of focus as it rises toward the camera; it is thinnest where it lands (it has sped up).
+// Returns coverage; z = its height here, t = position across it (-1..1).
+float streamCov(vec2 q, vec2 L, vec2 dir, float extra, out float z, out float t){
+  vec2 d = q - L; float s = dot(d, dir), x = d.x * dir.y - d.y * dir.x;
+  z = max(s, 0.) * 5.;
+  float blur = .0015 + .05 * z + extra, rad = .0105 * (1. + .9 * z);
+  rad *= 1. + .12 * sin(s * 150. - uT * 43.) * smoothstep(0., .03, s);   // it wavers and necks as it falls
+  t = clamp(x / max(rad, 1e-3), -1., 1.);
+  float body = smoothstep(blur, -blur, abs(x) - rad) * smoothstep(-.004 - blur, .004 + blur, s) * min(1., 2.4 * rad / (rad + blur));
+  return body * smoothstep(.34, .10, s); }
+void main(){
+  vec2 fc = gl_FragCoord.xy, q = (fc - uCtr) / uRo; float r = length(q), px = 1. / uRo; vec2 rh = q / max(r, 1e-4), l2 = normalize(LD.xy);
+  // ---- the table (drawn once into uBack)
+  vec3 col = texelFetch(uBack, ivec2(fc), 0).rgb;
+  // ---- the dish: glazed white ceramic, a sloping inner wall and a rounded lip
+  if (r < 1. + 2. * px) {
+    float phi = -.80 + 2.0 * smoothstep(RW - .012, 1.004, r);
+    vec3 n = vec3(rh * sin(phi), cos(phi));
+    vec3 c = vec3(.895, .90, .90) * (key(n) + AMB * (.8 + .2 * n.z));
+    float inner = smoothstep(RW + .008, RW - .012, r);
+    c *= 1. - .22 * inner * smoothstep(-.3, .9, dot(rh, l2));                    // the wall on the window side sits in the lip's shadow
+    vec3 edge = texture(uSoftT, .5 + rh * RM * .985 * uUvS).rgb;                  // colour of the milk bounced onto the wall
+    c *= mix(vec3(1.), edge / .9, .35 * inner);
+    c += vec3(.93, .97, 1.) * 1.5 * windowAt(vec3(q, .05), n, .8, .6);            // the glaze mirrors the window
+    c *= 1. - .25 * smoothstep(1. - 3. * px - .004, 1., r);                        // the lip turns under
+    c *= 1. - .13 * smoothstep(RM + .014 + px, RM, r);                             // the corner where the milk meets the glaze
+    col = mix(col, c, smoothstep(1. + px, 1. - px, r));
+  }
+  // ---- the milk
+  if (r < RM + 2. * px) {
+    vec2 uv = .5 + q * uUvS;
+    vec3 alb = mix(texBicubic(uRefl, uv, uDRes).rgb, texture(uSoftT, uv).rgb, uSoft);   // light also travels sideways in milk
+    vec2 g = texBicubic(uSlope, uv, uSRes).xy * uRefG; g /= 1. + 60. * length(g);
+    g += ripples(q) + lenses(q);
+    float men = smoothstep(RM - .022, RM, r); g += rh * men * men * .5;                // the meniscus climbs the glaze
+    vec3 n = normalize(vec3(-g, 1.)), nd = normalize(vec3(-g * .12, 1.));   // the diffuse light hardly sees the slope, the mirror image does
+    float sh = smoothstep(RW - .05, RW + .06, length(q + l2 * .085));                   // the lip's soft shadow on the window side
+    float ao = 1. - .10 * smoothstep(RM - .08, RM, r) - .10 * smoothstep(RM - .012 - px, RM, r);
+    vec3 c = alb * (key(nd) * (1. - .55 * sh) + AMB * ao);
+    c += vec3(.92, .96, 1.) * uSheen * windowAt(vec3(q, 0.), n, uWinE, uWinB) * (1. - .5 * sh);
+    col = mix(col, c, smoothstep(RM + px, RM - px, r));
+  }
+  // ---- the swab and its shadow (sharp where it touches, soft and displaced where it is high above the milk)
+  for (int k = 0; k < 2; k++) { vec4 st = uStick[k]; if (st.w <= 0.) continue;
+    vec2 dq = q - st.xy; if (abs(dq.x * SD.y - dq.y * SD.x) > .7 || dot(dq, SD) < -.4) continue;   // nowhere near it
+    float z, zs; vec2 sc, s2;
+    float cov = swabCov(q, st.xy, st.z, 0., z, sc);
+    swabCov(q + l2 * z * 1.1, st.xy, st.z, 0., zs, s2);
+    float sd = swabCov(q + l2 * zs * 1.1, st.xy, st.z, .010 + .13 * zs, zs, s2);
+    col *= 1. - .55 * st.w * sd / (1. + 1.5 * zs);
+    if (cov > .002) {
+      float cotton = smoothstep(.10, .085, sc.x), shade = .80 - .22 * sc.y * sign(SD.y * LD.x - SD.x * LD.y) + .10 * (1. - sc.y * sc.y);
+      vec3 c = mix(vec3(.80, .72, .58), vec3(.95, .95, .93), cotton) * shade * (1. + .05 * cotton * (vnoise(q * 260.) - .5));   // pale wood, white cotton
+      col = mix(col, c * (1. + AMB), cov * st.w); } }
+  // ---- the stream of fresh milk and its shadow
+  if (uPourS.w > 0.) {
+    vec2 L = uPourS.xy, dir = vec2(cos(uPourS.z), sin(uPourS.z)), dl = q - L; float z, t, rl = length(dl), R = .034;
+    // its shadow: the stream rises steeply, so the shadow runs away from the window, long and soft
+    vec2 sv = dir + 5. * (-LD.xy / LD.z); float sl = length(sv); vec2 sdn = sv / sl;
+    float ss = dot(dl, sdn) / sl, sx = abs(dl.x * sdn.y - dl.y * sdn.x), szz = max(ss, 0.) * 5.;
+    float sd = smoothstep(.0105 * (1. + .9 * szz) + .006 + .09 * szz, 0., sx) * smoothstep(-.01, .01, ss) * smoothstep(.34, .05, ss) / (1. + 2. * szz);
+    col *= 1. - .28 * uPourS.w * sd;
+    // where it lands: a churning mound of milk that is still arriving, crowned by a low ring, with froth and a crisp
+    // window highlight on its flank
+    float ch = .65 + .35 * vnoise(dl * 160. + vec2(uT * 9., -uT * 7.)) + .2 * vnoise(dl * 420. - uT * 13.);
+    float hm = exp(-rl * rl / (R * R)) * ch, ring = exp(-pow((rl - 1.3 * R) / (.4 * R), 2.));
+    vec2 gm = dl / max(rl, 1e-4) * (-2. * rl / (R * R) * hm * .011 - 2. * (rl - 1.3 * R) / pow(.4 * R, 2.) * ring * .0035);
+    vec3 nm = normalize(vec3(-gm * uPourS.w, 1.));
+    float mound = exp(-pow(rl / (1.7 * R), 4.)) * uPourS.w;
+    float froth = smoothstep(.62, .9, vnoise(dl * 650. + vec2(uT * 5., uT * 3.))) * exp(-pow(rl / (1.2 * R), 2.));
+    vec3 cm = vec3(.95, .945, .925) * (key(nm) * (1. + .25 * froth) + AMB) + vec3(.92, .96, 1.) * .85 * windowAt(vec3(q, .01), nm, .3, .2);
+    col = mix(col, cm, mound);
+    float cov = streamCov(q, L, dir, 0., z, t);
+    if (cov > .002) {
+      // a glossy cylinder of milk: the window's reflection runs down it as a sharp streak
+      vec2 ac = vec2(dir.y, -dir.x); vec3 ns = normalize(vec3(ac * t, sqrt(max(1. - t * t, 0.)) + .05));
+      vec3 c = vec3(.95, .945, .925) * (key(ns) * .85 + AMB) + vec3(.92, .96, 1.) * 1.2 * windowAt(vec3(q, z * .2), ns, .3, .2) / (1. + 5. * z);
+      col = mix(col, c, cov * uPourS.w); } }
+  // ---- lens and film
+  vec2 vq = (fc - .5 * uRes) / length(uRes); col *= 1. - .9 * dot(vq, vq) * smoothstep(.1, .6, length(vq) * 2.);
+  col *= uExpo;
+  float L = dot(col, vec3(.2126, .7152, .0722)), tm = film(L);
+  vec3 c = col * (tm / max(L, 1e-4));
+  c = mix(c, vec3(tm), .4 * smoothstep(.72, 1., tm));
+  c /= max(1., max(c.r, max(c.g, c.b)));
+  c = toSrgb(c); c += uGrain * (hash12(fc + fract(uT * 7.31) * 113.) - .5);
+  o = vec4(dither(c, fc), 1.);
+}`)
+
+  // ---------- state ----------
+  const soapFmt = F.float32 && F.linear32 ? 'rgba32f' : 'rgba16f'
+  const vel = F.double(N + 1, N + 1, { format: 'rgba16f' }), velHat = F.target(N + 1, N + 1, { format: 'rgba16f' })
+  const soap = F.double(N, N, { format: soapFmt }), surf = F.target(N, N, { format: 'rgba16f' }), surfS = F.target(N, N, { format: 'rgba16f' }), slope = F.target(N, N, { format: 'rgba16f' })
+  const dye = F.doubleMrt(DN, DN, [{ format: 'rgba16f' }, { format: 'rgba16f' }]), dyeHat = F.mrt(DN, DN, [{ format: 'rgba16f' }, { format: 'rgba16f' }])
+  const refl = F.target(DN, DN, { format: 'rgba16f' }), half = F.target(DN / 2, DN / 2, { format: 'rgba16f' }), soft = F.double(DN / 4, DN / 4, { format: 'rgba16f' })
+  const probeS = F.target(16, 16, { format: 'rgba16f' }), probeB = F.target(16, 16, { format: 'rgba16f' })
+  const levels = []
+  for (let w = N; ; w >>= 1) {
+    const l = { w, p: F.double(w, w, { format: 'rg32f', filter: 'nearest' }), b: F.target(w, w, { format: 'r32f', filter: 'nearest' }) }
+    if (!levels.length) { F.draw(pMask0, { uN: [N, N], uR: RC }, l.p.read) } else F.draw(pMaskDown, { uP: levels[levels.length - 1].p }, l.p.read)
+    F.draw(pSmooth, { uP: l.p.read, uB: l.b, uZero: 1 }, l.p.write)   // copies the mask to the other side (b is all zero)
+    levels.push(l)
+    if (w <= 4) break
+  }
+  F.clear(soap.read, 0, 0, 0, 1); F.clear(soap.write, 0, 0, 0, 1)
+  const SUB = Math.max(1, Math.min(4, SIM.sub | 0)), AL = clamp(SIM.al, 0.1, 0.5), RL = AL / (1 - AL)
+  const base = { uN: [N, N], uR: RC, uDt: DT, uAl: AL, uRl: RL }, baseF = { uN: [N, N], uR: RC, uDt: DT / SUB, uAl: AL, uRl: RL }
+  let simT = 0, lay = null, back = null, steps = FluidKit.stepper(60, 2), started = false
+  let drops = [], lenses = [], swabs = [], leaving = [], ripples = [], pending = [], pour = null
+  let setI = 0, bassS = 0, lastDab = -9, nextTouch = 0, nextFresh = 0, cycleStart = 0, mudAt = 0, lastTouch = [N / 2, N / 2], mud = { cv: 1, mean: 0 }, peakMean = 0
+  const K = COLOUR_SETS[0].k.map(r => r.slice())
+  const uSw = new Float32Array(MAXS * 4), uSwQ = new Float32Array(MAXS * 4), uSwV = new Float32Array(MAXS * 4), uDr = new Float32Array(MAXD * 4), uDrC = new Float32Array(MAXD * 4), uLens = new Float32Array(MAXD * 4), uRip = new Float32Array(MAXR * 4), uStick = new Float32Array(8)
+  const uPq = new Float32Array(4), uPs = new Float32Array(4)
+
+  // ---------- things that happen in the dish ----------
+  const toScene = (x, y) => [(x - N / 2) / RC * RM, (y - N / 2) / RC * RM]
+  const inDish = (x, y, m) => { const dx = x - N / 2, dy = y - N / 2, l = Math.hypot(dx, dy), lim = RC * (m || 0.93); return l > lim ? [N / 2 + dx * lim / l, N / 2 + dy * lim / l] : [x, y] }
+  const polar = (rmax, rmin) => { const a = rnd() * 6.2832, r = RC * Math.sqrt((rmin || 0) ** 2 + rnd() * (rmax * rmax - (rmin || 0) ** 2)); return [N / 2 + r * Math.cos(a), N / 2 + r * Math.sin(a)] }
+  const later = (delay, fn) => pending.push({ t: simT + delay, fn })
+  function ripple(x, y, amp) { const [sx, sy] = toScene(x, y); ripples.unshift({ x: sx, y: sy, t: simT, a: amp }); ripples.length = Math.min(ripples.length, MAXR) }
+  // a drop of food colouring lands at (x, y): for a third of a second dye is fed into a small blob
+  function addDrop(x, y, colour, size) {
+    [x, y] = inDish(x, y, 0.9); size = size || 1
+    const dur = 0.3, r = RC * 0.07 * Math.sqrt(size)
+    drops.push({ x, y, r, colour, rate: SIM.peak * pInk.value * (0.85 + 0.3 * rnd()) / dur, life: dur, seed: rnd() })
+    ripple(x, y, 0.010 * size)
+    const [sx, sy] = toScene(x, y); lenses.unshift({ x: sx, y: sy, t: simT, r: r / RC * RM }); lenses.length = Math.min(lenses.length, MAXD)
+  }
+  // the soapy swab touches at (x, y) for dur seconds
+  function addSwab(x, y, dur, strength, o) {
+    [x, y] = inDish(x, y, 0.95)
+    // a real touch (not a light dab from the music) is made with the stick: it takes a third of a second to come down
+    const stick = strength > 0.5
+    const s = Object.assign({ x, y, vx: 0, vy: 0, age: 0, pre: stick ? 0.32 : 0, life: dur, str: strength, r: 6.5 * (0.7 + 0.3 * strength), held: false, leave: stick, stick, seed: rnd() }, o || {})
+    // one hand, one swab: while a finger holds it no other stick comes in; a stick that is still down lifts away when a new one comes in
+    if (stick && !s.held && swabs.some(o => o.held)) return s
+    if (stick || s.held) for (const o of swabs) if (o.stick && !o.held) o.life = Math.min(o.life, 0.15)
+    swabs.push(s); if (stick) lastTouch = [x, y]
+    return s
+  }
+  function startPour() {
+    if (pour) return
+    const a = rnd() * 6.2832
+    pour = { t: 0, dur: SIM.pourt, dx: Math.cos(a), dy: Math.sin(a), sumW: 0, side: rnd() < 0.5 ? 1 : -1, rip: 0, jug: a + Math.PI + (rnd() - 0.5) * 0.8 }
+    // total weight of the overflow band on the far rim, on exactly the cells the pressure solve uses
+    let s = 0
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const ex = i + 0.5 - N / 2, ey = j + 0.5 - N / 2, l2 = ex * ex + ey * ey; if (l2 >= RC * RC) continue; const l = Math.sqrt(l2), c = Math.max((ex * pour.dx + ey * pour.dy) / Math.max(l, 1e-3), 0); s += sstep(0.78 * RC, 0.97 * RC, l) * (0.3 + 0.7 * c * c) }
+    pour.sumW = s
+    pending = []; kit.notice('Fresh milk')
+  }
+  function startCycle(delay) {
+    cycleStart = simT + delay; peakMean = 0
+    const kind = SIM.kind >= 0 ? (rnd(), SIM.kind) : rnd(), n = 6 + Math.floor(rnd() * 4), a0 = rnd() * 6.2832, order = [0, 1, 2, 3].sort(() => rnd() - 0.5)
+    const [x0, y0] = polar(kind < 0.6 ? 0.2 : 0.1)
+    let t = delay + 0.1
+    for (let i = 0; i < n; i++) {
+      let x, y
+      if (kind < 0.6) { const a = a0 + i * 6.2832 / Math.min(n, 5) + (rnd() - 0.5) * 0.6, rr = RC * (i < 5 ? 0.13 + 0.04 * rnd() : 0.24 + 0.1 * rnd()); x = x0 + rr * Math.cos(a); y = y0 + rr * Math.sin(a) }   // the classic: a cluster in the middle
+      else if (kind < 0.85) [x, y] = polar(0.62, 0.1)                                                                                                                   // scattered
+      else { const a = a0 + i * 6.2832 / n; x = N / 2 + RC * 0.42 * Math.cos(a); y = N / 2 + RC * 0.42 * Math.sin(a) }                                                    // a ring
+      const c = order[i % 4], sz = 0.9 + 0.5 * rnd()
+      later(t, () => addDrop(x, y, c, sz)); t += 0.2 + 0.08 * rnd()
+    }
+    // nobody hits the exact centre of the drops: the swab comes down off to one side, so the burst is lopsided
+    const sa = rnd() * 6.2832, sr = RC * (0.1 + 0.12 * rnd())
+    later(t + 1.0, () => addSwab(x0 + sr * Math.cos(sa), y0 + sr * Math.sin(sa), 2.4, 1))
+    nextTouch = simT + t + 1.0 + 7 + 4 * rnd(); nextFresh = simT + t + 16 + 8 * rnd()
+  }
+  function autoTouch() {
+    let x, y, tries = 0
+    do { [x, y] = polar(0.78) } while (Math.hypot(x - lastTouch[0], y - lastTouch[1]) < 0.45 * RC && ++tries < 8)
+    addSwab(x, y, 1.0 + 0.8 * rnd(), 0.55 + 0.35 * rnd())
+  }
+  function freshDrops() {
+    const [x0, y0] = polar(0.6), n = 2 + Math.floor(rnd() * 3), c0 = Math.floor(rnd() * 4)
+    for (let i = 0; i < n; i++) { const a = rnd() * 6.2832, rr = RC * (0.12 + 0.08 * rnd()) * (i ? 1 : 0), c = (c0 + i) % 4; later(i * 0.25, () => addDrop(x0 + rr * Math.cos(a), y0 + rr * Math.sin(a), c, 0.8 + 0.4 * rnd())) }
+    later(n * 0.25 + 1.4, () => addSwab(x0 + RC * 0.05 * (rnd() - 0.5), y0 + RC * 0.05 * (rnd() - 0.5), 1.6, 0.9))
+    nextTouch = Math.max(nextTouch, simT + n * 0.25 + 5)
+  }
+  function director() {
+    if (pour) return
+    if (swabs.some(s => s.held)) nextTouch = Math.max(nextTouch, simT + 3)   // someone is holding the swab: no automatic touches meanwhile
+    if (simT >= nextTouch) { if (pTouch.value > 0) autoTouch(); nextTouch = simT + (pTouch.value > 0 ? 60 / pTouch.value * (0.7 + 0.6 * rnd()) : 5) }
+    if (simT >= nextFresh) { freshDrops(); nextFresh = simT + 20 + 10 * rnd() }
+    const age = simT - cycleStart
+    // fresh milk when the dish has gone to mud: little contrast left, or most of the colour washed out
+    if (age > 10) peakMean = Math.max(peakMean, mud.mean)
+    if (age > SIM.cycle || (age > 50 && mud.mean > 0.05 && (mud.cv < SIM.mud || mud.mean < SIM.fade * peakMean))) startPour()
+  }
+  function pad(i, v) {
+    if (i < 4) { const [x, y] = polar(0.55); addDrop(x, y, i, 0.8 + 0.6 * v) }
+    else if (i < 9) { const k = i - 4, o = 0.5 * RC, pos = [[0, 0], [-o, 0], [o, 0], [0, o], [0, -o]][k]; addSwab(N / 2 + pos[0] + (rnd() - 0.5) * 6, N / 2 + pos[1] + (rnd() - 0.5) * 6, 1.6, 0.7 + 0.4 * v) }
+    else if (i === 9) { const a = rnd() * 3.1416, n = 7, c0 = Math.floor(rnd() * 4); for (let k = 0; k < n; k++) { const s = (k / (n - 1) - 0.5) * 1.3 * RC, c = (c0 + k) % 4; later(k * 0.12, () => addDrop(N / 2 + s * Math.cos(a), N / 2 + s * Math.sin(a), c, 1)) } }
+    else if (i === 10) { const a0 = rnd() * 6.2832; for (let k = 0; k < 6; k++) { const a = a0 + k * 1.0472, rr = RC * (k < 4 ? 0.13 : 0.27), c = k % 4;   // drops kept about 1.8 radii apart, so they never stack into one dark blob
+      later(k * 0.12, () => addDrop(N / 2 + rr * Math.cos(a), N / 2 + rr * Math.sin(a), c, 1.1)) } }
+    else if (i === 11) startPour()
+    else { setI = (i - 12) % COLOUR_SETS.length; kit.notice(COLOUR_SETS[setI].name); startPour() }
+  }
+
+  // ---------- one simulation step ----------
+  function step(dt) {
+    simT += dt
+    for (const e of pending.filter(e => e.t <= simT)) e.fn()
+    pending = pending.filter(e => e.t > simT)
+    director()
+    // swabs and drops as uniforms
+    uSw.fill(0); uSwQ.fill(0); uSwV.fill(0); uDr.fill(0); uDrC.fill(0)
+    swabs.slice(-MAXS).forEach((s, k) => {
+      s.age += dt
+      const t = s.age - s.pre
+      if (t >= 0 && !s.touched) { s.touched = true; if (s.stick) ripple(s.x, s.y, 0.014 * s.str) }
+      if (t >= 0 && !s.held) s.life -= dt
+      const on = t < 0 ? 0 : clamp(t / 0.12, 0, 1) * clamp(s.life / 0.15, 0, 1)
+      // nobody holds a swab perfectly still
+      if (s.stick && !s.held) { s.x += 0.55 * Math.sin(simT * 8.3 + s.seed * 40) * dt * 8; s.y += 0.55 * Math.cos(simT * 6.1 + s.seed * 23) * dt * 8 }
+      uSw.set([s.x, s.y, s.r, on], k * 4); uSwQ.set([SIM.grate, s.leave ? SIM.rrate * s.str : 0, SIM.gsat * s.str * pSoapP.value, 0.35], k * 4); uSwV.set([s.vx, s.vy, s.seed * 50, 0], k * 4)
+    })
+    for (const s of swabs) if (s.life <= 0 && s.stick) { s.out = 0; leaving.push(s) }
+    swabs = swabs.filter(s => s.life > 0)
+    for (const s of leaving) s.out += dt
+    leaving = leaving.filter(s => s.out < 0.45)
+    drops.slice(0, MAXD).forEach((d, k) => { uDr.set([d.x, d.y, d.r, SIM.dropg], k * 4); uDrC.set([d.colour, d.rate, 0, d.seed], k * 4); d.life -= dt })
+    drops = drops.filter(d => d.life > 0)
+    // the pour: a stream that sweeps across the dish while the far rim overflows
+    uPq.fill(0); uPs.fill(0)
+    let wash = 0
+    if (pour) {
+      pour.t += dt
+      const u = clamp(pour.t / pour.dur, 0, 1), s = (-0.62 + 1.3 * sstep(0, 1, u)) * RC, side = Math.sin(u * 9.4) * 0.16 * RC * pour.side
+      const x = N / 2 + s * pour.dx - side * pour.dy, y = N / 2 + s * pour.dy + side * pour.dx, r = SIM.pourr, q0 = SIM.pourq * sstep(0, 0.08, u) * sstep(1, 0.9, u)
+      let sum = 0
+      const i0 = Math.max(0, Math.floor(x - 3.5 * r)), i1 = Math.min(N - 1, Math.ceil(x + 3.5 * r)), j0 = Math.max(0, Math.floor(y - 3.5 * r)), j1 = Math.min(N - 1, Math.ceil(y + 3.5 * r))
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const ex = i + 0.5 - N / 2, ey = j + 0.5 - N / 2; if (ex * ex + ey * ey >= RC * RC) continue; const ax = (i + 0.5 - x) / r, ay = (j + 0.5 - y) / r; sum += Math.exp(-(ax * ax + ay * ay)) }
+      uPq.set([x, y, r, q0]); uPs.set([pour.dx, pour.dy, q0 * sum / Math.max(pour.sumW, 1e-6), 0]); wash = 1.5
+      pour.x = x; pour.y = y; pour.q = q0 / SIM.pourq
+      if (q0 > 0 && (pour.rip -= dt) <= 0) { pour.rip = 0.1; ripple(x, y, 0.012) }
+      if (pour.t >= pour.dur + 0.5) { pour = null; startCycle(0.6) }
+    }
+    const drag = pThick.value, A = SIM.A * pSoapP.value * (1 + 0.5 * bassS * musicGain())
+    const last = levels.length - 1
+    const smooth = (l, n, zero) => { for (let i = 0; i < n; i++) { F.draw(pSmooth, { uP: l.p, uB: l.b, uZero: zero && i === 0 ? 1 : 0 }, l.p); l.p.swap() } }
+    for (let k = 0; k < SUB; k++) {
+      // 1. each layer carries its own momentum (MacCormack)
+      F.draw(pVelA, Object.assign({ uVel: vel }, baseF), velHat)
+      F.draw(pVelB, Object.assign({ uVel: vel, uHat: velHat }, baseF), vel); vel.swap()
+      // 2. forces
+      F.draw(pForce, Object.assign({ uVel: vel, uSoap: soap, uSurf: surf, uSurfS: surfS, uA: A, uEp: SIM.ep, uNd: SIM.nd, uTurb: SIM.turb, uT: simT, uKap: SIM.kap * drag, uBeta: SIM.beta * drag, uNu: SIM.nu, uMaxV: SIM.maxv, uSw, uSwQ, uSwV }, baseF), vel); vel.swap()
+      // 3. make the sum of the two layers divergence free (apart from the pour): one multigrid V-cycle, warm started
+      F.draw(pDiv, Object.assign({ uVel: vel, uPq, uPs }, baseF), levels[0].b)
+      for (let l = 0; l < last; l++) { smooth(levels[l], 2, l > 0); F.draw(pRestrict, { uP: levels[l].p, uB: levels[l].b }, levels[l + 1].b) }
+      smooth(levels[last], 12, true)
+      for (let l = last - 1; l >= 0; l--) { F.draw(pProlong, { uP: levels[l].p, uC: levels[l + 1].p }, levels[l].p); levels[l].p.swap(); smooth(levels[l], 2, false) }
+      F.draw(pGrad, Object.assign({ uVel: vel, uP: levels[0].p }, baseF), vel); vel.swap()
+      F.draw(pSurf, Object.assign({ uVel: vel, uP: levels[0].p }, baseF), surf)
+      F.draw(pSurfS, { uSurf: surf, uTexel: surf.texel }, surfS)
+      // 4. soap: film, dissolved, deposit; and the milk's protein skin
+      F.draw(pSoap, Object.assign({ uVel: vel, uSoap: soap, uSurf: surf, uKfat: SIM.kfat, uKr: 1 / pLast.value, uKp: SIM.kp, uGsat: SIM.gsat * pSoapP.value, uDg: SIM.dg, uWash: wash, uT: simT, uDp: SIM.dpatch, uSw, uSwQ, uSwV, uDr, uPq, uPs }, baseF), soap); soap.swap()
+    }
+    // 5. the four colours in both layers (MacCormack), exchanged by upwelling and sinking
+    F.draw(pDyeA, Object.assign({ uVel: vel, uCs: dye.read.texs[0], uCb: dye.read.texs[1] }, base), dyeHat)
+    F.draw(pDyeB, Object.assign({ uVel: vel, uCs: dye.read.texs[0], uCb: dye.read.texs[1], uHs: dyeHat.texs[0], uHb: dyeHat.texs[1], uSurf: surfS, uMix: SIM.mix, uPhi: SIM.phi, uTurbD: SIM.turbd, uT: simT, uSunk: SIM.sunk, uPmix: SIM.pmix, uPourG: pour ? SIM.pourg * clamp(pour.t / 1.5, 0, 1) : 0, uSoap: soap, uUpc: SIM.upc, uClr: SIM.clr, uBdec: SIM.bdec, uCmax: SIM.cmax, uWall: SIM.wall, uWallP: pour ? SIM.wallp : 0, uDr, uDrC, uPq, uPs }, base), dye); dye.swap()
+    // how mixed is the dish? (a 16 x 16 probe of the surface colours, every two seconds)
+    if (simT >= mudAt) { mudAt = simT + 2; mud = mixedness() }
+  }
+  function mixedness() {
+    F.draw(pProbe, { uSrc: dye.read.texs[0] }, probeS); const d = F.read(probeS)
+    const m = [0, 0, 0, 0]; let n = 0, bad = 0
+    for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { if (Math.hypot(i - 7.5, j - 7.5) > 6.6) continue; n++; for (let k = 0; k < 4; k++) { const v = d[(j * 16 + i) * 4 + k]; if (!(v === v)) bad++; else m[k] += v } }
+    for (let k = 0; k < 4; k++) m[k] /= n
+    let va = 0
+    for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { if (Math.hypot(i - 7.5, j - 7.5) > 6.6) continue; for (let k = 0; k < 4; k++) { const v = d[(j * 16 + i) * 4 + k] - m[k]; va += v * v } }
+    const mean = m[0] + m[1] + m[2] + m[3]
+    return { cv: Math.sqrt(va / n) / Math.max(mean, 1e-4), mean, m, bad }
+  }
+  // numbers for the screenshot tool (--eval "__milk()")
+  window.__milk = () => {
+    const mx = mixedness()
+    F.draw(pProbe, { uSrc: dye.read.texs[1] }, probeB); const db = F.read(probeB); let mb = 0, nb = 0
+    for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { if (Math.hypot(i - 7.5, j - 7.5) > 6.6) continue; nb++; mb += db[(j * 16 + i) * 4] + db[(j * 16 + i) * 4 + 1] + db[(j * 16 + i) * 4 + 2] + db[(j * 16 + i) * 4 + 3] }
+    const v = F.read(vel), s = F.read(soap), sf = F.read(surf); let vmax = 0, vb = 0, nan = mx.bad, g = 0, gm = 0, dep = 0, wmax = 0, qres = 0, pmax = 0, ke = 0, curl = 0, cnt = 0
+    for (let i = 0; i < v.length; i += 4) { const a = Math.hypot(v[i], v[i + 1]), b = Math.hypot(v[i + 2], v[i + 3]); if (!(a === a) || !(b === b)) nan++; if (a > vmax) vmax = a; if (b > vb) vb = b; ke += a * a }
+    let skMax = 0, skMin = 9
+    for (let i = 0; i < s.length; i += 4) { if (!(s[i] === s[i])) nan++; g += s[i]; if (s[i] > gm) gm = s[i]; dep += s[i + 2]; if (s[i + 3] > skMax) skMax = s[i + 3]; if (s[i + 3] < skMin) skMin = s[i + 3] }
+    for (let i = 0; i < sf.length; i += 4) { if (Math.abs(sf[i]) > wmax) wmax = Math.abs(sf[i]); qres += Math.abs(sf[i + 2]); if (Math.abs(sf[i + 1]) > pmax) pmax = Math.abs(sf[i + 1]) }
+    // vertical vorticity of the surface layer (rms) against its speed (rms): how much of the motion is curl
+    const M = N + 1
+    for (let j = 1; j < N; j++) for (let i = 1; i < N; i++) { const a = (j * M + i) * 4, w = (v[a + 1] - v[a - 4 + 1]) - (v[a] - v[a - M * 4]); curl += w * w; cnt++ }
+    const sl = F.read(slope); let gmax = 0, gsum = 0
+    for (let i = 0; i < sl.length; i += 4) { const a = Math.hypot(sl[i], sl[i + 1]); gsum += a; if (a > gmax) gmax = a }
+    // surface dye: the median, 90th and 99th percentile and largest total concentration over the milk (a fresh drop is about SIM.peak)
+    const dd = F.read(dye.read), tots = []
+    for (let i = 0; i < dd.length; i += 16) { const t = dd[i] + dd[i + 1] + dd[i + 2] + dd[i + 3]; if (t > 0.05) tots.push(t) }
+    tots.sort((a, b) => a - b); const pc = q => tots.length ? tots[Math.floor(q * (tots.length - 1))] : 0
+    const f = x => +x.toFixed(3)
+    return { sw: swabs.map(s => [f(s.x), f(s.y), f(s.str), f(s.life)]), lastTouch, simT: f(simT), age: f(simT - cycleStart), pour: pour ? f(pour.t) : 0, dyeS: f(mx.mean), dyeB: f(mb / nb), dyeTot: f(AL * mx.mean + (1 - AL) * mb / nb), cv: f(mx.cv), vmax: f(vmax), vbot: f(vb), vrms: f(Math.sqrt(ke / cnt)), curlRms: f(Math.sqrt(curl / cnt)), film: f(g / (Math.PI * RC * RC)), filmMax: f(gm), skin: [f(skMin), f(skMax)], deposit: f(dep), wmax: f(wmax), divRes: f(qres / (Math.PI * RC * RC)), slope: [f(gsum / (Math.PI * RC * RC)), f(gmax)], pmax: f(pmax), dye: [f(pc(0.5)), f(pc(0.9)), f(pc(0.99)), f(pc(1))], nan, soapFmt, canvas: [cv.width, cv.height] }
+  }
+
+  // ---------- frame loop ----------
+  kit.loop(a => {
+    if (F.fit(1.5, 3.4e6) || !lay) {
+      const W = cv.width, H = cv.height; lay = { cx: W / 2, cy: H / 2, Ro: 0.462 * Math.min(W, H) }
+      F.dispose(back); back = F.target(W, H, { format: 'rgba16f', filter: 'nearest' })
+      F.draw(pTable, { uRes: [W, H], uCtr: [lay.cx, lay.cy], uRo: lay.Ro }, back)
+    }
+    if (!started) { started = true; startCycle(0); const pre = FluidKit.warm > 0 ? FluidKit.warm : SIM.pre; for (let i = 0; i < pre; i++) step(DT) }
+    // music: onsets are small dabs of soap, bass a slow swell of the pull
+    const mus = musicGain()
+    bassS += ((a.bass || 0) - bassS) * Math.min(1, a.dt * 1.2)
+    if (a.onset && mus > 0 && SIM.dabs > 0 && !pour && simT - lastDab > 0.55 && swabs.length < MAXS - 1) { lastDab = simT; const [x, y] = polar(0.8); addSwab(x, y, 0.25, clamp(0.055 * mus * (0.6 + (a.level || 0)), 0, 0.14)) }
+    for (const [i, v] of padQueue.splice(0)) pad(i, v)
+    // pointers: the soapy swab under the finger
+    for (const p of ptr.update()) {
+      const x = N / 2 + (p.x * cv.width - lay.cx) / lay.Ro / RM * RC, y = N / 2 + (p.y * cv.height - lay.cy) / lay.Ro / RM * RC
+      // (the kit clears justDown for a mouse that was already hovering before the page sees it, so the press is detected here)
+      const pressed = p.down && !p.wasDown; p.wasDown = p.down
+      if (pressed && Math.hypot(x - N / 2, y - N / 2) < RC * 1.06) { p.swab = addSwab(x, y, 0.2, 1, { held: true, pre: 0.03 }) }
+      const s = p.swab; if (!s) continue
+      if (p.down) { const [nx, ny] = inDish(x, y, 0.95), k = 1 / Math.max(a.dt, 1 / 120); s.vx = clamp(s.vx * 0.6 + 0.4 * (nx - s.x) * k, -80, 80); s.vy = clamp(s.vy * 0.6 + 0.4 * (ny - s.y) * k, -80, 80); s.x = nx; s.y = ny }
+      else { s.held = false; p.swab = null }
+    }
+    // ease the dye colours toward the chosen set
+    const tgt = COLOUR_SETS[setI].k, e = Math.min(1, a.dt * 0.8)
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) K[i][j] += (tgt[i][j] - K[i][j]) * e
+    const n = steps(a.dt)
+    for (let i = 0; i < n; i++) if (simT < STOP) step(DT)   // ?stop=T freezes the dish at simulated time T (for side-by-side pictures)
+    // the picture
+    F.draw(pRefl, { uCs: dye.read.texs[0], uCb: dye.read.texs[1], uK0: K[0], uK1: K[1], uK2: K[2], uK3: K[3], uKm: [0.0035, 0.0055, 0.013], uX: SIM.X }, refl)
+    if (Q.get('dbg')) F.draw(pDbg, { uSoap: soap, uSurf: surf, uN: [N, N] }, refl)
+    F.draw(pDown, { uSrc: refl, uTexel: [0.5 / DN, 0.5 / DN] }, half); F.draw(pDown, { uSrc: half, uTexel: [1 / DN, 1 / DN] }, soft); soft.swap()
+    F.draw(pBlur, { uSrc: soft, uDir: [soft.texel[0], 0] }, soft); soft.swap(); F.draw(pBlur, { uSrc: soft, uDir: [0, soft.texel[1]] }, soft); soft.swap()
+    F.draw(pSlope, Object.assign({ uSurf: surf, uSoap: soap, uGp: SIM.gp, uGg: SIM.gg }, base), slope)
+    uRip.fill(0); ripples.forEach((r, i) => uRip.set([r.x, r.y, r.t, r.a], i * 4))
+    uLens.fill(0); lenses.forEach((l, i) => uLens.set([l.x, l.y, l.t, l.r * 1.05], i * 4))
+    uStick.fill(0); let nk = 0
+    for (const s of swabs.concat(leaving)) {
+      if (!s.stick || nk >= 2) continue
+      const gone = s.out !== undefined, lift = gone ? sstep(0, 0.45, s.out) : s.age < s.pre ? 1 - sstep(0, 1, s.age / s.pre) : 0
+      const alpha = gone ? 1 - lift * lift : s.age < s.pre ? sstep(0, 0.5, s.age / s.pre) : 1, [sx, sy] = toScene(s.x, s.y)
+      uStick.set([sx + 0.2425 * lift * 0.3, sy - 0.9701 * lift * 0.3, lift, alpha], nk * 4); nk++
+    }
+    const uPourS = [0, 0, 0, 0]
+    if (pour && pour.x !== undefined && pour.q > 0.002) {
+      // the jug is held 1.6 dish radii out from the centre, behind where the pour started
+      const [lx, ly] = toScene(pour.x, pour.y), jx = 1.6 * Math.cos(pour.jug), jy = 1.6 * Math.sin(pour.jug)
+      uPourS[0] = lx; uPourS[1] = ly; uPourS[2] = Math.atan2(jy - ly, jx - lx); uPourS[3] = Math.min(1, pour.q * 1.5)
+    }
+    F.draw(pShow, { uRefl: refl, uSoftT: soft, uSlope: slope, uBack: back, uRes: [cv.width, cv.height], uCtr: [lay.cx, lay.cy], uRo: lay.Ro, uDRes: [DN, DN], uSRes: [N, N], uT: simT, uUvS: RC / N / RM, uSheen: SIM.sheen, uRefG: SIM.refg, uSoft: SIM.soft, uExpo: SIM.expo, uGrain: 0.018, uRip, uStick, uPourS, uLens, uLensA: SIM.lens, uWinE: SIM.wine, uWinB: SIM.winb }, null)
+    F.tick()
+  })
+})()
+</script></body></html>

@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Soap Film · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Soap Film — Eco original, 2026-12-10, MIT.
+   A vertical soap film in a wire frame in front of black, lit by a white softbox, as in a macro photograph.
+
+   Physical model
+   - The film is a 2D incompressible fluid (surface-tension elasticity keeps its area fixed). Its thickness h(x, y)
+     is a scalar carried by the flow. Both the velocity and h are advected with a MacCormack scheme and a min / max
+     limiter (where the correction would overshoot it is pulled half way back to the plain semi-Lagrangian value), so
+     the fine swirls stay sharp for minutes without ringing. Pressure projection: warm-started Jacobi.
+   - Gravity: thick film is heavy, thin film is light. The force is -G (h - <h>(y)) / <h>(y), where <h>(y) is the
+     measured mean thickness of each row. Disturbed film therefore re-sorts itself into horizontal bands within a few
+     seconds, thin patches rise as plumes, and the bands carry slow internal waves. Air drag and surface viscosity
+     damp the motion, more strongly the faster it moves, so a puff makes a local swirl that dies, not turbulence.
+   - Drainage: dh/dt = -k f(y) h³ - e g(y) h (the flux of a draining film goes as h³), much faster near the top. A
+     fresh film (about 1-3 µm, colourless and pale) therefore thins quickly at first: first-order colours creep down
+     from the top over tens of seconds and black film appears after a minute or two, then grows slowly.
+   - Black film (below ~60 nm) is nearly rigid (high surface viscosity) and its edge has line tension: it moves as
+     a slab, and its edge rounds off instead of tearing into commas.
+   - Marginal regeneration: along the bottom and side borders, patches of film are pulled much thinner than their
+     surroundings at random places and times; being lighter, they rise as tendrils. Between them the bottom Plateau
+     border keeps the film next to it thick.
+   - When over a quarter of the film is black, or most of it is first order, it is dipped again: a band of fresh
+     thick film rises from the bottom. Popping it opens a hole that eats the film, then the frame is dipped again.
+     At start-up the film is shown a few minutes after its dip, already sorted into bands.
+   Rendering
+   - Two-beam thin-film interference with the half-wave phase shift: R(λ) = 4 R0 sin²(2π n h cosθt / λ), n(λ) of
+     water, integrated over 380–780 nm against the CIE 1931 colour matching functions (analytic multi-lobe fit) under
+     a 6500 K source, then XYZ → linear sRGB, 12 % desaturated (finite light size and camera). Built once in JS as a
+     lookup texture (thickness 0-4 µm × blur width; the blur rows antialias bands narrower than a pixel). Film below
+     ~60 nm snaps to black film (~9 nm), which still mirrors a dim image of the light.
+   - The film mirrors a large diffuser: bright under it, falling off to the far corner. The Plateau border thickens
+     the film steeply over the last few pixels at the wire (tight fringes, then a pale rim); the wire is a polished
+     round wire with one highlight, bent by hand; a drop of solution hangs from the bottom. Filmic tone curve on
+     luminance, faint vignette and grain. Thickness is magnified with a bicubic filter; float targets throughout.
+
+   Pads: A S D F blow from the left / right / below / above · G H big swirl (two directions) · J three small puffs ·
+   K let it settle · L thicker · ; thinner · Q pop and dip again · W dip again · E rectangle frame · R ring frame ·
+   T burst of edge plumes · Y shake. Dragging blows gently along the film. Bass sends slow swells through the
+   bands; note onsets give small puffs from the edges.
+   URL: ?music=0 (or ?quiet=1) ignores the music, ?music=0.5 halves it; ?warm=N runs N steps first; ?sim=key:value,…
+   overrides the physical constants in P. */
+const info = { try: 'A vertical soap film in a wire frame, coloured by real thin-film interference: a fresh film is pale, then drains from the top into bands of colour and black film, and sheds thin plumes from its edges. Drag to blow along the film. A S D F blow from a side, G H big swirl, J puffs, K settle, L ; thicker / thinner, Q pop and dip again, W dip again, E R rectangle / ring frame, T edge plumes, Y shake.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const canvas = document.getElementById('c')
+const padQueue = []
+const kit = VizKit.create({ slug: 'fluid-soap-film', title: 'Soap Film', info, onHit(i, vel) { padQueue.push([i, vel]) } })
+const pDrain = kit.param({ id: 'drain', label: 'Drainage speed', min: 0, max: 3, step: 0.05, value: 1 })
+const pThick = kit.param({ id: 'thick', label: 'Fresh film thickness', min: 0.5, max: 1.6, step: 0.01, value: 1 })
+const pRegen = kit.param({ id: 'regen', label: 'Edge plumes', min: 0, max: 2, step: 0.05, value: 1 })
+const pWind = kit.param({ id: 'wind', label: 'Room draught', min: 0, max: 2, step: 0.05, value: 1 })
+const pMusic = kit.param({ id: 'music', label: 'Music push', min: 0, max: 2, step: 0.05, value: 1 })
+const pLight = kit.param({ id: 'light', label: 'Light brightness', min: 0.4, max: 2, step: 0.01, value: 1 })
+
+// ?music=0 (or ?quiet=1) on the URL: the film ignores the music entirely (?music=0.5 halves its answer)
+const MUSIC_URL = FluidKit.query.get('quiet') === '1' ? 0 : Math.max(0, Math.min(2, +(FluidKit.query.get('music') ?? 1) || 0))
+// every physical constant can be overridden from the URL while tuning: ?sim=g:2.5,kd:1.5
+const P = {
+  g: 2.6,        // buoyancy of thin film against thick (frame heights / s² per unit relative thickness)
+  drag: 0.5,     // air drag + surface viscosity on the film's motion (1/s)
+  vdrag: 0.6,    // extra drag that grows with speed: strong jets die fast
+  kd: 1.2,       // drainage, flux ~ h³ (1/(µm² s)) at the top
+  dy: 8,         // drainage falls off as exp(-dy · depth below the top)
+  ev: 0.003,     // slow thinning (evaporation, 1/s at the top), falling off as exp(-de · depth)
+  de: 3,
+  feed: 2,       // the bottom Plateau border keeps the film next to it thick (1/s) ...
+  hfeed: 0.7,    // ... at this fraction of a fresh film's bottom thickness
+  ftop: 1.2, fbot: 3.4,   // a fresh film, µm at the top and at the bottom
+  age0: 240,     // the film shown at start-up was dipped this many seconds ago
+  init: 0.05,    // start-up stirring
+  bdamp: 12,     // black film is rigid: velocity damping there (1/s)
+  tens: 0.22,    // line tension: smoothing of the black-film edge
+  rthin: 0.75,   // marginal regeneration: how much thinner the pulled patches are than the local mean
+  rscale: 24,    // marginal regeneration: patch frequency
+  redge: 0.018,  // marginal regeneration: width of the border zone (frame heights)
+  fedge: 0.006,  // width of the thick zone along the bottom border
+  gust: 1,       // room draught strength
+}
+for (const kv of (FluidKit.query.get('sim') || '').split(',')) { const [k, v] = kv.split(':'); if (k in P && v !== undefined && isFinite(+v)) P[k] = +v }
+const F = FluidKit.create(canvas)
+if (F) (function () {
+  const gl = F.gl, G = FluidKit.glsl
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v
+  const rnd = (a, b) => a + (b - a) * Math.random()
+  const HF = F.float32 && F.linear32 ? 'r32f' : 'r16f'   // thickness / pressure precision (32-bit where it can be filtered)
+  const NV = 256                                          // velocity cells along the short side; thickness has twice that
+  const DT = 1 / 60
+
+  // ---------- thin-film colour lookup: u = thickness h·cosθt (0..4000 nm), v = blur row ----------
+  const LUT_N = 2048, LUT_ROWS = 8, LUT_MAX = 4000
+  function buildLut() {
+    const g = (l, m, s1, s2) => { const t = (l - m) / (l < m ? s1 : s2); return Math.exp(-0.5 * t * t) }
+    const K = [], WX = [], WY = [], WZ = []; let sx = 0, sy = 0, sz = 0
+    for (let l = 380; l <= 780; l += 1) {
+      const S = 1e15 / (Math.pow(l, 5) * (Math.exp(1.4388e7 / (l * 6500)) - 1))      // Planck, 6500 K
+      const x = 1.056 * g(l, 599.8, 37.9, 31.0) + 0.362 * g(l, 442.0, 16.0, 26.7) - 0.065 * g(l, 501.1, 20.4, 26.2)   // CIE 1931 2°, multi-lobe fit
+      const y = 0.821 * g(l, 568.8, 46.9, 40.5) + 0.286 * g(l, 530.9, 16.3, 31.1)
+      const z = 1.217 * g(l, 437.0, 11.8, 36.0) + 0.681 * g(l, 459.0, 26.0, 13.8)
+      const n = 1.3242 + 3046 / (l * l)                                              // water (Cauchy): 1.333 at 589 nm
+      K.push(2 * Math.PI * n / l); WX.push(S * x); WY.push(S * y); WZ.push(S * z); sx += S * x; sy += S * y; sz += S * z
+    }
+    const toRgb = (X, Y, Z) => [3.2406 * X - 1.5372 * Y - 0.4986 * Z, -0.9689 * X + 1.8758 * Y + 0.0415 * Z, 0.0557 * X - 0.2040 * Y + 1.0570 * Z]
+    const white = toRgb(sx / sy, 1, sz / sy)
+    const base = new Float32Array(LUT_N * 3)
+    for (let i = 0; i < LUT_N; i++) {
+      const d = i / (LUT_N - 1) * LUT_MAX; let X = 0, Y = 0, Z = 0
+      for (let k = 0; k < K.length; k++) { const s = Math.sin(K[k] * d), R = s * s; X += R * WX[k]; Y += R * WY[k]; Z += R * WZ[k] }
+      let [r, gg, b] = toRgb(X / sy, Y / sy, Z / sy); r /= white[0]; gg /= white[1]; b /= white[2]
+      // colours outside sRGB: pull towards the grey of equal luminance until the lowest channel reaches zero (keeps the hue)
+      const lum = Math.max(0, 0.2126 * r + 0.7152 * gg + 0.0722 * b), mn = Math.min(r, gg, b)
+      if (mn < 0) { const t = lum / (lum - mn); r = lum + t * (r - lum); gg = lum + t * (gg - lum); b = lum + t * (b - lum) }
+      // a camera never sees the pure two-beam colours: the light has angular size, the film a spread of angles and the
+      // sensor imperfect colour matching. Take 12 % of the saturation off.
+      r = lum + 0.88 * (r - lum); gg = lum + 0.88 * (gg - lum); b = lum + 0.88 * (b - lum)
+      base[i * 3] = r; base[i * 3 + 1] = gg; base[i * 3 + 2] = b
+    }
+    const data = new Float32Array(LUT_N * LUT_ROWS * 4), step = LUT_MAX / (LUT_N - 1)
+    for (let j = 0; j < LUT_ROWS; j++) {
+      const sig = j === 0 ? 0 : 3 * Math.pow(2, j - 1) / step, rad = Math.ceil(sig * 3)
+      const w = []; let ws = 0; for (let k = -rad; k <= rad; k++) { const v = sig > 0 ? Math.exp(-0.5 * k * k / (sig * sig)) : 1; w.push(v); ws += v }
+      for (let i = 0; i < LUT_N; i++) {
+        let r = 0, gg = 0, b = 0
+        for (let k = -rad; k <= rad; k++) { const q = clamp(i + k, 0, LUT_N - 1) * 3, v = w[k + rad]; r += v * base[q]; gg += v * base[q + 1]; b += v * base[q + 2] }
+        const o = (j * LUT_N + i) * 4; data[o] = r / ws; data[o + 1] = gg / ws; data[o + 2] = b / ws; data[o + 3] = 1
+      }
+    }
+    // (the kit clears a new target after creating it, so the data goes in afterwards; RGBA16F accepts FLOAT uploads)
+    const t = F.target(LUT_N, LUT_ROWS, { format: 'rgba16f' })
+    gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_N, LUT_ROWS, gl.RGBA, gl.FLOAT, data)
+    return t
+  }
+  const lut = buildLut()
+
+  // ---------- shaders ----------
+  // The frame: uBox = size of the simulation domain in frame heights (the short side is 1 for the ring), uShape 0 = rectangle, 1 = ring.
+  const FRAME = `uniform vec2 uBox; uniform float uShape;
+float sdFrame(vec2 uv){ vec2 p = (uv - .5) * uBox; float m = min(uBox.x, uBox.y);
+  if (uShape > .5) return .5 * m - length(p);
+  float rc = .024 * m; vec2 d = abs(p) - (.5 * uBox - rc);
+  return rc - (length(max(d, 0.)) + min(max(d.x, d.y), 0.)); }
+`
+  // MacCormack step with a min / max limiter. v = displacement over the step in uv units.
+  const MAC = `vec4 maccormack(sampler2D src, sampler2D hat, vec2 uv, vec2 v, vec2 texel){
+  vec2 back = uv - v;
+  vec4 f = texture(hat, uv), r = f + .5 * (texture(src, uv) - texture(hat, uv + v));
+  vec2 i = (floor(back / texel - .5) + .5) * texel;
+  vec4 a = texture(src, i), b = texture(src, i + vec2(texel.x, 0.)), c = texture(src, i + vec2(0., texel.y)), d = texture(src, i + texel);
+  vec4 lo = min(min(a, b), min(c, d)), hi = max(max(a, b), max(c, d));
+  return mix(.5 * (f + clamp(r, lo, hi)), r, step(lo, r) * step(r, hi)); }   // where the correction overshoots: half way back to the plain semi-Lagrangian value
+`
+  const FRESH = `uniform vec4 uFresh;   // thickness at the top, at the bottom (µm), profile power, blotchiness
+uniform vec4 uDrain;   // drainage: h³ coefficient at the top, its fall-off with depth, linear thinning at the top, its fall-off
+float freshFilm(vec2 p, float yy, float seed){ float f = uFresh.x + (uFresh.y - uFresh.x) * pow(max(1. - yy, 0.), uFresh.z);
+  return f * (1. + uFresh.w * (fbm(p * 3.5 + seed) - .47)); }
+// drainage over time t: dh/dt = -k f(y) h³ - e g(y) h, f = exp(-dy (1 - y)), g = exp(-de (1 - y)); exact for each term
+float drained(float h, float yy, float t){ float z = 1. - clamp(yy, 0., 1.);
+  return h / sqrt(1. + 2. * uDrain.x * exp(-uDrain.y * z) * t * h * h) * exp(-uDrain.z * exp(-uDrain.w * z) * t); }
+`
+  const pCopy = F.program(`uniform sampler2D uSrc; void main(){ o = texture(uSrc, vUv); }`)
+  const pInitH = F.program(G.noise + FRAME + FRESH + `uniform float uSeed, uAge;
+void main(){ vec2 p = (vUv - .5) * uBox; o = vec4(drained(freshFilm(p, vUv.y, uSeed), vUv.y, uAge)); }`)
+  const pInitV = F.program(G.noise + FRAME + `uniform float uSeed, uAmp;
+float psi(vec2 p){ return fbm(p * 1.5 + uSeed) + .35 * fbm(p * 3.7 - uSeed); }
+void main(){ vec2 p = (vUv - .5) * uBox; float e = .01;
+  vec2 v = vec2(psi(p + vec2(0., e)) - psi(p - vec2(0., e)), psi(p - vec2(e, 0.)) - psi(p + vec2(e, 0.))) / (2. * e);
+  o = vec4(v * uAmp * smoothstep(0., .08, sdFrame(vUv)), 0., 1.); }`)
+  const pAdvect = F.program(`uniform sampler2D uSrc, uVel; uniform vec2 uBox; uniform float uDt;
+void main(){ o = texture(uSrc, vUv - texture(uVel, vUv).xy * uDt / uBox); }`)
+  // velocity: MacCormack correction, then gravity sorting, jets, swell, air drag, the wall
+  const pVel = F.program(FRAME + MAC + `uniform sampler2D uVel, uHat, uH, uRow; uniform vec2 uTexel; uniform float uDt, uG, uDrag, uPx, uVDrag, uBDamp;
+uniform vec4 uSP[8]; uniform vec4 uSF[8]; uniform vec4 uSwell;
+void main(){
+  float sd = sdFrame(vUv);
+  vec2 v = maccormack(uVel, uHat, vUv, texture(uVel, vUv).xy * uDt / uBox, uTexel).xy;
+  float hh = texture(uH, vUv).r, he = texture(uRow, vec2(.5, vUv.y)).r;
+  vec2 f = vec2(0., -uG * (hh - he) / (he + .1));
+  vec2 p = (vUv - .5) * uBox;
+  for (int i = 0; i < 8; i++){ vec4 s = uSP[i]; vec2 d = p - s.xy; float w = exp(-dot(d, d) / (s.z * s.z)); f += w * (uSF[i].xy + s.w * vec2(-d.y, d.x) / s.z); }
+  f.y += uSwell.x * sin(6.2832 * (p.x * uSwell.y + uSwell.z)) + uSwell.w * sin(6.2832 * (p.x * uSwell.y * 2.3 - uSwell.z * 1.7));
+  v = (v + f * uDt) * exp(-uDrag * uDt);
+  v /= 1. + uVDrag * uDt * length(v);                 // drag that grows with speed: jets die quickly, eddies stay local
+  v *= exp(-uBDamp * uDt * smoothstep(.075, .05, hh)); // black film is nearly rigid (high surface viscosity)
+  v *= min(1., 3. / max(length(v), 1e-5));
+  v *= smoothstep(0., 1.5 * uPx, sd);
+  o = vec4(v, 0., 1.); }`)
+  const pDiv = F.program(`uniform sampler2D uVel; uniform vec2 uTexel; uniform float uPx;
+void main(){ vec2 dx = vec2(uTexel.x, 0.), dy = vec2(0., uTexel.y);
+  o = vec4((texture(uVel, vUv + dx).x - texture(uVel, vUv - dx).x + texture(uVel, vUv + dy).y - texture(uVel, vUv - dy).y) * .5 / uPx); }`)
+  const pJacobi = F.program(FRAME + `uniform sampler2D uP, uDiv; uniform vec2 uTexel; uniform float uPx;
+void main(){ vec2 dx = vec2(uTexel.x, 0.), dy = vec2(0., uTexel.y); float c = texture(uP, vUv).r;
+  float l = sdFrame(vUv - dx) > 0. ? texture(uP, vUv - dx).r : c, r = sdFrame(vUv + dx) > 0. ? texture(uP, vUv + dx).r : c;
+  float b = sdFrame(vUv - dy) > 0. ? texture(uP, vUv - dy).r : c, t = sdFrame(vUv + dy) > 0. ? texture(uP, vUv + dy).r : c;
+  o = vec4((l + r + b + t - uPx * uPx * texture(uDiv, vUv).r) * .25); }`)
+  const pGrad = F.program(FRAME + `uniform sampler2D uP, uVel; uniform vec2 uTexel; uniform float uPx;
+void main(){ vec2 dx = vec2(uTexel.x, 0.), dy = vec2(0., uTexel.y); float c = texture(uP, vUv).r, sd = sdFrame(vUv);
+  float l = sdFrame(vUv - dx) > 0. ? texture(uP, vUv - dx).r : c, r = sdFrame(vUv + dx) > 0. ? texture(uP, vUv + dx).r : c;
+  float b = sdFrame(vUv - dy) > 0. ? texture(uP, vUv - dy).r : c, t = sdFrame(vUv + dy) > 0. ? texture(uP, vUv + dy).r : c;
+  vec2 v = texture(uVel, vUv).xy - .5 / uPx * vec2(r - l, t - b);
+  o = vec4(sd > 0. ? v : vec2(0.), 0., 1.); }`)
+  // mean thickness of every row (inside the frame): the reference for the gravity force and for the borders
+  const pRow = F.program(FRAME + `uniform sampler2D uH;
+void main(){ float s = 0., w = 0.; for (int i = 0; i < 64; i++){ vec2 uv = vec2((float(i) + .5) / 64., vUv.y); float m = step(0., sdFrame(uv)); s += m * texture(uH, uv).r; w += m; } o = vec4(w > 0. ? s / w : 0.); }`)
+  const pStat = F.program(FRAME + `uniform sampler2D uH;
+void main(){ float s = 0., w = 0., k = 0.; vec2 c = floor(vUv * 8.); for (int j = 0; j < 6; j++) for (int i = 0; i < 6; i++){ vec2 uv = (c + (vec2(float(i), float(j)) + .5) / 6.) / 8.; float m = step(0., sdFrame(uv)), h = texture(uH, uv).r; s += m * h; w += m; k += m * step(h, .055); } o = vec4(s, w, k, 1.); }`)
+  // thickness: MacCormack correction, drainage, marginal regeneration, the rising band of fresh film, popping
+  const pFilm = F.program(G.noise + FRAME + MAC + FRESH + `uniform sampler2D uH, uHat, uVel, uRow; uniform vec2 uTexel; uniform float uDt, uT, uRegen, uGain, uTens, uRThin, uRScale, uREdge; uniform vec3 uFeed;
+uniform vec4 uFront;   // height of the fresh-film front (0 bottom .. 1 top), rate, seed, on
+uniform vec4 uPop;     // centre, radius of the hole, on
+void main(){
+  float h = maccormack(uH, uHat, vUv, texture(uVel, vUv).xy * uDt / uBox, uTexel).r;
+  vec2 p = (vUv - .5) * uBox; float sd = sdFrame(vUv), yy = vUv.y;
+  // line tension and a little diffusion: black-film edges round off into spots and smooth islands instead of torn
+  // commas, and the steepest steps (pinched filaments) soften by a fraction of a texel
+  float hc = texture(uH, vUv).r, hl = texture(uH, vUv - vec2(uTexel.x, 0.)).r, hr = texture(uH, vUv + vec2(uTexel.x, 0.)).r;
+  float hb = texture(uH, vUv - vec2(0., uTexel.y)).r, ht = texture(uH, vUv + vec2(0., uTexel.y)).r;
+  float lap = .25 * (hl + hr + hb + ht) - hc, gr = max(abs(hr - hl), abs(ht - hb));
+  h += lap * (uTens * smoothstep(.03, .058, hc) * smoothstep(.11, .065, hc) + .3 * smoothstep(.05, .2, gr / (hc + .05)));
+  h = drained(h, yy, uDt);   // thick film drains fast, thin film slowly; the top much faster than the bottom
+  h = h * exp(uGain * uDt) + max(uGain, 0.) * uDt * .12 * (1.15 - yy);
+  // marginal regeneration: the border pulls patches of film thin (they then rise); elsewhere it holds the local mean
+  // (the source runs along the bottom and well up the side borders, weaker towards the top)
+  float edge = exp(-max(sd, 0.) / uREdge), he = texture(uRow, vec2(.5, yy)).r;
+  float side = smoothstep(.36, .46, abs(p.x) / uBox.x), low = max(smoothstep(.42, -.2, yy - .5), side * .55 * smoothstep(.92, .6, yy));
+  vec2 q = p * uRScale; float ta = uT / 1.9, tb = ta + .5;
+  float n = smoothstep(.64, .8, vnoise(q + floor(ta) * 17.3)) * sin(3.1416 * fract(ta)) + smoothstep(.64, .8, vnoise(q + floor(tb) * 31.7 + 9.)) * sin(3.1416 * fract(tb));
+  n = min(n, 1.) * low;
+  h = mix(h, he * (1. - uRThin * n), 1. - exp(-2.2 * uRegen * edge * (.05 + n) * uDt));
+  // between the pulled patches the bottom border is a reservoir: the film next to it stays thick
+  h = mix(h, uFeed.y, (1. - exp(-uFeed.x * uDt)) * exp(-max(sd, 0.) / uFeed.z) * smoothstep(.16, .04, yy) * (1. - n));
+  if (uFront.w > .5){
+    float wav = .07 * (vnoise(vec2(p.x * 4., uT * .35 + uFront.z)) - .5) + .03 * (vnoise(vec2(p.x * 13., uT * .8)) - .5);
+    float y = yy + wav, m = smoothstep(uFront.x + .05, uFront.x - .05, y) * smoothstep(uFront.x - .42, uFront.x - .2, y);
+    h = mix(h, freshFilm(p, yy, uFront.z), m * (1. - exp(-uFront.y * uDt)));
+  }
+  if (uPop.w > .5) h *= smoothstep(uPop.z - .03, uPop.z, length(p - uPop.xy));
+  o = vec4(clamp(h, 0., 3.95)); }`)
+  // the picture
+  const pRender = F.program(G.bicubic + G.tonemap + G.noise + G.hash + `uniform sampler2D uH, uLut; uniform vec2 uHres, uC, uHalfA, uHalfB, uRes; uniform float uShapeA, uShapeB, uMorph, uExp, uWire, uT;
+// the frame in pixels; the wire was bent by hand, so its four corners are not quite equal
+float sdPx(vec2 q, vec2 hf, float shape){ float m = min(hf.x, hf.y);
+  if (shape > .5) return m - length(q);
+  float rc = m * (q.x > 0. ? (q.y > 0. ? .052 : .043) : (q.y > 0. ? .046 : .05));
+  vec2 d = abs(q) - (hf - rc); return rc - (length(max(d, 0.)) + min(max(d.x, d.y), 0.)); }
+// filmic curve on luminance only (per-channel curves add saturation); a colour still too bright for the screen
+// is pulled towards white of the same luminance
+vec3 tone(vec3 c){ float y = dot(c, vec3(.2126, .7152, .0722)); if (y <= 1e-6) return vec3(0.);
+  float t = aces(vec3(y)).x; c *= t / y; float mx = max(c.r, max(c.g, c.b));
+  if (mx > 1.) c = vec3(t) + (c - vec3(t)) * (1. - t) / max(mx - t, 1e-4); return c; }
+void main(){
+  vec2 q = gl_FragCoord.xy - uC;
+  float sd = mix(sdPx(q, uHalfA, uShapeA), sdPx(q, uHalfB, uShapeB), uMorph) + .9 * (vnoise(q * .013 + 3.1) - .5);
+  vec2 hf = mix(uHalfA, uHalfB, uMorph);
+  // the light seen in the film (a mirror): a large diffuser up and to the left. The film is lit by its reflection,
+  // brightest under the middle of the diffuser and falling off to the far (lower right) corner, which only catches
+  // the dim room. The film bows and breathes a little, which bends the reflection.
+  float asp = hf.x / hf.y;
+  vec2 bow = vec2(vnoise(q / hf.y * 1.2 + vec2(uT * .06, 0.)), vnoise(q / hf.y * 1.2 + vec2(7.7, uT * .05))) - .5;
+  vec2 sb = (q / hf.y - vec2(-.3 * asp, .25) + .07 * bow) / vec2(1.25 * asp, 1.5);
+  float L = mix(.3, 1., smoothstep(1.15, .6, length(sb)));
+  L *= .84 + .16 * exp(-3. * dot(sb, sb));
+  // film thickness in nm, magnified smoothly; the Plateau border (the meniscus where the film meets the wire) thickens
+  // it steeply over the last few pixels, which shows as a band of tight fringes and then a bright pastel rim
+  float nm = texBicubic(uH, q / (2. * uHalfA) + .5, uHres).r * 1000.;
+  nm += 3200. * exp(-max(sd - .6 * uWire, 0.) / (.55 * uWire));
+  // below about 60 nm a film is not stable: it jumps to black film, which gives the sharp black edge. Black film is
+  // still a film (about 9 nm): it reflects a dim grey-blue image of the softbox, so it never looks like a hole.
+  float eb = max(fwidth(nm) * .75, .8), d = mix(9., nm, smoothstep(-eb, eb, nm - 58.));
+  // refraction angle inside the film for a camera 3.2 frame heights away
+  vec2 pv = q / (2. * hf.y); float s2 = dot(pv, pv) / (dot(pv, pv) + 10.24);
+  d *= sqrt(1. - s2 / 1.769);
+  float sig = .45 * fwidth(d), row = sig < 3. ? sig / 3. : 1. + log2(sig / 3.);
+  vec3 col = texture(uLut, vec2(d / ${LUT_MAX}., (min(row, 7.) + .5) / 8.)).rgb * L * uExp * .75 * smoothstep(-.5, .5, sd + .5 * uWire);
+  // the wire (and the stem it hangs from): a thin polished round wire. One specular streak where it mirrors the
+  // softbox, a dark body (it mirrors the dark room) and a faint rim at grazing angles. The liquid fillet of the
+  // meniscus wets its inner edge, so the film runs on under it.
+  float top = mix(uShapeA > .5 ? min(uHalfA.x, uHalfA.y) : uHalfA.y, uShapeB > .5 ? min(uHalfB.x, uHalfB.y) : uHalfB.y, uMorph);
+  float ds = length(vec2(q.x, min(q.y - top, 0.)));
+  vec2 gn = vec2(dFdx(sd), dFdy(sd)); gn /= max(length(gn), 1e-4);
+  bool stem = ds < abs(sd);
+  float sw = stem ? q.x / uWire : sd / uWire; vec2 nw = stem ? vec2(1., 0.) : gn;
+  float dw = stem ? ds : (sd > 0. ? sd / .5 : -sd);
+  float s0 = .14 * dot(nw, vec2(-.35, .94)), cw = clamp(sw, -1., 1.), nz = sqrt(max(1. - cw * cw, 0.));
+  float spec = exp(-pow((sw - s0) / .42, 2.));
+  vec3 wire = vec3(.8, .82, .86) * (.018 + .62 * spec * (.3 + .7 * L) + .07 * pow(1. - nz, 3.)) * uExp;
+  col = mix(col, wire, smoothstep(uWire + .6, uWire - .6, dw));
+  // a drop of solution hanging from the bottom wire: a small dark lens with a bright reflection of the softbox and a
+  // faint caustic where it focuses the light behind it
+  float bx = .22 * hf.x, m = min(hf.x, hf.y);
+  float yb = -mix(uShapeA > .5 ? sqrt(max(m * m - bx * bx, 0.)) : uHalfA.y, uShapeB > .5 ? sqrt(max(m * m - bx * bx, 0.)) : uHalfB.y, uMorph);
+  float r = 2.8 * uWire; vec2 bc = vec2(bx, yb - .5 * uWire - .55 * r), bq = (q - bc) / vec2(1.04, .96);
+  float bs = length(bq) - r, bm = smoothstep(.7, -.7, min(bs, length(vec2(q.x - bx, max(abs(q.y - yb + .3 * r) - .5 * r, 0.))) - .55 * r));
+  vec2 bn = bq / r; float bz = sqrt(max(1. - dot(bn, bn), 0.));
+  float bspec = exp(-dot(bn - vec2(-.32, .42), bn - vec2(-.32, .42)) / .02), bcau = exp(-dot(bn - vec2(.08, -.62), bn - vec2(.08, -.62)) / .035);
+  vec3 drop = vec3(.8, .82, .86) * (.012 + 1.1 * bspec + .1 * bcau + .1 * pow(1. - bz, 4.)) * uExp;
+  col = mix(col, drop, bm * step(.5, uShapeA + uShapeB + 1.));
+  // photographic finish: a faint vignette and fine luminance grain
+  col *= 1. - .3 * pow(length(gl_FragCoord.xy / uRes - .5), 2.);
+  vec3 c = toSrgb(tone(col));
+  c *= 1. + .03 * (hash12(gl_FragCoord.xy + fract(uT * 7.31) * 413.) - .5);
+  o = vec4(dither(c, gl_FragCoord.xy), 1.); }`)
+
+  // ---------- state ----------
+  let S = null                 // simulation targets
+  let shape = 0, shapeNext = 0 // 0 rectangle, 1 ring
+  let T = 0, phase = 'live', popR = 0, popAt = [0, 0], emptyT = 0
+  const front = { on: false, y: 0, speed: 0.1, seed: 1, nextJet: 0 }
+  const jets = []
+  const ptrForce = { on: false, x: 0, y: 0, fx: 0, fy: 0 }
+  let nextGust = 4, gainLeft = 0, settle = 0, plumeBoost = 0, meanH = 0.5, blackF = 0, statOk = true, lastDip = 0, statAt = 0, steps = 0
+  let bassS = 0, swellPhase = 0, onsetCool = 0, musicAmp = 0
+  const stat = F.target(8, 8, { format: F.float32 ? 'rgba32f' : 'rgba16f', filter: 'nearest' })
+  const freshTop = P.ftop, freshBot = P.fbot, freshPow = 2
+  const freshMean = () => (freshTop + (freshBot - freshTop) / (freshPow + 1)) * pThick.value
+  const SP = new Float32Array(32), SF = new Float32Array(32)
+
+  // where the frame sits on the canvas: aspect of the film, half size in pixels
+  function layout(sh) {
+    const W = canvas.width, H = canvas.height, A = W / H
+    const asp = sh === 1 ? 1 : clamp(A * 0.95, 0.6, 1.55)
+    let bh = 0.78, bw = bh * asp / A
+    if (bw > 0.86) { bw = 0.86; bh = bw * A / asp }
+    return { asp, half: [bw * W / 2, bh * H / 2] }
+  }
+  const boxOf = asp => asp >= 1 ? [asp, 1] : [1, 1 / asp]     // domain size, short side = 1
+  function alloc(asp, keep) {
+    const vw = asp >= 1 ? Math.round(NV * asp / 2) * 2 : NV, vh = asp >= 1 ? NV : Math.round(NV / asp / 2) * 2
+    const old = S
+    S = { asp, box: boxOf(asp), vw, vh, hw: vw * 2, hh: vh * 2, px: 1 / NV,
+      vel: F.double(vw, vh, { format: 'rg16f' }), velHat: F.target(vw, vh, { format: 'rg16f' }), div: F.target(vw, vh, { format: 'r16f' }),
+      prs: F.double(vw, vh, { format: HF }), h: F.double(vw * 2, vh * 2, { format: HF }), hHat: F.target(vw * 2, vh * 2, { format: HF }), row: F.target(1, vh * 2, { format: HF }) }
+    if (old && keep) { F.draw(pCopy, { uSrc: old.vel }, S.vel.read); F.draw(pCopy, { uSrc: old.h }, S.h.read) }
+    if (old) for (const k of ['vel', 'velHat', 'div', 'prs', 'h', 'hHat', 'row']) F.dispose(old[k])
+  }
+  const freshU = () => [freshTop * pThick.value, freshBot * pThick.value, freshPow, 0.35]
+  // the drainage slider speeds everything up; a thicker film (slider) drains as if its liquid were more viscous
+  const drainU = () => [P.kd * pDrain.value / (pThick.value * pThick.value), P.dy, P.ev * pDrain.value, P.de]
+  function seedFilm() {
+    const fr = freshU(); fr[3] = 0.16
+    const u = { uBox: S.box, uShape: shape, uFresh: fr, uDrain: drainU(), uSeed: rnd(0, 50), uAge: P.age0 }
+    F.draw(pInitH, u, S.h.read); F.draw(pInitV, { uBox: S.box, uShape: shape, uSeed: rnd(0, 50), uAmp: P.init }, S.vel.read)
+    F.clear(S.prs.read); F.clear(S.prs.write); meanH = freshMean(); lastDip = T
+  }
+
+  // ---------- things that push the film ----------
+  // a jet: a gaussian patch of force (acceleration, frame heights / s²) that swells and dies over its life
+  function jet(x, y, fx, fy, r, life, torque) { if (jets.length < 24) jets.push({ x, y, fx, fy, r, life, age: 0, tq: torque || 0 }) }
+  // blow from a side (0 left, 1 right, 2 below, 3 above), a little off the middle
+  function blow(side, power, r) {
+    const hx = S.box[0] / 2, hy = S.box[1] / 2, s = rnd(-0.6, 0.6), a = 3.4 * power, w = rnd(-0.25, 0.25)
+    let x, y, fx, fy
+    if (side === 0) { x = -hx * 0.82; y = s * hy; fx = a; fy = a * w } else if (side === 1) { x = hx * 0.82; y = s * hy; fx = -a; fy = a * w }
+    else if (side === 2) { x = s * hx; y = -hy * 0.82; fx = a * w; fy = a } else { x = s * hx; y = hy * 0.82; fx = a * w; fy = -a }
+    if (shape === 1) { const l = Math.hypot(x, y); if (l > 0.4) { x *= 0.4 / l; y *= 0.4 / l } }
+    jet(x, y, fx, fy, r || 0.075, 0.65)
+  }
+  function swirl(dir, power) { jet(rnd(-0.08, 0.08) * S.box[0], rnd(-0.08, 0.08) * S.box[1], 0, 0, 0.3 * Math.min(S.box[0], S.box[1]), 1.3, dir * 2.6 * power) }
+  function startDip(speed) { front.on = true; front.y = -0.08; front.speed = speed; front.seed = rnd(0, 60); front.nextJet = T; lastDip = T }
+  function pop() { if (phase !== 'live') return; phase = 'pop'; popR = 0; popAt = [rnd(-0.3, 0.3) * S.box[0], rnd(-0.1, 0.35) * S.box[1]]; front.on = false; jets.length = 0 }
+  function pad(i, vel) {
+    const v = 0.6 + 0.6 * vel
+    if (i < 4) blow(i, v)
+    else if (i === 4) swirl(-1, v)
+    else if (i === 5) swirl(1, v)
+    else if (i === 6) for (let k = 0; k < 3; k++) blow(Math.floor(rnd(0, 4)), 0.55 * v, 0.05)
+    else if (i === 7) settle = 2.5
+    else if (i === 8) gainLeft = clamp(gainLeft + Math.log(1.3), -1, 1)
+    else if (i === 9) gainLeft = clamp(gainLeft - Math.log(1.3), -1, 1)
+    else if (i === 10) pop()
+    else if (i === 11) { if (phase === 'live') startDip(0.3) }
+    else if (i === 12 || i === 13) { shapeNext = i - 12; if (shapeNext !== shape) pop() }
+    else if (i === 14) plumeBoost = 3
+    else if (i === 15) for (let k = 0; k < 6; k++) blow(k % 4, rnd(0.5, 0.9) * v, rnd(0.05, 0.09))
+  }
+
+  // ---------- one simulation step ----------
+  function step(dt) {
+    T += dt; steps++
+    if (phase === 'pop') { popR += dt * 7; if (popR > 2.8) { phase = 'empty'; emptyT = 0 } }
+    else if (phase === 'empty') {
+      emptyT += dt
+      if (emptyT > 0.8) { if (shapeNext !== shape) { shape = shapeNext; alloc(layout(shape).asp, false) } F.clear(S.vel.read); F.clear(S.prs.read); startDip(0.5); phase = 'live' }
+    }
+    if (front.on) {
+      front.y += front.speed * dt
+      if (front.y > 1.5) { front.on = false; if (!statOk) meanH = freshMean() }
+      else if (T > front.nextJet && front.y < 1.05) {   // the rising liquid drags the film up unevenly
+        front.nextJet = T + rnd(0.12, 0.3) * 0.3 / front.speed
+        const yy = (clamp(front.y - 0.1, 0.02, 0.95) - 0.5) * S.box[1]
+        jet(rnd(-0.45, 0.45) * S.box[0], yy, rnd(-1, 1) * 2.4, rnd(0.8, 3.2) * (0.6 + front.speed), rnd(0.04, 0.09), 0.5)
+      }
+    }
+    if (phase === 'live' && T > nextGust) {   // the room is never perfectly still
+      const w = pWind.value * P.gust
+      if (w > 0.02) { blow(Math.random() < 0.7 ? Math.floor(rnd(0, 2)) : Math.floor(rnd(2, 4)), rnd(0.15, 0.35) * Math.sqrt(w), rnd(0.06, 0.1)); if (Math.random() < 0.25) swirl(Math.random() < 0.5 ? -1 : 1, 0.15 * w) }
+      nextGust = T + rnd(6, 14) / Math.max(0.3, w)
+    }
+    // drained (over a quarter of it black, or most of it in the first order): dip it again. Without a float read-back, after seven minutes
+    if (phase === 'live' && !front.on && T - lastDip > 60 && (statOk ? blackF > 0.28 || meanH < 0.11 * freshMean() : T - lastDip > 420)) startDip(0.085)
+    settle = Math.max(0, settle - dt); plumeBoost = Math.max(0, plumeBoost - dt)
+    const gstep = clamp(gainLeft, -0.4 * dt, 0.4 * dt); gainLeft -= gstep
+
+    SP.fill(0); SF.fill(0); let n = 0
+    for (let i = jets.length - 1; i >= 0; i--) {
+      const j = jets[i]; j.age += dt
+      if (j.age >= j.life) { jets.splice(i, 1); continue }
+      if (n < 7) { const e = Math.sin(Math.PI * j.age / j.life); SP.set([j.x, j.y, j.r, j.tq * e], n * 4); SF.set([j.fx * e, j.fy * e, 0, 0], n * 4); n++ }
+    }
+    for (let i = n; i < 8; i++) SP[i * 4 + 2] = 1
+    if (ptrForce.on) { SP.set([ptrForce.x, ptrForce.y, 0.06, 0], 28); SF.set([ptrForce.fx, ptrForce.fy, 0, 0], 28) }
+
+    const sim = { uBox: S.box, uShape: shape, uDt: dt, uPx: S.px }
+    F.draw(pRow, { ...sim, uH: S.h }, S.row)
+    F.draw(pAdvect, { ...sim, uSrc: S.vel, uVel: S.vel }, S.velHat)
+    F.draw(pVel, { ...sim, uVel: S.vel, uHat: S.velHat, uH: S.h, uRow: S.row, uTexel: S.vel.texel, uG: phase === 'live' ? P.g : 0, uDrag: phase === 'live' ? P.drag + 2.5 * Math.min(1, settle) : 12, uVDrag: P.vdrag, uBDamp: P.bdamp,
+      uSP: SP, uSF: SF, uSwell: [Math.min(0.06, musicAmp * 0.12), 0.8 / S.box[0] * 1.3, swellPhase, Math.min(0.025, musicAmp * 0.05)] }, S.vel); S.vel.swap()
+    F.draw(pDiv, { uVel: S.vel, uTexel: S.vel.texel, uPx: S.px }, S.div)
+    for (let i = 0; i < 24; i++) { F.draw(pJacobi, { ...sim, uP: S.prs, uDiv: S.div, uTexel: S.prs.texel }, S.prs); S.prs.swap() }
+    F.draw(pGrad, { ...sim, uP: S.prs, uVel: S.vel, uTexel: S.vel.texel }, S.vel); S.vel.swap()
+    F.draw(pAdvect, { ...sim, uSrc: S.h, uVel: S.vel }, S.hHat)
+    F.draw(pFilm, { ...sim, uH: S.h, uHat: S.hHat, uVel: S.vel, uRow: S.row, uTexel: S.h.texel, uT: T, uDrain: drainU(), uTens: P.tens, uRThin: P.rthin, uRScale: P.rscale, uFeed: [P.feed, P.hfeed * freshBot * pThick.value, P.fedge], uREdge: P.redge, uRegen: pRegen.value * (1 + 2.5 * Math.min(1, plumeBoost)), uGain: gstep / dt,
+      uFresh: freshU(), uFront: [front.y, 30 * front.speed, front.seed, front.on ? 1 : 0], uPop: [popAt[0], popAt[1], popR, phase === 'pop' || phase === 'empty' ? 1 : 0] }, S.h); S.h.swap()
+    meanH *= Math.exp(-0.003 * pDrain.value * dt)   // (a rough model, replaced by the measurement where float read-back works)
+    if (statOk && steps - statAt >= 45) {   // measure the real mean thickness now and then (a tiny read-back)
+      statAt = steps
+      try {
+        F.draw(pStat, { uBox: S.box, uShape: shape, uH: S.h }, stat)
+        const px = F.read(stat); let s = 0, w = 0, k = 0
+        for (let i = 0; i < 64; i++) { s += px[i * 4]; w += px[i * 4 + 1]; k += px[i * 4 + 2] }
+        if (w > 0 && isFinite(s)) { meanH = s / w; blackF = k / w }
+        else if (isFinite(s)) statOk = false   // no float read-back on this device: keep the modelled estimate
+        else if (!isFinite(s)) { seedFilm(); phase = 'live'; front.on = false }   // last resort: never show a broken film
+      } catch (_) { statOk = false }
+    }
+  }
+
+  // ---------- start ----------
+  F.fit(1.5)
+  alloc(layout(shape).asp, false); seedFilm()
+  blow(Math.random() < 0.5 ? 0 : 1, 0.3, 0.09)                 // a breath of air: the rest of the film is still sorted in bands
+  for (let i = 0, n = Math.max(FluidKit.warm, 100); i < n; i++) step(DT)
+  window.__soap = { get mean() { return +meanH.toFixed(3) }, get black() { return +blackF.toFixed(3) }, get t() { return T }, get phase() { return phase + (front.on ? '+dip' : '') }, get size() { return S.hw + 'x' + S.hh } }
+
+  const ptr = F.pointers(), stepper = FluidKit.stepper(60, 3)
+  kit.loop(a => {
+    F.fit(1.5); F.tick()
+    const lay = layout(shape)
+    if (Math.abs(lay.asp - S.asp) > 0.03 && phase === 'live') alloc(lay.asp, true)
+    while (padQueue.length) { const [i, v] = padQueue.shift(); pad(i, v) }
+    // the finger: blowing along the film where it moves
+    const C = [canvas.width / 2, canvas.height * 0.47]
+    ptrForce.on = false
+    for (const p of ptr.update()) {
+      if (!p.down) continue
+      const x = (p.x * canvas.width - C[0]) / (2 * lay.half[0]) * S.box[0], y = (p.y * canvas.height - C[1]) / (2 * lay.half[1]) * S.box[1]
+      const vx = p.dx * canvas.width / (2 * lay.half[0]) * S.box[0] / Math.max(a.dt, 0.008), vy = p.dy * canvas.height / (2 * lay.half[1]) * S.box[1] / Math.max(a.dt, 0.008)
+      ptrForce.on = true; ptrForce.x = x; ptrForce.y = y; ptrForce.fx = clamp(vx * 5, -8, 8); ptrForce.fy = clamp(vy * 5, -8, 8)
+    }
+    // music: bass = slow swells through the bands, onsets = small jets from the edges
+    const mus = pMusic.value * MUSIC_URL
+    bassS += (a.bass - bassS) * Math.min(1, a.dt * 2.5); musicAmp = mus * bassS
+    swellPhase += a.dt * (0.05 + 0.25 * bassS)
+    onsetCool -= a.dt
+    if (a.onset && onsetCool <= 0 && mus > 0.02 && phase === 'live') { onsetCool = 0.45; blow(Math.floor(rnd(0, 4)), (0.06 + 0.1 * a.level) * mus, rnd(0.03, 0.04)) }
+    const n = stepper(a.dt); for (let i = 0; i < n; i++) step(DT)
+    const layA = layout(shape), layB = layout(shapeNext)   // (the shape may have changed inside a step)
+    const morph = phase === 'empty' && shapeNext !== shape ? clamp(emptyT / 0.75, 0, 1) : 0, ms = morph * morph * (3 - 2 * morph)
+    F.draw(pRender, { uH: S.h, uLut: lut, uHres: [S.hw, S.hh], uC: C, uHalfA: layA.half, uHalfB: layB.half, uShapeA: shape, uShapeB: shapeNext, uMorph: ms,
+      uExp: pLight.value, uWire: Math.max(1.6, 0.0048 * Math.min(canvas.width, canvas.height)), uRes: [canvas.width, canvas.height], uT: T }, null)
+  })
+})()
+</script></body></html>

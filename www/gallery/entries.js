@@ -525,6 +525,27 @@ window.GALLERY_ENTRIES = [
   "thumb": ""
  },
  {
+  "slug": "fluid-fire",
+  "name": "Campfire",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A campfire at night as a real combustion simulation: fuel vapour, oxygen, heat, soot and rising hot air, with sparks and flickering light on the ground. Drag a finger through the flames to part them; A pokes it, S throws a log on, D F are wind gusts, G H J change the fuel (wood / driftwood green-blue / alcohol blue), K L bigger / smaller, ; douses it with water (it steams and smoulders a while before it catches again).",
+  "tags": [
+   "fluid",
+   "fire",
+   "combustion",
+   "simulation",
+   "campfire",
+   "night",
+   "sparks"
+  ],
+  "added": "2026-12-10",
+  "thumb": ""
+ },
+ {
   "slug": "cave-crystals",
   "name": "Cave Crystals",
   "category": "original",
@@ -1178,6 +1199,27 @@ window.GALLERY_ENTRIES = [
   "thumb": ""
  },
  {
+  "slug": "fluid-gas-giant",
+  "name": "Gas Giant",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A giant planet whose cloud bands are a real vorticity simulation: jets, curling festoons and a great oval storm that swallows smaller ones. A S D F spawn storms, G H kick the jets or shake, J K L ; change planet, Q W spin, E globe or close-up, R sun angle, T moon, Y new weather; drag to turn the globe, press and hold to wind up a vortex.",
+  "tags": [
+   "fluid",
+   "planet",
+   "jupiter",
+   "vorticity",
+   "space",
+   "simulation",
+   "calm"
+  ],
+  "added": "2026-12-10",
+  "thumb": ""
+ },
+ {
   "slug": "gate-pulse-grid",
   "name": "Gate Pulse Grid",
   "category": "original",
@@ -1510,6 +1552,48 @@ window.GALLERY_ENTRIES = [
   "thumb": ""
  },
  {
+  "slug": "fluid-incense-smoke",
+  "name": "Incense Smoke",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A stick of incense in a dark studio: the smoke rises as a thin smooth ribbon, then wavers, folds into silky sheets and curls away. Drag a finger through it like a hand. A puff, S D a breath from the left / right, F G H one / two / three sticks, J K L light colours, T swap the light side.",
+  "tags": [
+   "fluid",
+   "smoke",
+   "incense",
+   "simulation",
+   "particles",
+   "calm",
+   "webgl2"
+  ],
+  "added": "2026-12-10",
+  "thumb": ""
+ },
+ {
+  "slug": "fluid-ink-drop",
+  "name": "Ink in Water",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "Ink drops sink through a tank of still water as real buoyant flow: vortex rings that buckle and shed hanging threads, thin veils, and a layer that pools on the floor while the water slowly takes on a tint. A S D, F G H, J K L drop the three inks left / centre / right, ; is a big three-colour drop, Q W draw a stirring rod through the water, E changes the ink set, R rains small drops, T is a twin drop, Y clears the tank slowly; drag to stir and leave a little ink.",
+  "tags": [
+   "fluid",
+   "ink",
+   "water",
+   "simulation",
+   "buoyancy",
+   "calm",
+   "webgl2"
+  ],
+  "added": "2026-12-10",
+  "thumb": ""
+ },
+ {
   "slug": "ink-marbling",
   "name": "Ink Marbling",
   "category": "original",
@@ -1765,6 +1849,26 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "thumb": ""
+ },
+ {
+  "slug": "fluid-lava-lamp",
+  "name": "Lava Lamp",
+  "category": "original",
+  "origin": "Eco original (lava lamp: Edward Craven Walker, 1963)",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A real two-liquid simulation in a glass bottle: warm wax bulges out of the pool, rises, parks under the cap, cools and sinks; blobs merge and necks snap by themselves. A S D F colours, G H J K launch a blob, L ; stir, Q shake, W chill, E heat surge, R calm, T lamp off / on, Y surprise colours. Drag to push the liquid, hold to warm the wax.",
+  "tags": [
+   "fluid",
+   "lava-lamp",
+   "two-phase",
+   "simulation",
+   "calm",
+   "webgl2"
+  ],
+  "added": "2026-12-10",
   "thumb": ""
  },
  {
@@ -2024,6 +2128,27 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "thumb": ""
+ },
+ {
+  "slug": "fluid-milk-and-soap",
+  "name": "Milk and Soap",
+  "category": "original",
+  "origin": "Eco original (the classroom milk, food colouring and dish soap experiment)",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "The classroom experiment as a real surface-tension simulation: soap touches a dish of milk and the food colours burst away, leaving white milk behind, then keep rolling into marbled threads; now and then fresh milk is poured in. A S D F add a drop of each colour, G H J K L touch the soapy swab at five places, ; lays a line of drops, Q a cluster, W pours fresh milk, E R T Y change the colour set. Your finger is the swab: touch or drag it through the milk.",
+  "tags": [
+   "fluid",
+   "marangoni",
+   "surface-tension",
+   "milk",
+   "simulation",
+   "calm",
+   "webgl2"
+  ],
+  "added": "2026-12-10",
   "thumb": ""
  },
  {
@@ -2499,6 +2624,27 @@ window.GALLERY_ENTRIES = [
   "thumb": ""
  },
  {
+  "slug": "fluid-rheoscopic",
+  "name": "Pearl Swirl",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "Pearl-swirl (rheoscopic) liquid in a thin glass tank heated from below: mushroom plumes rise and roll, and tiny reflective flakes line up with the flow, so it reads as soft liquid silver with fine dark threads along every shear layer. Drag to stir (a brisk drag leaves a wake and a vortex pair); A S stir clockwise / counter-clockwise, D F paddle sweep, G H more / less heat, J flip the light, K calm, L ; Q W colours (blue pearl, violet-gold, copper, graphite silver), E vortex pair, R hot spot, T S-stir, Y turning light.",
+  "tags": [
+   "fluid",
+   "rheoscopic",
+   "convection",
+   "pearl",
+   "simulation",
+   "calm",
+   "webgl2"
+  ],
+  "added": "2026-12-10",
+  "thumb": ""
+ },
+ {
   "slug": "phoenix-rising",
   "name": "Phoenix Rising",
   "category": "original",
@@ -2697,6 +2843,28 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "thumb": ""
+ },
+ {
+  "slug": "fluid-rain-glass",
+  "name": "Rain on Glass",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A window at night in the rain, simulated as real water: beads merge, heavy ones let go and run down as teardrops eating the beads in their way, and every drop holds a tiny upside-down city with its lights. A S lighter / heavier rain, D F gust, G wipe, H J K L scenes, ; lightning, Q freeze / thaw, W cloudburst, E fat drop, R knock, T breathe on the glass, Y new lights; drag a finger to wipe a clear stripe through the fog.",
+  "tags": [
+   "fluid",
+   "rain",
+   "droplets",
+   "thin film",
+   "refraction",
+   "bokeh",
+   "night",
+   "calm"
+  ],
+  "added": "2026-12-10",
   "thumb": ""
  },
  {
@@ -2939,6 +3107,26 @@ window.GALLERY_ENTRIES = [
   "thumb": ""
  },
  {
+  "slug": "fluid-soap-film",
+  "name": "Soap Film",
+  "category": "original",
+  "origin": "Eco original (thin-film interference on a draining vertical soap film)",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A vertical soap film in a wire frame, coloured by real thin-film interference: a fresh film is pale, then drains from the top into bands of colour and black film, and sheds thin plumes from its edges. Drag to blow along the film; pads blow from each side, swirl it, make it thicker or thinner, pop it and dip it again, or swap the rectangle for a ring.",
+  "tags": [
+   "fluid",
+   "soap film",
+   "interference",
+   "iridescent",
+   "simulation",
+   "calm"
+  ],
+  "added": "2026-12-10",
+  "thumb": ""
+ },
+ {
   "slug": "song-portrait",
   "name": "Song Portrait",
   "category": "original",
@@ -3149,6 +3337,28 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "thumb": ""
+ },
+ {
+  "slug": "fluid-pool-caustics",
+  "name": "Sunlit Pool",
+  "category": "original",
+  "origin": "Eco original",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "A sunny swimming pool seen from above: real ripples on the water, and the dancing light on the tiles is focused by those same ripples. Drag a finger through the water for a wake; A S D F G H drop, J splash, K rain, L wind gust, ; calm, Q W E noon / golden hour / night with pool lights, R T swells, Y two drops.",
+  "tags": [
+   "fluid",
+   "water",
+   "caustics",
+   "pool",
+   "waves",
+   "simulation",
+   "webgl2",
+   "calm"
+  ],
+  "added": "2026-12-10",
   "thumb": ""
  },
  {
@@ -3444,6 +3654,26 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "thumb": ""
+ },
+ {
+  "slug": "fluid-wave-bottle",
+  "name": "Wave Bottle",
+  "category": "original",
+  "origin": "Eco original (after the liquid wave machine desk toy)",
+  "author": "Eco",
+  "license": "MIT",
+  "sellable": "yes",
+  "try": "An \"ocean in a bottle\" wave machine: real two-liquid physics in a rocking acrylic tank, so the wave rolls, climbs the end wall and breaks into droplets by itself. Drag to tilt the tank; A S tilt, D shake, F calm, G H J K colours, L slow motion, ; flip it over, Q W steep tilt, E storm, R rocking off.",
+  "tags": [
+   "fluid",
+   "simulation",
+   "two-phase",
+   "wave",
+   "calm",
+   "desk-toy"
+  ],
+  "added": "2026-12-10",
   "thumb": ""
  },
  {

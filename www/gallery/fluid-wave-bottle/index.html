@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wave Bottle · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Wave Bottle — Eco original, 2026-12-10, MIT.
+   The desk toy "ocean in a bottle": a sealed clear tank on a pivot, half heavy dyed water, half clear oil.
+   A real two-liquid simulation in the tank's own frame (2D side view), not a drawn wave:
+   - incompressible flow on a staggered (MAC) grid: MacCormack advection with a limiter, viscosity (the oil is the
+     thicker liquid), no-slip walls, and an exact pressure projection (one warm-started multigrid V-cycle per step);
+   - the two liquids are a conservative phase field c (1 = water, 0 = oil): carried by the flow, kept sharp by a
+     compression flux along the true unit normal of the interface (zero flux through the walls), with a small volume
+     trim, so sheets thin, pinch into droplets and merge again by themselves; the glass slightly prefers the oil;
+   - gravity is a vector that turns as the tank tilts and acts on the heavy liquid only (Boussinesq); it is added at
+     the cell faces together with surface tension (curvature × the face difference of c, the curvature averaged over
+     the neighbouring faces so a noisy one-cell value cannot crinkle a calm surface), so a resting layer or a round
+     droplet is balanced exactly by the pressure and does not creep. Gravity and surface tension are scaled for a
+     tank about 30 cm long (water under mineral oil), and a gentle uniform drag stands in for the friction of the
+     front and back panes of a thin tank: a slosh crosses the tank in about two and a half seconds and after a
+     big tilt the surface looks calm again in roughly ten to fifteen.
+   The tank rocks by itself on an irregular schedule; "flip" rolls it over about its long axis, so the heavy liquid
+   ends up on top and falls through the oil (Rayleigh–Taylor fingers), then the blobs gather and re-layer.
+   Drawn as a product photo: the room seen through both liquids (magnified, bent at the interface and in every
+   droplet), Beer–Lambert colour by liquid thickness, nearly even through the constant depth of the tank; the
+   interface seen edge-on as a thin dark meniscus line with a hair of total internal reflection on the oil side
+   where the water's surface faces up, and from slightly above as a grazing mirror band; small drops as little
+   lenses. Clear acrylic with thin side panes and thick end caps, edge light along the polished edges, a cradle with
+   two clips, and the tank's soft shadow on the desk and the wall, tinted by the light that came through the
+   liquids. Portrait screens keep the toy's real long shape and show more of the room and the desk's front edge.
+   Pads: A S tilt left / right · D quick shake · F level and calm · G H J K colour sets · L slow motion ·
+   ; flip upside down · Q W steep tilt · E a storm of fast rocking · R rocking off / on · T surprise colours ·
+   Y swap the two colours. Drag: tilt the tank by hand (it holds for a few seconds, then rocks on). A phone's
+   own tilt drives it too. Music: each beat gives the water (not the tank) a tiny sideways bump, scaled by the
+   bass; with rocking off (R) nothing moves at all, and ?quiet=1 (or ?music=0) switches the music response off.
+   Tuning from the URL: ?sim=g:0.02,sigma:0.25 … (every key of SIM below); for repeatable pictures ?seed=7
+   (rocking schedule), ?script=600:9 (press pad 9 at step 600), ?stop=5000 (freeze at step 5000), ?warm=N. */
+const info = { try: 'An "ocean in a bottle" wave machine: real two-liquid physics in a rocking glass tank, so the wave rolls, climbs the end wall and breaks into droplets by itself. Drag to tilt the tank; A S tilt, D shake, F calm, G H J K colours, L slow motion, ; flip it over, Q W steep tilt, E storm, R rocking off.', origin: 'Eco original (after the liquid wave machine desk toy)', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const DEG = Math.PI / 180, MAXT = 24 * DEG
+// transmission of each liquid through the full depth of the tank (water = the heavy one), and the water's own glow colour
+const THEMES = [
+  { w: [0.020, 0.150, 0.700], o: [0.950, 0.935, 0.850], s: [0.05, 0.30, 1.00] },   // deep blue under clear oil
+  { w: [0.990, 0.330, 0.030], o: [0.560, 0.330, 0.900], s: [1.00, 0.45, 0.08] },   // sunset orange under violet
+  { w: [0.040, 0.560, 0.200], o: [0.990, 0.800, 0.300], s: [0.10, 0.90, 0.30] },   // green under gold
+  { w: [0.880, 0.050, 0.300], o: [0.820, 0.930, 0.960], s: [1.00, 0.12, 0.40] }    // rose under pale smoke
+]
+const SIM = { rate: 240, g: 0.016, sigma: 0.3, viscW: 0.012, viscO: 0.12, drag: 0.9992, M: 0.15, eps: 0.9, trim: 0.15, mac: 1, vmax: 2.5, cycles: 1, pre: 1, post: 2, coarse: 10, band: 0.06, refr: 0.22, sheet: 0.028, wet: 0.5, slip: 0, beat: 0.12, ks: 1 }
+for (const kv of (FluidKit.query.get('sim') || '').split(',')) { const [k, v] = kv.split(':'); if (k in SIM && isFinite(+v)) SIM[k] = +v }
+window.__waveSim = SIM
+// ?script=600:9,1800:2 presses pad 9 at simulation step 600, pad 2 at step 1800 (for repeatable test shots)
+const STOP = +FluidKit.query.get('stop') || 0
+let seed = (+FluidKit.query.get('seed') || Date.now()) >>> 0
+const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+const SCRIPT = (FluidKit.query.get('script') || '').split(',').map(x => x.split(':').map(Number)).filter(x => x.length === 2 && isFinite(x[0]) && isFinite(x[1]))
+
+let theme = 0, swapped = false, slow = false, autoOn = true
+let theta = 9 * DEG, om = 0, target = 9 * DEG, autoT = 2.5, side = 1, userHold = 0, hand = false
+let roll = 0, rollTarget = 0, shakeT = 0, calm = 0, storm = 0, simClock = 0, timeScale = 1, beatDir = 1, bassSm = 0, kick = 0
+// ?quiet=1 (or ?music=0): the music does nothing at all, for stills and captures
+const MUSIC = FluidKit.query.get('quiet') === '1' || FluidKit.query.get('music') === '0' ? 0 : 1
+const kit = VizKit.create({ slug: 'fluid-wave-bottle', title: 'Wave Bottle', info,
+  onHit(i, v) { onPad(i, v) },
+  // a beat is a tiny sideways bump of the desk felt by the water only (the tank itself does not twitch);
+  // with rocking off (R) the toy stays still
+  onBeat() { beatDir = -beatDir; if (!hand && autoOn) kick = beatDir * Math.min(1, bassSm) * MUSIC } })
+function onPad(i, v) {
+    if (i === 0 || i === 1) { target = (i === 0 ? 1 : -1) * (9 + 5 * v) * DEG; side = i === 0 ? 1 : -1; userHold = 5 }
+    else if (i === 2) shakeT = 0.9
+    else if (i === 3) { target = 0; userHold = 9; calm = 2.5; storm = 0 }
+    else if (i < 8) { theme = i - 4; swapped = false }
+    else if (i === 8) slow = !slow
+    else if (i === 9) rollTarget += Math.PI
+    else if (i === 10 || i === 11) { target = (i === 10 ? 1 : -1) * MAXT; side = i === 10 ? 1 : -1; userHold = 4 }
+    else if (i === 12) { storm = 7; userHold = 0; autoT = 0 }
+    else if (i === 13) { autoOn = !autoOn; if (!autoOn) target = 0 }
+    else if (i === 14) { theme = 4; swapped = false; randomTheme() }
+    else swapped = !swapped
+}
+const pSpeed = kit.param({ id: 'speed', label: 'Speed', min: 0.3, max: 2, step: 0.05, value: 1 })
+const pRock = kit.param({ id: 'rock', label: 'Rocking', min: 0, max: 1.6, step: 0.05, value: 1 })
+const pVisc = kit.param({ id: 'visc', label: 'Liquid thickness', min: 0.2, max: 4, step: 0.05, value: 1 })
+const pTension = kit.param({ id: 'tension', label: 'Droplet roundness', min: 0.2, max: 1.6, step: 0.05, value: 1 })
+const pFill = kit.param({ id: 'fill', label: 'Amount of heavy liquid', min: 0.25, max: 0.75, step: 0.01, value: 0.5 })
+const pZoom = kit.param({ id: 'zoom', label: 'Zoom', min: 0.7, max: 1.6, step: 0.02, value: 1 })
+
+function randomTheme() {
+  const hue = h => { const f = n => { const k = (n + h * 6) % 6; return 1 - Math.max(0, Math.min(k, 4 - k, 1)) }; return [f(5), f(3), f(1)] }
+  const h = Math.random(), a = hue(h), b = hue((h + 0.33 + 0.34 * Math.random()) % 1)
+  THEMES[4] = { w: a.map(x => 0.03 + 0.9 * x * x), o: b.map(x => 0.62 + 0.36 * x), s: a.map(x => 0.08 + 0.9 * x) }
+}
+randomTheme()
+
+const canvas = document.getElementById('c'), F = FluidKit.create(canvas), G = FluidKit.glsl
+const TW = 0.028, TWE = 3 * TW, G0 = 0.036, DESK = -0.52   // side panes, end caps (3x thicker), gap under the tank
+// u lives on the right face of a cell, v on its top face (texel i,j holds both). X is in cells; walls are the texture's edges.
+// Along a wall the flow is held back: SLIP 0 = no-slip (the value mirrored behind the wall is the opposite one), 1 = free slip.
+const HELP = `
+const float SLIP = ${SIM.slip.toFixed(3)};
+float wallF(float d){ return clamp(SLIP + (1. - SLIP) * 2. * d, 2. * SLIP - 1., 1.); }
+float U(sampler2D t, vec2 X, vec2 n){ return texture(t, (X - vec2(.5, 0.)) / n).r * clamp(X.x, 0., 1.) * wallF(X.y) * wallF(n.y - X.y); }
+float W(sampler2D t, vec2 X, vec2 n){ return texture(t, (X - vec2(0., .5)) / n).g * clamp(X.y, 0., 1.) * wallF(X.x) * wallF(n.x - X.x); }
+`
+const MG = `uniform sampler2D uP, uB;
+float P(ivec2 c, ivec2 m){ return texelFetch(uP, clamp(c, ivec2(0), m), 0).r; }
+float lap(ivec2 c, ivec2 m){ return P(c + ivec2(1, 0), m) + P(c - ivec2(1, 0), m) + P(c + ivec2(0, 1), m) + P(c - ivec2(0, 1), m) - 4. * P(c, m); }
+`
+let P = null
+function programs() {
+  P = {
+    init: F.program(`uniform vec2 uN; uniform float uFill;
+void main(){ vec2 X = vUv * uN; float y0 = uFill * uN.y + 2.5 * sin(X.x * .05) + 1.5 * sin(X.x * .13 + 1.);
+  o = vec4(1. / (1. + exp((X.y - y0) / .9)), 0., 0., 1.); }`),
+    // 1. carry the phase field with the flow (midpoint back-trace)
+    advC: F.program(HELP + `uniform sampler2D uS, uV; uniform vec2 uN;
+void main(){ vec2 X = vUv * uN;
+  vec2 v1 = vec2(U(uV, X, uN), W(uV, X, uN)); vec2 Xm = X - .5 * v1;
+  vec2 v2 = vec2(U(uV, Xm, uN), W(uV, Xm, uN));
+  vec2 Xb = clamp(X - v2, vec2(.5), uN - .5);
+  o = vec4(texture(uS, Xb / uN).r, 0., 0., 1.); }`),
+    // 2. interface normal (Sobel) and gradient size; the clamped edge makes the liquids meet the glass at a right angle
+    nrm: F.program(`uniform sampler2D uS; uniform float uWet;
+float Cg(ivec2 p, ivec2 m){ ivec2 q = clamp(p, ivec2(0), m); float c = texelFetch(uS, q, 0).r; return p == q ? c : c - uWet * c * (1. - c); }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uS, 0) - 1;
+  #define C(x, y) Cg(ij + ivec2(x, y), m)
+  float a = C(-1, 1), b = C(0, 1), c = C(1, 1), e = C(-1, 0), f = C(1, 0), g = C(-1, -1), h = C(0, -1), i = C(1, -1);
+  vec2 gr = vec2(c + 2. * f + i - a - 2. * e - g, a + 2. * b + c - g - 2. * h - i) / 8.;
+  float len = length(gr);
+  o = vec4(gr / max(len, 1e-5), len, 1.); }`),
+    // 3. keep the interface sharp: conservative compression along the unit normal, no flux through the walls
+    sharp: F.program(`uniform sampler2D uS, uNm; uniform float uM, uEps, uVolFix;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uS, 0) - 1;
+  float c = texelFetch(uS, ij, 0).r; vec4 n0 = texelFetch(uNm, ij, 0); vec2 f0 = c * (1. - c) * n0.xy;
+  float l = c, r = c, b = c, t = c, fl = -f0.x, fr = -f0.x, fb = -f0.y, ft = -f0.y;
+  if (ij.x > 0) { l = texelFetch(uS, ij - ivec2(1, 0), 0).r; fl = l * (1. - l) * texelFetch(uNm, ij - ivec2(1, 0), 0).x; }
+  if (ij.x < m.x) { r = texelFetch(uS, ij + ivec2(1, 0), 0).r; fr = r * (1. - r) * texelFetch(uNm, ij + ivec2(1, 0), 0).x; }
+  if (ij.y > 0) { b = texelFetch(uS, ij - ivec2(0, 1), 0).r; fb = b * (1. - b) * texelFetch(uNm, ij - ivec2(0, 1), 0).y; }
+  if (ij.y < m.y) { t = texelFetch(uS, ij + ivec2(0, 1), 0).r; ft = t * (1. - t) * texelFetch(uNm, ij + ivec2(0, 1), 0).y; }
+  float flux = .5 * (fr - fl + ft - fb);
+  o = vec4(clamp(c + uM * (uEps * (l + r + b + t - 4. * c) - flux) + uVolFix * n0.z, 0., 1.), 0., 0., 1.); }`),
+    // 4. curvature of the interface (× a weight that is 1 on the interface and 0 away from it)
+    curv: F.program(`uniform sampler2D uNm;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uNm, 0) - 1; vec4 n0 = texelFetch(uNm, ij, 0);
+  float nl = ij.x > 0 ? texelFetch(uNm, ij - ivec2(1, 0), 0).x : -n0.x, nr = ij.x < m.x ? texelFetch(uNm, ij + ivec2(1, 0), 0).x : -n0.x;
+  float nb = ij.y > 0 ? texelFetch(uNm, ij - ivec2(0, 1), 0).y : -n0.y, nt = ij.y < m.y ? texelFetch(uNm, ij + ivec2(0, 1), 0).y : -n0.y;
+  float w = smoothstep(.01, .06, n0.z), k = clamp(-.5 * (nr - nl + nt - nb), -.7, .7);
+  o = vec4(k * w, w, 0., 1.); }`),
+    // 5a. velocity carried by itself, first guess
+    velA: F.program(HELP + `uniform sampler2D uV; uniform vec2 uN;
+void main(){ vec2 X = vUv * uN, Xu = X + vec2(.5, 0.), Xv = X + vec2(0., .5); vec2 own = texture(uV, vUv).rg;
+  vec2 au = vec2(own.r, W(uV, Xu, uN)), av = vec2(U(uV, Xv, uN), own.g);
+  o = vec4(U(uV, clamp(Xu - au, vec2(0.), uN), uN), W(uV, clamp(Xv - av, vec2(0.), uN), uN), 0., 1.); }`),
+    // 5b. MacCormack correction with a limiter, then viscosity, gravity on the heavy liquid, surface tension, walls
+    velB: F.program(HELP + `uniform sampler2D uV, uH, uS, uK; uniform vec2 uN, uG; uniform float uSigma, uViscW, uViscO, uDamp, uVmax, uMac, uKs;
+vec2 Kf(vec2 Y, vec2 n){ return texture(uK, Y / n).rg; }
+vec2 Ks(vec2 Y, vec2 n){ return Kf(Y, n) + uKs * .5 * (Kf(Y + vec2(1., 0.), n) + Kf(Y - vec2(1., 0.), n) + Kf(Y + vec2(0., 1.), n) + Kf(Y - vec2(0., 1.), n)); }
+float lim(sampler2D t, int ch, vec2 I, float val, float hat){ ivec2 b = ivec2(floor(I)), m = textureSize(t, 0) - 1;
+  float a0 = texelFetch(t, clamp(b, ivec2(0), m), 0)[ch], a1 = texelFetch(t, clamp(b + ivec2(1, 0), ivec2(0), m), 0)[ch], a2 = texelFetch(t, clamp(b + ivec2(0, 1), ivec2(0), m), 0)[ch], a3 = texelFetch(t, clamp(b + ivec2(1, 1), ivec2(0), m), 0)[ch];
+  return clamp(val, min(min(min(a0, a1), min(a2, a3)), hat), max(max(max(a0, a1), max(a2, a3)), hat)); }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uV, 0) - 1;
+  vec2 X = vUv * uN, Xu = X + vec2(.5, 0.), Xv = X + vec2(0., .5); vec2 own = texture(uV, vUv).rg, hat = texture(uH, vUv).rg;
+  vec2 au = vec2(own.r, W(uV, Xu, uN)), av = vec2(U(uV, Xv, uN), own.g);
+  float u = hat.r + .5 * uMac * (own.r - U(uH, clamp(Xu + au, vec2(0.), uN), uN));
+  float v = hat.g + .5 * uMac * (own.g - W(uH, clamp(Xv + av, vec2(0.), uN), uN));
+  u = lim(uV, 0, Xu - au - vec2(1., .5), u, hat.r); v = lim(uV, 1, Xv - av - vec2(.5, 1.), v, hat.g);
+  float c0 = texelFetch(uS, ij, 0).r, cr = texelFetch(uS, min(ij + ivec2(1, 0), m), 0).r, ct = texelFetch(uS, min(ij + ivec2(0, 1), m), 0).r;
+  float cu = .5 * (c0 + cr), cv = .5 * (c0 + ct);
+  vec2 ex = vec2(1., 0.), ey = vec2(0., 1.);
+  u += mix(uViscO, uViscW, cu) * (U(uV, Xu + ex, uN) + U(uV, Xu - ex, uN) + U(uV, Xu + ey, uN) + U(uV, Xu - ey, uN) - 4. * own.r);
+  v += mix(uViscO, uViscW, cv) * (W(uV, Xv + ex, uN) + W(uV, Xv - ex, uN) + W(uV, Xv + ey, uN) + W(uV, Xv - ey, uN) - 4. * own.g);
+  // curvature at the face, averaged (weighted by how much interface each sample holds) over the neighbouring faces:
+  // a noisy one-cell curvature drives kinks and V-notches into a calm surface
+  vec2 ku = Ks(X + vec2(.5, 0.), uN), kv = Ks(X + vec2(0., .5), uN); float kw = .05 * (1. + 2. * uKs);
+  u += uG.x * (cu - .5) + uSigma * ku.r / max(ku.g, kw) * (cr - c0);
+  v += uG.y * (cv - .5) + uSigma * kv.r / max(kv.g, kw) * (ct - c0);
+  u = clamp(u * uDamp, -uVmax, uVmax); v = clamp(v * uDamp, -uVmax, uVmax);
+  if (ij.x == m.x) u = 0.; if (ij.y == m.y) v = 0.;
+  o = vec4(u, v, 0., 1.); }`),
+    // 6. divergence
+    div: F.program(`uniform sampler2D uV;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); vec2 c = texelFetch(uV, ij, 0).rg;
+  float uL = ij.x > 0 ? texelFetch(uV, ij - ivec2(1, 0), 0).r : 0., vB = ij.y > 0 ? texelFetch(uV, ij - ivec2(0, 1), 0).g : 0.;
+  o = vec4(c.r - uL + c.g - vB, 0., 0., 1.); }`),
+    // 7. pressure: multigrid for sum(p_neighbour - p) = b with solid walls (a missing neighbour is the cell itself)
+    smooth: F.program(MG + `uniform float uZero;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uP, 0) - 1; float b = texelFetch(uB, ij, 0).r;
+  if (uZero > .5) { o = vec4(-.2 * b, 0., 0., 1.); return; }
+  o = vec4(P(ij, m) + .2 * (lap(ij, m) - b), 0., 0., 1.); }`),
+    restrict: F.program(MG + `float res(ivec2 c, ivec2 m){ return texelFetch(uB, c, 0).r - lap(c, m); }
+void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2, m = textureSize(uP, 0) - 1;
+  o = vec4(res(c, m) + res(c + ivec2(1, 0), m) + res(c + ivec2(0, 1), m) + res(c + ivec2(1, 1), m), 0., 0., 1.); }`),
+    prolong: F.program(`uniform sampler2D uP, uC;
+float C(ivec2 c, ivec2 m){ return texelFetch(uC, clamp(c, ivec2(0), m), 0).r; }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uC, 0) - 1, c = ij >> 1;
+  ivec2 s = ivec2((ij.x & 1) == 1 ? 1 : -1, (ij.y & 1) == 1 ? 1 : -1);
+  float e = .5625 * C(c, m) + .1875 * (C(c + ivec2(s.x, 0), m) + C(c + ivec2(0, s.y), m)) + .0625 * C(c + s, m);
+  o = vec4(texelFetch(uP, ij, 0).r + e, 0., 0., 1.); }`),
+    // 8. make the flow incompressible; nothing passes the walls
+    proj: F.program(`uniform sampler2D uV, uP;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uV, 0) - 1; vec2 v = texelFetch(uV, ij, 0).rg; float p = texelFetch(uP, ij, 0).r;
+  float u = ij.x < m.x ? v.r - (texelFetch(uP, ij + ivec2(1, 0), 0).r - p) : 0.;
+  float w = ij.y < m.y ? v.g - (texelFetch(uP, ij + ivec2(0, 1), 0).r - p) : 0.;
+  o = vec4(u, w, 0., 1.); }`),
+    // exact 4×4 block mean (for the volume check)
+    down4: F.program(`uniform sampler2D uSrc; uniform vec2 uTx;
+void main(){ o = vec4(.25 * (texture(uSrc, vUv + uTx * vec2(-1., -1.)).r + texture(uSrc, vUv + uTx * vec2(1., -1.)).r + texture(uSrc, vUv + uTx * vec2(-1., 1.)).r + texture(uSrc, vUv + uTx * vec2(1., 1.)).r), 0., 0., 1.); }`),
+    blur: F.program(`uniform sampler2D uSrc; uniform vec2 uDir;
+void main(){ const float W[5] = float[5](.227027, .1945946, .1216216, .054054, .016216); vec4 acc = vec4(0.);
+  for (int i = -4; i <= 4; i++) acc += texture(uSrc, vUv + uDir * float(i)) * W[i < 0 ? -i : i];
+  o = acc; }`),
+    // blurred water amount + the curvature of its level lines (smooth: taken from an already blurred field)
+    lapB: F.program(`uniform sampler2D uSrc; uniform vec2 uTx;
+vec2 nrm(vec2 uv){ vec2 g = vec2(texture(uSrc, uv + vec2(uTx.x, 0.)).r - texture(uSrc, uv - vec2(uTx.x, 0.)).r, texture(uSrc, uv + vec2(0., uTx.y)).r - texture(uSrc, uv - vec2(0., uTx.y)).r); return g / max(length(g), 2e-3); }
+void main(){ float c = texture(uSrc, vUv).r;
+  float dv = nrm(vUv + vec2(uTx.x, 0.)).x - nrm(vUv - vec2(uTx.x, 0.)).x + nrm(vUv + vec2(0., uTx.y)).y - nrm(vUv - vec2(0., uTx.y)).y;
+  o = vec4(c, .25 * dv, 0., 1.); }`),
+    // light coming down through the liquids: how much water is above each point, and (for a point in the water) the
+    // curvature of the interface where its light came in: a trough focuses the light, a crest spreads it
+    light: F.program(`uniform sampler2D uB1, uBL, uB3; uniform vec2 uN, uL;
+void main(){ vec2 X = vUv * uN; float tau = 0., band = 0., s = 0., ds = 1., bp = texture(uB1, vUv).r; bool done = bp < .5;
+  for (int k = 0; k < 16; k++) { float s1 = s + ds; vec2 Y = X + uL * s1;
+    if (Y.x < 0. || Y.y < 0. || Y.x > uN.x || Y.y > uN.y) break;
+    float b = s1 < 6. ? texture(uB1, Y / uN).r : s1 < 26. ? texture(uBL, Y / uN).r : texture(uB3, Y / uN).r;
+    tau += .5 * (b + bp) * ds;
+    if (!done && b < .5) { float sx = s + ds * (bp - .5) / max(bp - b, 1e-4); vec2 Z = (X + uL * sx) / uN, e = 6. / uN;
+      float g3 = length(vec2(texture(uB3, Z + vec2(e.x, 0.)).r - texture(uB3, Z - vec2(e.x, 0.)).r, texture(uB3, Z + vec2(0., e.y)).r - texture(uB3, Z - vec2(0., e.y)).r)) / 12.;
+      band = texture(uBL, Z).g * min(sx, 50.) * smoothstep(.008, .02, g3); done = true; }   // only a broad, simple surface makes bands
+    bp = b; s = s1; ds = max(1., s * .4); }
+  o = vec4(tau / uN.y, band, 0., 1.); }`),
+    scene: F.program(G.noise + G.bicubic + `
+const float TW = ${TW.toFixed(4)}, TWE = ${TWE.toFixed(4)}, G0 = ${G0.toFixed(4)}, RAIL = .60, DBACK = .27;
+const vec2 LDIR = vec2(-.423, .906); const vec3 HVEC = vec3(-.25, .42, .872);
+uniform vec2 uPivot, uHalf, uN, uUp; uniform float uScale, uTh, uCr, uDesk, uFront, uShake, uCell, uBand, uRefr, uSheet;
+uniform sampler2D uS, uB1, uB2, uB3, uLt; uniform vec3 uLw, uLo, uScW;
+vec2 rot(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
+float sdBox(vec2 p, vec2 b){ vec2 d = abs(p) - b; return length(max(d, 0.)) + min(max(d.x, d.y), 0.); }
+float sdRBox(vec2 p, vec2 b, float r){ return sdBox(p, b - r) - r; }
+float CY0(){ return G0 + TW + uHalf.y; }
+// light that passes the tank at world point W: 1 outside it; inside, what the glass and the liquids let through
+// (the liquids' own colours, by how much water the light crosses there), soft at the edges
+vec3 through(vec2 W, float soft){
+  vec2 ql = rot(W - vec2(uShake, 0.), -uTh) - vec2(0., CY0()); ql.y /= uCr;
+  float d = sdRBox(ql, uHalf + vec2(TWE, TW), .03), a = smoothstep(soft, -soft, d);
+  float bw = texture(uB3, clamp(ql / (2. * uHalf) + .5, vec2(0.), vec2(1.))).r;
+  vec3 tr = exp(mix(uLo, uLw, bw)) * .86;
+  return mix(vec3(1.), tr, a);
+}
+// the room behind, out of focus: a two-tone plaster wall with a rail, window light falling across it
+vec3 wallCol(vec2 P){
+  float h = smoothstep(-.03, .03, P.y - RAIL);
+  vec3 c = mix(vec3(.50, .475, .45), vec3(.78, .76, .72), h);
+  c *= 1. + .16 * exp(-pow((P.y - RAIL - .02) / .014, 2.)) - .14 * exp(-pow((P.y - RAIL + .028) / .02, 2.));
+  c *= 1. + .05 * (vnoise(P * 2.3 + 7.) - .5) + .02 * (vnoise(P * 9. + 3.) - .5);   // soft plaster mottling
+  float s = P.x + .45 * P.y, win = smoothstep(-1.75, -1.45, s) * smoothstep(.62, .18, s);
+  win *= 1. - .5 * smoothstep(.07, .02, abs(s + .62));
+  return c * (.64 + .52 * win);
+}
+vec3 room(vec2 P){
+  vec3 c = wallCol(P);
+  // the window light that reaches the wall has gone through the tank first: a soft, tinted shadow down and to the right
+  c *= .62 + .38 * through(P + vec2(-.30, .34), .24);
+  float dy = uDesk + DBACK - P.y;
+  if (dy > -.02) {
+    float t = clamp(dy / .9, 0., 1.);
+    // wood seen in perspective: the grain closes up toward the back; out of the focus plane (the stand) it blurs away
+    float z = 70. / (dy + 1.), foc = exp(-pow((dy - DBACK) / .45, 2.));
+    vec3 wood = vec3(.56, .47, .37) * (.72 + .32 * t) * (1. + foc * (.12 * vnoise(vec2(P.x * 3.5 / (dy + 1.) + 3., z)) - .06));
+    wood = mix(wood, wallCol(vec2(P.x, 2. * (uDesk + DBACK) - P.y + .2)), .20 * pow(1. - t, 3.));
+    vec2 sq = (P - vec2(.10, uDesk + .03)) / vec2(.66, .06); wood *= 1. - .55 * exp(-dot(sq, sq));
+    wood *= 1. - .6 * exp(-pow((P.y - uDesk) / .012, 2.)) * smoothstep(.62, .50, abs(P.x - .02));
+    // the tank's shadow laid back on the desk (seen foreshortened): light through the water arrives coloured
+    vec2 Cw = rot(vec2(0., CY0()), uTh), tq = (P - vec2(Cw.x + .30, uDesk + .14)) / vec2(.98, .085);
+    wood *= .42 + .58 * through(Cw + vec2(tq.x * (uHalf.x + TWE), tq.y * (uHalf.y + TW)), .32);
+    c = mix(c, wood, smoothstep(-.012, .012, dy));
+    // the desk's rounded front edge close to the camera (out of focus), and the dim room below it
+    float e = uFront - P.y;
+    vec3 lip = vec3(.46, .38, .30) * (.62 + .55 * exp(-pow(e / .03, 2.))), below = vec3(.15, .14, .13) * (1. - .35 * smoothstep(.1, .8, e));
+    c = mix(c, mix(lip, below, smoothstep(.06, .12, e)), smoothstep(-.03, .03, e));
+  }
+  return c;
+}
+vec3 liquid(vec2 q, vec2 P, vec2 Cw, float px, float sg){
+  vec2 uv = clamp(q / (2. * uHalf) + .5, vec2(0.), vec2(1.));
+  float c = texBicubic(uS, uv, uN).r, b2 = texture(uB2, uv).r, b3 = texture(uB3, uv).r;
+  vec2 e = 1.25 / uN, e2 = 3. / uN;
+  vec2 g1 = vec2(texture(uB1, uv + vec2(e.x, 0.)).r - texture(uB1, uv - vec2(e.x, 0.)).r, texture(uB1, uv + vec2(0., e.y)).r - texture(uB1, uv - vec2(0., e.y)).r) / 2.5;
+  vec2 g2 = vec2(texture(uB2, uv + vec2(e2.x, 0.)).r - texture(uB2, uv - vec2(e2.x, 0.)).r, texture(uB2, uv + vec2(0., e2.y)).r - texture(uB2, uv - vec2(0., e2.y)).r) / 6.;
+  float w = clamp(.17 * px / uCell, .03, .3), m = smoothstep(.5 - w, .5 + w, c);
+  // how much of the line of sight is water: full in the body of it, less in a thin sheet, a droplet or near the rim
+  float fw = .62 + .38 * smoothstep(.45, .95, .5 * (b2 + b3)), fo = .05 * smoothstep(.10, .5, b2), f = mix(fo, fw, m);
+  vec2 lt = texture(uLt, uv).rg; float tau = lt.r, band = clamp(lt.g * uBand, -.22, .35);
+  vec2 gw = rot(vec2(g1.x, g1.y * sg), uTh), gw2 = rot(vec2(g2.x, g2.y * sg), uTh);
+  vec3 bg = room(Cw + (P - Cw) * mix(.95, .92, f) - (gw * 1.2 + gw2 * 2.5) * uRefr);
+  // seen from the side through a tank of constant depth the dyed water is nearly one even colour: only a slight
+  // deepening with depth (less of the light from above reaches it) and a faint swell under the wave troughs
+  vec3 col = bg * exp(uLw * f * (.9 + .25 * tau) + uLo * (1. - f)) * (1. + .30 * band * f);
+  col += uScW * f * (.06 + .16 * exp(-3. * tau));
+  // the tank's floor seen from a little above: its far edge shows as a faint line a bit up from the near one
+  float fl = (q - uUp * uSheet).y + uHalf.y;
+  col *= 1. - .10 * smoothstep(px, -px, fl) * step(1e-4, uSheet); col += vec3(.05) * exp(-pow(fl / (1.3 * px), 2.)) * step(1e-4, uSheet);
+  // the interface seen from a little above: behind its near line the camera looks down on the top of the water, and
+  // from inside the oil that grazing view is a mirror (total internal reflection) of the bright room above
+  vec2 uvS = clamp((q - uUp * uSheet) / (2. * uHalf) + .5, vec2(0.), vec2(1.));
+  float sS = texture(uS, uvS).r, sB = texture(uB1, uvS).r, bulk = smoothstep(.40, .66, texture(uB3, uvS).r) * step(1e-4, uSheet);
+  vec2 e3 = 6. / uN; vec2 g3 = vec2(texture(uB3, uv + vec2(e3.x, 0.)).r - texture(uB3, uv - vec2(e3.x, 0.)).r, texture(uB3, uv + vec2(0., e3.y)).r - texture(uB3, uv - vec2(0., e3.y)).r) / 12.;
+  bulk *= smoothstep(.006, .016, length(g3)) * smoothstep(.05, .012, tau);   // only over a broad, open surface: not in a churned mix, not in a pocket with water above it
+  float sheet = (1. - m) * smoothstep(.5 - w, .5 + w, sS) * bulk;
+  vec3 mir = wallCol(vec2(P.x * .9, P.y + .30)) * exp(uLo) * (.74 + .22 * smoothstep(.5, .95, sB)) + uScW * .10;
+  col = mix(col, mir, (.55 + .25 * smoothstep(.3, .9, sS)) * sheet);   // grazing reflection, strongest toward the far edge
+  col *= 1. - .30 * smoothstep(.2, .5, sS) * smoothstep(.8, .5, sS) * (1. - m) * bulk;   // the far edge of that surface: a thin darker line
+  // the interface is a surface at right angles to the glass, seen edge-on: where it meets the front pane the meniscus
+  // bends the light away, so it shows as a thin dark line of constant width (about a pixel), never as a raised bevel.
+  // Seen from inside the (optically denser) oil at a grazing angle the top of the water reflects totally, so a
+  // hair-thin bright line sits on the oil side, only where the surface faces up.
+  float gm = length(g1), onI = smoothstep(.01, .035, gm);
+  float dpx = (c - .5) / max(gm, 1e-3) * uCell / px;                 // signed distance to the interface in pixels (+ water)
+  float up = smoothstep(.25, .8, -gw.y / max(gm, 1e-4));             // the water's surface normal points up in the room
+  vec3 sky = wallCol(vec2(P.x * .9, P.y + .45)) * exp(uLo) * 1.05;
+  col = mix(col, sky, .55 * exp(-pow((dpx + 1.5) / .75, 2.)) * up * onI);
+  col *= 1. - .42 * exp(-pow(dpx / .85, 2.)) * onI;
+  // a small drop is a little lens: magnifies a brighter patch of the room in its middle
+  float drop = m * smoothstep(.55, .25, b2);
+  col *= 1. + .16 * drop * smoothstep(.0, 2.5, dpx);
+  return col;
+}
+// the stand: a slab on the desk and a post up to the pivot
+vec4 stand(vec2 P, float px){
+  float dB = sdRBox(P - vec2(0., uDesk + .036), vec2(.50, .036), .012);
+  vec3 bc = vec3(.035, .036, .04) + vec3(.20) * exp(-pow((P.y - uDesk - .068) / .006, 2.)) + vec3(.03) * smoothstep(-.5, .5, -P.x);
+  float aB = smoothstep(px * .7, -px * .7, dB);
+  float pt = clamp((P.y - uDesk - .07) / (-.07 - uDesk), 0., 1.), hw = mix(.085, .036, pt), sv = P.x / hw;
+  float dP = max(abs(P.x) - hw, max(uDesk + .068 - P.y, P.y - .01));
+  vec3 pc = vec3(.10, .105, .11) * (.45 + 1.7 * exp(-pow((sv + .4) / .3, 2.)) + .5 * exp(-pow((sv - .72) / .15, 2.)));
+  pc *= .55 + .45 * smoothstep(.0, .16, -P.y);   // the tank shades the top of the post
+  float aP = smoothstep(px * .7, -px * .7, dP);
+  return vec4(mix(bc, pc, aP), max(aB, aP));
+}
+void main(){
+  float px = 1. / uScale; vec2 P = (gl_FragCoord.xy - uPivot) * px;
+  vec3 col = room(P);
+  // the stand, and its dim reflection in the desk's finish
+  vec4 st = stand(P, px), sr = stand(vec2(P.x, 2. * uDesk - P.y), px * 3.);
+  col = mix(col, col * .62 + sr.rgb * .25, sr.a * .55 * smoothstep(.0, .012, uDesk - P.y) * exp(-(uDesk - P.y) * 5.));
+  col = mix(col, st.rgb, st.a);
+  // the tank, turned about the pivot (and squashed while it rolls over)
+  vec2 Pt = P - vec2(uShake, 0.), L = rot(Pt, -uTh), q = L - vec2(0., CY0()); q.y /= uCr;
+  float sg = uCr < 0. ? -1. : 1.;
+  float dO = sdRBox(q, uHalf + vec2(TWE, TW), .03);
+  if (dO < px) {
+    float dI = sdRBox(q, uHalf, .010);
+    vec2 Cw = rot(vec2(0., CY0()), uTh) + vec2(uShake, 0.);
+    vec2 dd = abs(q) - uHalf, nq = dd.x > dd.y ? vec2(sign(q.x), 0.) : vec2(0., sign(q.y)), nW = rot(vec2(nq.x, nq.y * sg), uTh);
+    // acrylic walls: thin side panes, thick end caps (a solid block seen edge-on: it bends the room more and is greener)
+    float cap = step(dd.y, dd.x), th = mix(TW, TWE, cap), tE = clamp(-dO / th, 0., 1.);
+    vec3 g = room(Cw + (P - Cw) * mix(.86, .78, cap) - nW * mix(.03, .07, cap)) * mix(vec3(.78, .86, .84), vec3(.66, .80, .77), cap);
+    float face = .25 + .75 * smoothstep(-.3, .9, dot(nW, LDIR));
+    // light caught inside the acrylic runs along it and leaks out at the polished outer edge: a bright, faintly cyan line
+    g += vec3(.92, 1., .98) * (.85 * exp(-pow(-dO / (1.6 * px + .004), 2.)) * face + mix(.10, .025, cap) * exp(-pow((tE - .55) / .2, 2.)));
+    g += vec3(.85, 1., .95) * .22 * cap * exp(-pow((tE - .93) / .05, 2.)) * face;   // and at the cap's inner face
+    g *= 1. - .40 * exp(-pow((tE - 1.) / mix(.22, .10, cap), 2.));
+    vec3 tc = g;
+    if (dI < px) { vec3 lq = liquid(q, P, Cw, px, sg); lq *= 1. - .22 * smoothstep(.022, 0., -dI); tc = mix(g, lq, smoothstep(px * .7, -px * .7, dI)); }
+    // the window behind the camera reflected in the front pane: one soft, broad, faint patch that slides as the tank turns
+    float s1 = q.x * .55 + q.y - uTh * .9;
+    float streak = .022 * smoothstep(-.10, .12, s1) * smoothstep(.62, .30, s1);
+    tc += vec3(.95, .97, 1.) * streak * (.6 + .4 * smoothstep(-uHalf.y, uHalf.y, q.y));
+    col = mix(col, tc, smoothstep(px * .7, -px * .7, dO));
+  }
+  // the tank's lid seen from a little above
+  if (uSheet > 1e-4) {
+    float dT = sdRBox(q - uUp * (uSheet * 1.25), uHalf + vec2(TWE, TW), .03), aT = smoothstep(px * .7, -px * .7, dT) * smoothstep(-px * .7, px * .7, dO);
+    if (aT > 0.) { vec3 tcol = col * vec3(.84, .90, .88) + vec3(.10, .105, .11) + vec3(.30) * exp(-pow(dT / (1.5 * px), 2.)); col = mix(col, tcol, aT); }
+  }
+  // the cradle under the tank, two clips gripping the tank's lower edge (each with a small soft shadow on the glass),
+  // and the pivot pin
+  float dC = sdRBox(L - vec2(0., G0 * .5), vec2(.60, G0 * .5 + .003), .006);
+  col = mix(col, vec3(.05, .052, .056) + vec3(.16) * exp(-pow((L.y - G0 + .004) / .005, 2.)), smoothstep(px * .7, -px * .7, dC));
+  for (int k = 0; k < 2; k++) {
+    vec2 Lc = L - vec2(k == 0 ? -.56 : .56, G0 + .030);
+    float dK = sdRBox(Lc, vec2(.030, .040), .007), dS = sdRBox(Lc - rot(vec2(.006, -.008), -uTh), vec2(.030, .040), .007);
+    col *= 1. - .35 * smoothstep(.016, -.004, dS) * step(0., dK);
+    vec3 kc = vec3(.06, .062, .066) * (1. + .8 * smoothstep(.02, -.03, Lc.x + Lc.y)) + vec3(.22) * exp(-pow((Lc.y - .036) / .004, 2.));
+    col = mix(col, kc, smoothstep(px * .7, -px * .7, dK));
+  }
+  float rp = length(Pt);
+  vec3 pin = vec3(.30, .31, .33) * (.55 + .9 * smoothstep(.03, -.03, dot(Pt, vec2(.7, -.7)))) * (1. - .7 * smoothstep(.014, .010, rp));
+  col = mix(col, pin, smoothstep(px * .7, -px * .7, rp - .034));
+  o = vec4(col, 1.);
+}`),
+    bright: F.program(`uniform sampler2D uSrc; uniform vec2 uTx;
+void main(){ vec3 c = .25 * (texture(uSrc, vUv + uTx * vec2(-1., -1.)).rgb + texture(uSrc, vUv + uTx * vec2(1., -1.)).rgb + texture(uSrc, vUv + uTx * vec2(-1., 1.)).rgb + texture(uSrc, vUv + uTx * vec2(1., 1.)).rgb);
+  float l = dot(c, vec3(.2126, .7152, .0722)); o = vec4(c * smoothstep(.85, 1.8, l), 1.); }`),
+    final: F.program(G.tonemap + G.hash + `uniform sampler2D uScene, uBa, uBb; uniform float uT;
+void main(){ vec3 c = texture(uScene, vUv).rgb + .35 * texture(uBa, vUv).rgb + .45 * texture(uBb, vUv).rgb;
+  vec2 q = vUv - .5; c *= 1. - .62 * dot(q, q);
+  c *= 1. + .028 * (hash12(gl_FragCoord.xy + fract(uT * 7.13) * 311.) - .5);   // a little sensor grain
+  o = vec4(dither(toSrgb(aces(c * 1.02)), gl_FragCoord.xy), 1.); }`)
+  }
+}
+
+// ---- state ----
+let NX = 0, NY = 0, S, V, Vh, Nm, K, M4, levels = [], B1a, B1, B2a, B2, B3a, B3, BL, Lt, LtA, scene, q1a, q1, q2a, q2
+let volFix = 0
+const stats = { vol: 0, target: 0, steps: 0, theta: 0, grid: '' }
+window.__wave = stats
+function build(nx, ny) {
+  for (const t of [S, V, Vh, Nm, K, M4, B1a, B1, B2a, B2, B3a, B3, BL, Lt, LtA]) F.dispose(t)
+  for (const l of levels) { F.dispose(l.p); F.dispose(l.b) }
+  NX = nx; NY = ny; stats.grid = nx + 'x' + ny
+  // 32-bit floats where the GPU can filter them: in 16 bits the small per-step changes of the phase field round away
+  const hi = F.float32 && F.linear32
+  S = F.double(nx, ny, { format: hi ? 'r32f' : 'r16f' }); V = F.double(nx, ny, { format: hi ? 'rg32f' : 'rg16f' }); Vh = F.target(nx, ny, { format: hi ? 'rg32f' : 'rg16f' })
+  Nm = F.target(nx, ny, { format: 'rgba16f', filter: 'nearest' }); K = F.target(nx, ny, { format: 'rg16f' }); M4 = F.target(nx / 4, ny / 4, { format: 'r32f', filter: 'nearest' })
+  levels = []
+  for (let w = nx, h = ny; ; w >>= 1, h >>= 1) {
+    levels.push({ w, h, p: F.double(w, h, { format: 'r32f', filter: 'nearest' }), b: F.target(w, h, { format: 'r32f', filter: 'nearest' }) })
+    if (Math.min(w, h) <= 12 || (w & 1) || (h & 1)) break
+  }
+  B1a = F.target(nx, ny, { format: 'r16f' }); B1 = F.target(nx, ny, { format: 'r16f' })
+  B2a = F.target(nx / 2, ny / 2, { format: 'r16f' }); B2 = F.target(nx / 2, ny / 2, { format: 'r16f' })
+  B3a = F.target(nx / 4, ny / 4, { format: 'r16f' }); B3 = F.target(nx / 4, ny / 4, { format: 'r16f' })
+  BL = F.target(nx / 2, ny / 2, { format: 'rg16f' }); Lt = F.target(nx / 2, ny / 2, { format: 'rg16f' }); LtA = F.target(nx / 2, ny / 2, { format: 'rg16f' })
+  F.draw(P.init, { uN: [nx, ny], uFill: pFill.value }, S.write); S.swap()
+  volFix = 0
+}
+function step(gx, gy, damp) {
+  const N = [NX, NY]
+  F.draw(P.advC, { uS: S, uV: V, uN: N }, S.write); S.swap()
+  F.draw(P.nrm, { uS: S, uWet: SIM.wet }, Nm)
+  F.draw(P.sharp, { uS: S, uNm: Nm, uM: SIM.M, uEps: SIM.eps, uVolFix: volFix }, S.write); S.swap()
+  F.draw(P.curv, { uNm: Nm }, K)
+  F.draw(P.velA, { uV: V, uN: N }, Vh)
+  F.draw(P.velB, { uV: V, uH: Vh, uS: S, uK: K, uN: N, uG: [gx, gy], uSigma: SIM.sigma * pTension.value, uViscW: Math.min(0.2, SIM.viscW * pVisc.value), uViscO: Math.min(0.2, SIM.viscO * pVisc.value), uDamp: damp, uVmax: SIM.vmax, uMac: SIM.mac, uKs: SIM.ks }, V.write); V.swap()
+  F.draw(P.div, { uV: V }, levels[0].b)
+  const last = levels.length - 1
+  const smooth = (l, n, zero) => { for (let i = 0; i < n; i++) { F.draw(P.smooth, { uP: l.p, uB: l.b, uZero: zero && i === 0 ? 1 : 0 }, l.p.write); l.p.swap() } }
+  for (let c = 0; c < SIM.cycles; c++) {
+    for (let l = 0; l < last; l++) { smooth(levels[l], SIM.pre, l > 0); F.draw(P.restrict, { uP: levels[l].p, uB: levels[l].b }, levels[l + 1].b) }
+    smooth(levels[last], SIM.coarse, true)
+    for (let l = last - 1; l >= 0; l--) { F.draw(P.prolong, { uP: levels[l].p, uC: levels[l + 1].p }, levels[l].p.write); levels[l].p.swap(); smooth(levels[l], SIM.post, false) }
+  }
+  F.draw(P.proj, { uV: V, uP: levels[0].p }, V.write); V.swap()
+  stats.steps++
+}
+function readVolume() {
+  F.draw(P.down4, { uSrc: S, uTx: S.texel }, M4)
+  const px = F.read(M4); let s = 0
+  for (let i = 0; i < px.length; i += 4) s += px[i]
+  const vol = s / (px.length / 4), target = pFill.value
+  stats.vol = +vol.toFixed(5); stats.target = target
+  volFix = Math.max(-0.012, Math.min(0.012, SIM.trim * (target - vol) / target))
+}
+// a slower look at the flow, for tuning: __waveProbe() → biggest speed, what is left of the divergence, NaN count
+window.__waveProbe = () => {
+  F.draw(P.div, { uV: V }, levels[0].b)
+  const d = F.read(levels[0].b), v = F.read(V); let vmax = 0, dsum = 0, vsum = 0, bad = 0
+  for (let i = 0; i < v.length; i += 4) { const a = Math.abs(v[i]), b = Math.abs(v[i + 1]); if (!(a < 1e6) || !(b < 1e6)) bad++; vmax = Math.max(vmax, a, b); vsum += a + b; dsum += Math.abs(d[i]) }
+  return { vmax: +vmax.toFixed(3), vmean: +(vsum / (v.length / 2)).toFixed(4), div: +(dsum / (v.length / 4)).toFixed(6), nan: bad, vol: stats.vol, steps: stats.steps, theta: +(theta / DEG).toFixed(1) }
+}
+function resize() {
+  for (const t of [scene, q1a, q1, q2a, q2]) F.dispose(t)
+  const w = canvas.width, h = canvas.height
+  scene = F.target(w, h, { format: 'rgba16f' })
+  q1a = F.target(w / 4, h / 4, { format: 'rgba16f' }); q1 = F.target(w / 4, h / 4, { format: 'rgba16f' })
+  q2a = F.target(w / 8, h / 8, { format: 'rgba16f' }); q2 = F.target(w / 8, h / 8, { format: 'rgba16f' })
+}
+// ---- the tank's own motion ----
+function autoNext() {
+  side = -side
+  const r = rnd(), fast = storm > 0
+  let amp = (6 + 8 * rnd()) * DEG * pRock.value
+  if (r < 0.15 || fast) amp *= 1.45
+  target = Math.max(-MAXT, Math.min(MAXT, side * amp))
+  autoT = simClock + (fast ? 1.1 + 0.9 * rnd() : 3.5 + 4.5 * rnd())
+  if (!fast && r > 0.9) { target = 0; autoT = simClock + 3 }
+}
+function tiltStep(dt) {
+  simClock += dt
+  storm = Math.max(0, storm - dt); calm = Math.max(0, calm - dt); shakeT = Math.max(0, shakeT - dt)
+  if (userHold > 0) userHold -= dt
+  else if (autoOn && !hand && simClock > autoT) autoNext()
+  const w = hand ? 13 : storm > 0 ? 5 : 3.2, z = hand ? 1 : 0.85
+  for (let i = 0; i < 2; i++) { om += (w * w * (target - theta) - 2 * z * w * om) * dt * 0.5; theta += om * dt * 0.5 }
+  roll += Math.max(-dt * 2.6, Math.min(dt * 2.6, rollTarget - roll))
+  if (roll > 4 * Math.PI && Math.abs(rollTarget - roll) < 1e-6) { roll -= 4 * Math.PI; rollTarget -= 4 * Math.PI }
+}
+let devTilt = null, devBase = null
+window.addEventListener('deviceorientation', e => {
+  if (e.gamma == null || e.beta == null) return
+  const ang = (screen.orientation && screen.orientation.angle) || 0
+  const g = ang === 90 ? e.beta : ang === 270 ? -e.beta : e.gamma
+  if (devBase === null) devBase = g
+  if (devTilt === null && Math.abs(g - devBase) < 3) return   // a desk computer that reports a fixed value never takes over
+  devTilt = Math.max(-MAXT, Math.min(MAXT, -g * DEG))
+})
+
+if (F) {
+  programs()
+  const ptr = F.pointers(), steps = FluidKit.stepper(SIM.rate, 6)
+  let warmLeft = FluidKit.warm, lastRead = -1e9, grab = null, picture = null
+  const colW = [0, 0, 0], colO = [0, 0, 0], colS = [0, 0, 0]
+  let first = true
+  // timing for tuning: __wavePerf() → milliseconds for one simulation step and for one picture (GPU finished)
+  window.__wavePerf = () => {
+    const gl = F.gl, px = new Float32Array(4), sync = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, M4.fbo); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px) }
+    sync(); let t = performance.now(); for (let i = 0; i < 40; i++) step(0, -SIM.g, SIM.drag); sync(); const ms1 = (performance.now() - t) / 40
+    t = performance.now(); for (let i = 0; i < 20; i++) picture(); sync(); const ms2 = (performance.now() - t) / 20
+    return { stepMs: +ms1.toFixed(2), pictureMs: +ms2.toFixed(2), canvas: canvas.width + 'x' + canvas.height }
+  }
+  kit.loop(a => {
+    if (F.fit(1.5) || !scene) resize()
+    F.tick()
+    const Wd = canvas.width, Hd = canvas.height, portrait = Wd / Hd < 0.8
+    // the toy keeps its real long, low shape on every screen (a portrait screen shows more room instead)
+    const nx = 512, ny = 192
+    if (nx !== NX) build(nx, ny)
+    // the picture's frame: world units = half the tank's inner length, origin at the pivot. The camera is framed on
+    // everything the tank can sweep through at any tilt it can reach, so a steep tilt never leaves the picture.
+    const A = 1, B = ny / nx
+    let ymax = 0, xmax = 0
+    for (let k = -4; k <= 4; k++) {
+      const t = MAXT * k / 4, c = Math.cos(t), s = Math.sin(t)
+      for (const lx of [-(A + TWE), A + TWE]) for (const ly of [G0, G0 + 2 * TW + 2 * B]) { ymax = Math.max(ymax, s * lx + c * ly); xmax = Math.max(xmax, Math.abs(c * lx - s * ly)) }
+    }
+    const top = ymax + 0.09, bottom = DESK - 0.2
+    const scale = (portrait ? Wd / (2 * xmax + 0.08) : Math.min(Hd / (top - bottom), Wd / (2 * xmax + 0.16))) * pZoom.value
+    const cx = Wd / 2, cy = Hd * (portrait ? 0.47 : 0.5) - (top + bottom) / 2 * scale
+    // a tall screen also shows the desk's front edge near the bottom; a wide one never reaches it
+    const front = portrait ? Math.min(DESK - 0.3, (0.13 * Hd - cy) / scale) : -cy / scale - 1
+    // colours ease toward the chosen set
+    const th = THEMES[theme], e = first ? 1 : Math.min(1, a.dt * 2.2)
+    for (let i = 0; i < 3; i++) {
+      const w = swapped ? Math.max(0.03, th.o[i] * th.o[i] * 0.9) : th.w[i], oo = swapped ? Math.min(0.97, 0.5 + 0.5 * th.w[i]) : th.o[i], s = swapped ? th.o[i] : th.s[i]
+      colW[i] += (w - colW[i]) * e; colO[i] += (oo - colO[i]) * e; colS[i] += (s - colS[i]) * e
+    }
+    first = false
+    // the hand on the tank
+    hand = false
+    for (const p of ptr.update()) {
+      if (!p.down) { if (p.justUp) grab = null; continue }
+      const X = (p.x * Wd - cx) / scale, Y = (p.y * Hd - cy) / scale, r = Math.hypot(X, Y)
+      if (p.justDown || !grab || grab.id !== p.id) grab = { id: p.id, far: r > 0.3, phi: Math.atan2(Y, X), x: X, th: theta }
+      let d
+      if (grab.far) { d = Math.atan2(Y, X) - grab.phi; d = Math.atan2(Math.sin(d), Math.cos(d)) } else d = -(X - grab.x) * 0.9
+      target = Math.max(-MAXT, Math.min(MAXT, grab.th + d)); hand = true; userHold = 6
+    }
+    if (!hand && devTilt !== null) { target = devTilt; userHold = 1 }
+    // simulation
+    timeScale += ((slow ? 0.25 : 1) - timeScale) * Math.min(1, a.dt * 4)
+    bassSm += (a.bass - bassSm) * Math.min(1, a.dt * 4)
+    steps.rate = SIM.rate * pSpeed.value * timeScale
+    let n = steps(a.dt)
+    if (warmLeft > 0) { n = Math.min(warmLeft, 300); warmLeft -= n }
+    if (STOP > 0) n = Math.max(0, Math.min(n, STOP - stats.steps))   // ?stop=N freezes the simulation at step N (repeatable pictures)
+    const dtS = 1 / SIM.rate
+    for (let i = 0; i < n; i++) {
+      while (SCRIPT.length && stats.steps >= SCRIPT[0][0]) onPad(SCRIPT.shift()[1], 1)
+      if (i % 2 === 0) tiltStep(dtS * Math.min(2, n - i))
+      const sh = shakeT > 0 ? Math.sin(simClock * 30) * Math.min(1, shakeT * 3) : 0
+      kick *= 0.97   // the bump lasts about 0.15 s
+      const gx = SIM.g * (-Math.sin(theta) + 3.2 * sh + SIM.beat * kick), gy = -SIM.g * Math.cos(theta) * Math.cos(roll)
+      step(gx, gy, calm > 0 ? 0.985 : SIM.drag)
+      if (stats.steps - lastRead >= 48) { lastRead = stats.steps; readVolume() }
+    }
+    stats.theta = +(theta / DEG).toFixed(2)
+    picture = () => {
+    // picture: blurred copies of the water for thickness, normals and the light march
+      const N = [NX, NY]
+      F.draw(P.blur, { uSrc: S, uDir: [0.6 / NX, 0] }, B1a); F.draw(P.blur, { uSrc: B1a, uDir: [0, 0.6 / NY] }, B1)
+      F.draw(P.blur, { uSrc: B1, uDir: [1.5 / B2.w, 0] }, B2a); F.draw(P.blur, { uSrc: B2a, uDir: [0, 1.5 / B2.h] }, B2)
+      F.draw(P.blur, { uSrc: B2, uDir: [2 / B3.w, 0] }, B3a); F.draw(P.blur, { uSrc: B3a, uDir: [0, 2 / B3.h] }, B3)
+      F.draw(P.lapB, { uSrc: B2, uTx: B2.texel }, BL)
+      const cr0 = Math.cos(roll), cr = (cr0 < 0 ? -1 : 1) * Math.max(0.1, Math.abs(cr0)), sg = cr < 0 ? -1 : 1
+      const lx = -0.423 * Math.cos(theta) + 0.906 * Math.sin(theta), ly = (0.423 * Math.sin(theta) + 0.906 * Math.cos(theta)) * sg
+      F.draw(P.light, { uB1: B1, uBL: BL, uB3: B3, uN: N, uL: [lx, ly] }, LtA)
+      F.draw(P.blur, { uSrc: LtA, uDir: [1.3 / Lt.w, 0] }, Lt); F.draw(P.blur, { uSrc: Lt, uDir: [0, 1.3 / Lt.h] }, LtA); F.draw(P.blur, { uSrc: LtA, uDir: [1.3 / Lt.w, 0] }, Lt)
+      const shake = shakeT > 0 ? -0.010 * Math.sin(simClock * 30) * Math.min(1, shakeT * 3) : 0
+      const lw = colW.map(x => Math.log(Math.max(x, 1e-3))), lo = colO.map(x => Math.log(Math.max(x, 1e-3)))
+      F.draw(P.scene, { uPivot: [cx, cy], uHalf: [A, B], uN: N, uScale: scale, uTh: theta, uCr: cr, uDesk: DESK, uFront: front, uShake: shake, uCell: 2 * A / NX, uBand: SIM.band, uRefr: SIM.refr, uUp: [Math.sin(theta), Math.cos(theta) / cr], uSheet: SIM.sheet * Math.max(0, Math.min(1, (Math.abs(cr0) - 0.9) * 10)),
+        uS: S, uB1: B1, uB2: B2, uB3: B3, uLt: Lt, uLw: lw, uLo: lo, uScW: colS.map(x => x * 0.42) }, scene)
+      F.draw(P.bright, { uSrc: scene, uTx: scene.texel }, q1a)
+      F.draw(P.blur, { uSrc: q1a, uDir: [1.4 / q1.w, 0] }, q1); F.draw(P.blur, { uSrc: q1, uDir: [0, 1.4 / q1.h] }, q1a)
+      F.draw(P.blur, { uSrc: q1a, uDir: [2 / q2.w, 0] }, q2a); F.draw(P.blur, { uSrc: q2a, uDir: [0, 2 / q2.h] }, q2)
+      F.draw(P.final, { uScene: scene, uBa: q1a, uBb: q2, uT: simClock }, null)
+    }
+    picture()
+  })
+}
+</script></body></html>

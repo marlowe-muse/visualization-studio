@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Campfire · Visualizer Lab Gallery</title></head>
+<body><canvas id="c" style="position:fixed;inset:0;width:100vw;height:100vh;display:block"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Campfire — Eco original, 2026-12-10, MIT.
+   A campfire at night, filmed close: flames lick up from a small stack of logs, stretch, tear off and vanish; a bed
+   of embers glows under the logs; sparks ride the hot air; the ground and the ring of stones flicker in its light.
+
+   Physical model (2D side view, lengths in frame heights, time in seconds):
+   - Air on a staggered (MAC) grid: u on the left cell faces, v on the bottom faces, everything else at the cell
+     centres. Advection is MacCormack (forward + backward semi-Lagrangian pass, error correction, min / max limiter).
+     One warm-started multigrid V-cycle per step makes the flow incompressible, except for a small divergence where
+     gas burns and expands. Solid ground below, open sides and top (pressure 0 outside). Logs block the air.
+   - Combustion: the burning wood surfaces give off fuel vapour (patches that wander with slow noise) and keep the
+     gas next to them hot. Fuel + oxygen burn where the gas is above the ignition temperature, at a rate limited by
+     whichever runs out, releasing heat and soot. Oxygen is carried by the flow, used up, and slowly resupplied (the
+     picture is a slice through a 3D fire, air also arrives from in front and behind). Soot burns away where it is
+     hot and finds oxygen; soot that cools first escapes as smoke.
+   - Hot gas rises (Boussinesq buoyancy). Cooling = mixing + radiation proportional to T^4, stronger where there is
+     soot, so a flame has a finite height. Vorticity confinement returns the small curls the grid would eat.
+   - Sparks: 512 particles on the GPU, dragged along by the simulated air, with their own lift, wobble and cooling.
+   - Picture: glowing soot, black-body colour times the steep visible part of Planck's law, times (1 - exp(-k soot)):
+     thick flame saturates to yellow-white, thin flame stays deep orange and see-through. Blue where gas burns
+     without soot. A real flame is a body some centimetres deep, so the slice is read four times, displaced by slow
+     noise that grows with height, and the light is summed along the ray; each copy has a depth in the pile, so flame
+     can pass in front of a log as well as behind it. Soot and steam absorb and scatter. The fire's summed brightness and its centre are measured every
+     frame and light the ground, the stones, the logs, the smoke and the trees. Hot air bends the view of what is
+     behind it (shimmer). Bloom, film-like channel crosstalk, filmic tone map, grain.
+
+   Pads: A poke the fire · S throw a log on · D gust from the left · F gust from the right · G wood · H driftwood
+   (copper salts: green-blue streaks in a yellow flame) · J alcohol (a dim, see-through blue flame) · K bigger ·
+   L smaller · ; douse with water (a column of steam, ten seconds or so of smoulder, then it catches again) ·
+   Q shower of sparks · W blow on the embers · E crackle · R still the air · T a handful of dry leaves ·
+   Y slow motion on / off. Pointer / touch: a finger through the flames parts and deflects them.
+   Music: bass feeds the fire a little, onsets pop a few sparks. URL: ?music=0 ignores the music (?music=0.5 halves
+   its effect), ?warm=N runs N simulation steps first, ?sim=key:value,... overrides the physical constants in P. */
+const info = { try: 'A campfire at night as a real combustion simulation: fuel, oxygen, heat, soot, rising hot air. Drag a finger through the flames to part them. A poke, S throw a log on, D F wind gusts, G H J wood / driftwood (green-blue) / alcohol (blue), K L bigger / smaller, ; douse with water, Q sparks, W blow on the embers, Y slow motion.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+
+const pending = []
+const kit = VizKit.create({ slug: 'fluid-fire', title: 'Campfire', info, onHit(i, v) { pending.push([i, v]) } })
+const pSize = kit.param({ id: 'size', label: 'Fire size', min: 0.4, max: 1.8, step: 0.01, value: 1 })
+const pWind = kit.param({ id: 'wind', label: 'Steady wind (left / right)', min: -1, max: 1, step: 0.01, value: 0 })
+const pFlick = kit.param({ id: 'flicker', label: 'Flicker and curl', min: 0, max: 2.5, step: 0.01, value: 1 })
+const pSparks = kit.param({ id: 'sparks', label: 'Sparks', min: 0, max: 3, step: 0.01, value: 1 })
+const pSmoke = kit.param({ id: 'smoke', label: 'Smoke', min: 0, max: 2.5, step: 0.01, value: 1 })
+const pExpo = kit.param({ id: 'expo', label: 'Camera exposure', min: 0.4, max: 2.5, step: 0.01, value: 1 })
+
+const canvas = document.getElementById('c')
+const F = FluidKit.create(canvas)
+if (F) (function () {
+  const gl = F.gl, G = FluidKit.glsl, Q = FluidKit.query, boot = [Math.round(performance.now())]
+  // ?music=0 (or ?quiet=1): the fire ignores the music entirely (the look with no sound; the shot tool always plays a demo beat).
+  // ?music=0.5 etc. scales how strongly it answers.
+  const musicK = Q.has('quiet') ? 0 : Math.max(0, Math.min(2, Q.has('music') && isFinite(+Q.get('music')) ? +Q.get('music') : 1)), quiet = musicK === 0
+  const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches)
+  const PF = F.float32 ? 'r32f' : 'r16f'             // pressure wants full floats
+  // Every physical constant can be overridden from the URL while tuning: ?sim=buoy:12,c4:6
+  const P = {
+    cell: 300, hz: 120, mac: 1,                              // grid cells per frame height; simulation steps per second
+    buoy: 14, conf: 2, nu: 2e-5, kap: 1.5e-5, kapS: 1.5e-5, drag: 1.5, vmax: 7,
+    fuel: 30, pilotT: 0.6, pilotK: 0.3, tig: 0.3, kburn: 50, st: 1, q: 1.15, soot: 0.7, kox: 16, c1: 3, c4: 2.5, kmix: 12, smokeK: 1, expand: 0.25, inject: 0.2,
+    wien: 11500, kappa: 0.25, gain: 2.4, blue: 0.4, shim: 0.025, light: 17, bloom: 0.14, expo: 1,
+    sparks: 30, sdrag: 12, shutter: 0.017
+  }
+  for (const kv of (Q.get('sim') || '').split(',')) { const [k, v] = kv.split(':'); if (k in P && v !== '' && isFinite(+v)) P[k] = +v }
+
+  // ------------------------------------------------------------------ shared GLSL
+  // Smooth noise read from a small texture of random numbers: one tap instead of four hashes. This is here for the
+  // shader compiler as much as for speed: with hashed noise the Direct3D compiler needed 9 s for the picture shader.
+  const NOISE = `uniform sampler2D uNoise;
+vec4 vnoise4(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 256., 0.); }
+float vnoise(vec2 p){ return vnoise4(p).x; }
+float fbm(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 5; i++) { s += a * vnoise4(p).x; p = p * 2.03 + 17.7; a *= .5; } return s; }
+`
+  const NL = 6, NS = 12
+  // A log: a rounded box around a segment. t = distance along it, q = signed distance across it.
+  const LOGFN = `uniform vec4 uLog[6]; uniform vec4 uLogR[6];   // ax ay bx by ; radius, how much of it burns, seed, presence
+// a branch, not a turned cylinder: it swells and thins along its length, bows a little, and its ends are broken and
+// burnt round rather than sawn square
+float logR(int i, float t){ float sd = uLogR[i].z; return uLogR[i].x * (1. + .2 * (vnoise(vec2(t * 7. + sd * 40., sd * 13.)) - .5) + .08 * (vnoise(vec2(t * 29. + sd * 7., sd * 5.)) - .5)); }
+float sdLog(vec2 p, int i, out float t, out float q, out float len){
+  vec2 a = uLog[i].xy, ba = uLog[i].zw - a; len = max(length(ba), 1e-4); vec2 dir = ba / len, pa = p - a;
+  t = dot(pa, dir); q = dir.x * pa.y - dir.y * pa.x;
+  float sd = uLogR[i].z, r0 = uLogR[i].x, r = logR(i, t);
+  q -= .18 * r0 * (4. * (t / len) * (1. - t / len) - .6) * (fract(sd * 7.7) - .5);
+  float ce = .5 * len - .4 * r * vnoise(vec2(q / r0 * 1.7 + sd * 17., sd * 3. + step(.5 * len, t) * 5.));
+  float rc = .62 * r; vec2 e = vec2(abs(t - .5 * len) - ce + rc, abs(q) - r + rc);
+  return length(max(e, 0.)) + min(max(e.x, e.y), 0.) - rc;
+}
+`
+  // What a parcel of flame gas radiates toward the camera. es: glowing soot. et: light of the gas itself.
+  const EMIT = G.blackbody + `uniform vec3 uTintA, uTintB; uniform float uWien, uKappa, uGain, uTintGain, uBlueGain, uTintSoot, uEtCap;
+void fireEmit(float T, float soot, float salt, float rate, float fuel, out vec3 es, out vec3 et){
+  float K = 300. + 1000. * clamp(T, 0., 1.7);
+  es = blackbody(K) * (exp(-uWien * (1. / K - 1. / 1400.)) * (1. - exp(-uKappa * max(soot, 0.))) * uGain);
+  float hot = min(exp(-.55 * uWien * (1. / K - 1. / 1400.)), 1.6);            // the gas's own light needs heat too, a little less steeply
+  et = mix(uTintA, uTintB, smoothstep(.2, .7, salt)) * (salt * hot * uTintGain * exp(-uTintSoot * max(soot, 0.))) + vec3(.07, .2, 1.) * (rate * uBlueGain * exp(-3. * max(soot, 0.)) * smoothstep(.15, .6, fuel) * smoothstep(.35, .6, T));
+  // the light of the gas itself (molecular bands, flame-coloured salts) is weak next to glowing soot: it tints, it never glares
+  et *= min(1., uEtCap / (dot(et, vec3(.25, .6, .15)) + 1e-4));
+}
+`
+  // ------------------------------------------------------------------ shaders: the simulation
+  // Texel (i,j): attachment 0 = u at its left face, v at its bottom face, temperature, fuel vapour (centre);
+  // attachment 1 = soot, oxygen, steam, salt (centre); attachment 2 = burn rate, expansion (not carried along).
+  const pInit = F.program(`void main(){ o0 = vec4(0.); o1 = vec4(0., 1., 0., 0.); o2 = vec4(0.); }`, { mrt: 3 })
+  // Where did the air now at this face / centre come from? Traced back with the midpoint rule (the velocity half-way
+  // along the path, not at its end): at 5-10 cells per step a plain Euler trace puts saw-teeth on every sheared edge.
+  const TRACE = `uniform sampler2D uVel; uniform vec2 uTexel, uInvW; uniform float uDt;
+void trace(out vec2 bu, out vec2 bv, out vec2 bc){
+  vec2 hx = vec2(.5 * uTexel.x, 0.), hy = vec2(0., .5 * uTexel.y), k = uDt * uInvW;
+  vec4 c = texture(uVel, vUv);
+  vec2 m = vUv - .5 * k * vec2(c.x, texture(uVel, vUv - hx + hy).y);
+  bu = vUv - k * vec2(texture(uVel, m).x, texture(uVel, m - hx + hy).y);
+  m = vUv - .5 * k * vec2(texture(uVel, vUv - hy + hx).x, c.y);
+  bv = vUv - k * vec2(texture(uVel, m - hy + hx).x, texture(uVel, m).y);
+  m = vUv - .5 * k * vec2(texture(uVel, vUv + hx).x, texture(uVel, vUv + hy).y);
+  bc = vUv - k * vec2(texture(uVel, m + hx).x, texture(uVel, m + hy).y);
+}
+`
+  const pAdv = F.program(TRACE + `uniform sampler2D uSrcA, uSrcB;
+void main(){ vec2 bu, bv, bc; trace(bu, bv, bc);
+  o0 = vec4(texture(uSrcA, bu).x, texture(uSrcA, bv).y, texture(uSrcA, bc).zw); o1 = texture(uSrcB, bc); o2 = vec4(0.); }`, { mrt: 3 })
+  const pMac = F.program(TRACE + `uniform sampler2D uB, uFA, uFB, uBA, uBB; uniform float uMac;
+void bnd(sampler2D s, vec2 p, out vec4 lo, out vec4 hi){ vec2 c = (floor(p / uTexel - .5) + .5) * uTexel;
+  vec4 a = texture(s, c), b = texture(s, c + vec2(uTexel.x, 0.)), d = texture(s, c + vec2(0., uTexel.y)), e = texture(s, c + uTexel);
+  lo = min(min(a, b), min(d, e)); hi = max(max(a, b), max(d, e)); }
+void main(){
+  vec2 bu, bv, bc; trace(bu, bv, bc);
+  vec4 r = texture(uFA, vUv) + .5 * uMac * (texture(uVel, vUv) - texture(uBA, vUv));
+  vec4 lo, hi;
+  bnd(uVel, bu, lo, hi); r.x = clamp(r.x, lo.x, hi.x);
+  bnd(uVel, bv, lo, hi); r.y = clamp(r.y, lo.y, hi.y);
+  bnd(uVel, bc, lo, hi); r.zw = clamp(r.zw, lo.zw, hi.zw);
+  vec4 s = texture(uFB, vUv) + .5 * uMac * (texture(uB, vUv) - texture(uBB, vUv));
+  bnd(uB, bc, lo, hi); s = clamp(s, lo, hi);
+  float inside = step(0., bc.x) * step(bc.x, 1.) * step(bc.y, 1.);          // what flows in from outside is cold fresh air
+  r.zw *= inside; s = mix(vec4(0., 1., 0., 0.), s, inside);
+  o0 = r; o1 = s; o2 = vec4(0.);
+}`, { mrt: 3 })
+  // Where the wood is: solid, fuel release, hot surface, and a slow pattern for the salts.
+  const pGeom = F.program(NOISE + LOGFN + `uniform vec2 uOrg, uW; uniform float uDx, uTime, uSize;
+void main(){
+  vec2 p = uOrg + vUv * uW;
+  float solid = 0., src = 0., pilot = 0.;
+  for (int i = 0; i < 6; i++) {
+    float on = uLogR[i].w; if (on < .01) continue;
+    float t, q, len; float d = sdLog(p, i, t, q, len);
+    if (d > 6. * uDx) continue;
+    vec2 dir = (uLog[i].zw - uLog[i].xy) / len;
+    float ed = abs(t - .5 * len) - .5 * len, sd = abs(q) - uLogR[i].x;
+    float ny = ed > sd ? dir.y * sign(t - .5 * len) : dir.x * sign(q);        // which way this bit of surface faces
+    float top = .06 + .94 * smoothstep(-.1, .6, ny);
+    float band = smoothstep(5. * uDx, 2. * uDx, d) * smoothstep(-1.5 * uDx, 0., d);
+    float seed = uLogR[i].z, burn = uLogR[i].y;
+    float nz = .65 * vnoise(vec2(t * 11. + seed * 17., uTime * .22 + seed * 3.)) + .35 * vnoise(vec2(t * 27. - seed * 5., uTime * .5 + seed));
+    float wv = smoothstep(.34 - uSize, .6 - uSize, nz);                       // the burning patches wander along the log
+    float sk = .5 * vnoise(vec2(t * 23. + seed * 71., uTime * 1.1 + seed * 9.)) + .3 * vnoise(vec2(t * 37.7 - seed * 23., uTime * .7)) + .2 * vnoise(vec2(t * 61.3 + seed * 5., uTime * 1.9));
+    src += band * top * burn * wv * on * (.25 + 1.9 * sk * sk);                // richer and leaner jets of vapour, side by side
+    pilot = max(pilot, band * burn * on * (.35 + .65 * wv) * (.3 + .7 * top));
+    solid = max(solid, smoothstep(.6 * uDx, -.6 * uDx, d) * on);
+  }
+  // the ember bed, and the hollow of the pile above it where the undersides of the logs gasify
+  float bed = smoothstep(.2, .13, abs(p.x)) * smoothstep(.022, .012, p.y) * (.3 + vnoise(vec2(p.x * 31., uTime * .4)));
+  float hollow = smoothstep(0., .03, .17 - .85 * abs(p.x) - p.y) * (1. - solid) * (.6 + .8 * vnoise(vec2(p.x * 14. + 3., uTime * .3)));
+  src += bed * .2 + hollow * .6; pilot = max(pilot, max(bed * .8, hollow * .7));
+  o = vec4(solid, src, pilot, vnoise(vec2(p.x * 9. + uTime * .13, uTime * .31)));
+}`)
+  // vorticity at the lower-left corner of each cell
+  const pCurlP = F.program(`uniform sampler2D uVel; uniform vec2 uTexel; uniform float uInvDx;
+void main(){ vec4 c = texture(uVel, vUv); float w = ((c.y - texture(uVel, vUv - vec2(uTexel.x, 0.)).y) - (c.x - texture(uVel, vUv - vec2(0., uTexel.y)).x)) * uInvDx; o = vec4(w, abs(w), 0., 0.); }`)
+  const pForce = F.program(NOISE + `uniform sampler2D uVel, uB, uCurl, uM; uniform vec2 uTexel, uW, uOrg;
+uniform float uDt, uNu, uKap, uKapS, uBuoy, uConf, uConfE, uDragK, uEdgeK, uEdgeW, uVmax, uAmb;
+uniform float uFuel, uFuelMax, uPilotT, uPilotK, uTig, uBurnF, uSt, uQ, uSootY, uKox, uC1, uC4, uMixF, uSmokeKeep, uSteamKeep, uSaltKeep;
+uniform float uExpand, uInject, uRateK, uSaltAmt, uSaltFlat, uSaltCut, uWet, uSteamSrc, uSmoulder, uTime;
+uniform vec4 uSplat[4]; uniform vec4 uSplatF[4];    // xy, 1 / (2 r^2), - ; velocity change, heat, fuel this step
+uniform vec4 uHand[3]; uniform vec2 uHandV[3];      // xy, 1 / (2 r^2), grip ; hand velocity
+void main(){
+  vec2 tx = vec2(uTexel.x, 0.), ty = vec2(0., uTexel.y);
+  vec4 c = texture(uVel, vUv), l = texture(uVel, vUv - tx), r = texture(uVel, vUv + tx), b = texture(uVel, vUv - ty), t = texture(uVel, vUv + ty);
+  vec4 s = texture(uB, vUv), m = texture(uM, vUv), lap = l + r + b + t - 4. * c;
+  s += uKapS * (texture(uB, vUv - tx) + texture(uB, vUv + tx) + texture(uB, vUv - ty) + texture(uB, vUv + ty) - 4. * s);   // mixing below the grid scale
+  vec2 v = c.xy + uNu * lap.xy;
+  float T = max(c.z + uKap * lap.z, 0.), fuel = max(c.w + uKap * lap.w, 0.), T0 = T;
+  float soot = max(s.x, 0.), oxy = clamp(s.y, 0., 1.), steam = max(s.z, 0.), salt = clamp(s.w, 0., 1.);
+  vec2 wc = uOrg + vUv * uW;
+  for (int i = 0; i < 4; i++) { vec2 d = wc - uSplat[i].xy; float g = exp(-dot(d, d) * uSplat[i].z); v += uSplatF[i].xy * g; T += uSplatF[i].z * g; fuel += uSplatF[i].w * g; }
+  // 1. the wood gives off fuel vapour; glowing surfaces keep the gas next to them above the ignition point
+  float dry = smoothstep(.45, .08, uWet), src = m.y * uFuel * dry;                  // soaked wood will not burn again until it has steamed itself fairly dry
+  fuel = min(fuel + src, max(fuel, uFuelMax * min(1.3 * m.y, 1.4)));
+  salt = min(salt + 4. * src * uSaltAmt * mix(smoothstep(.5, .68, m.w), 1., uSaltFlat), 1.);
+  T = mix(T, max(T, uPilotT * (1. - .8 * uWet)), m.z * uPilotK);
+  // 2. burning: fuel + oxygen -> heat + soot, where it is hot enough, as fast as the scarcer of the two allows
+  float ign = smoothstep(uTig, uTig + .12, T);
+  float burn = min(fuel, oxy / uSt) * ign * uBurnF;
+  fuel -= burn; oxy -= burn * uSt; T += uQ * burn;
+  soot += uSootY * burn * (1. - uSaltCut * salt);
+  // 3. soot burns away where it is hot and finds oxygen; what escapes is smoke, which slowly thins
+  soot *= max(1. - uKox * (.15 + .85 * oxy) * smoothstep(.35, .7, T), 0.) * uSmokeKeep;
+  // 4. cooling: mixing with cold air, and radiation that grows steeply with temperature (sooty gas radiates more)
+  T /= 1. + uDt * (uC1 + uC4 * (.3 + min(soot, 1.)) * T * T * T);
+  T *= 1. - min(8. * uDt, 1.) * uWet * smoothstep(.5, .15, wc.y);            // thrown water
+  // 5. fresh air reaches the flame from in front and behind (this is a slice through a 3D fire)
+  oxy += (1. - oxy) * uMixF;
+  // thrown water flashes to steam all through the hot pile and the bed, in billows, not just on the wood's skin; the soaked
+  // wood goes on giving off vapour that no longer ignites: a smoulder of pale smoke
+  vec2 sq = (wc - vec2(0., .1)) / vec2(.17, .1);
+  float blob = smoothstep(1., .25, dot(sq, sq) + .9 * (vnoise(wc * 17. + vec2(uTime * .4, -uTime * 1.3)) - .5));
+  steam = steam * uSteamKeep + uSteamSrc * blob * (1. - m.x) * (.5 + .5 * min(m.z + m.y, 1.));   // (in the air between and around the logs)
+  soot += uSmoulder * min(m.y + .5 * m.z, 1.);
+  salt *= uSaltKeep;
+  // hot gas rises
+  v.y += uBuoy * (.5 * (T + b.z) + 2. * min(steam, 1.));        // (steam is lighter than air, and it starts out hot)
+  // vorticity confinement, on each face from the corner vorticities
+  vec2 wA = texture(uCurl, vUv).xy, wB = texture(uCurl, vUv + ty).xy, wC = texture(uCurl, vUv + tx).xy;
+  vec2 gu = vec2(.5 * (texture(uCurl, vUv + tx + .5 * ty).y - texture(uCurl, vUv - tx + .5 * ty).y), wB.y - wA.y);
+  vec2 gv = vec2(wC.y - wA.y, .5 * (texture(uCurl, vUv + .5 * tx + ty).y - texture(uCurl, vUv + .5 * tx - ty).y));
+  v.x += uConf * gu.y / (length(gu) + uConfE) * .5 * (wA.x + wB.x);
+  v.y -= uConf * gv.x / (length(gv) + uConfE) * .5 * (wA.x + wC.x);
+  // the logs block the air
+  v *= 1. - vec2(.5 * (m.x + texture(uM, vUv - tx).x), .5 * (m.x + texture(uM, vUv - ty).x));
+  // the air far from the fire moves with the wind: firm at the open sides, very weak everywhere else
+  // (the friction on cool air stands in for the way real, three-dimensional eddies break up; in 2D they would live on and shove the fire about)
+  float mg = min(vUv.x, 1. - vUv.x) * uW.x, kd = uDragK * (1. - smoothstep(.04, .3, T)) / (1. + 6. * steam);
+  v.x += (uAmb * smoothstep(0., .25, wc.y) - v.x) * min(kd + uEdgeK * (1. - smoothstep(0., uEdgeW, mg)), 1.);
+  v.y -= v.y * kd;
+  for (int i = 0; i < 3; i++) { vec2 d = wc - uHand[i].xy; v = mix(v, uHandV[i], uHand[i].w * exp(-dot(d, d) * uHand[i].z)); }
+  if (vUv.y < uTexel.y) v.y = 0.;                                              // the ground
+  float sp = length(v); if (sp > uVmax) v *= uVmax / sp;
+  if (!(sp < 1e4) || !(T < 1e4) || !(fuel < 1e4) || !(soot < 1e4)) { v = vec2(0.); T = 0.; fuel = 0.; soot = 0.; oxy = 1.; steam = 0.; salt = 0.; burn = 0.; }
+  o0 = vec4(v, min(T, 1.7), fuel);
+  o1 = vec4(min(soot, 4.), clamp(oxy, 0., 1.), min(steam, 3.), salt);
+  // the vapour leaving the wood takes up room; gas that is heated expands, gas that cools contracts
+  o2 = vec4(burn * uRateK, uInject * m.y * dry * (1. - .8 * smoothstep(0., .03, .17 - .85 * abs(wc.x) - wc.y)) + uExpand * clamp((T - T0) / (T + .3), -.1, .3), 0., 0.);
+}`, { mrt: 3 })
+  // ------------------------------------------------------------------ shaders: pressure projection (multigrid)
+  const pDiv = F.program(`uniform sampler2D uVel, uR; uniform vec2 uTexel;
+void main(){ vec4 c = texture(uVel, vUv); o = vec4(texture(uVel, vUv + vec2(uTexel.x, 0.)).x - c.x + texture(uVel, vUv + vec2(0., uTexel.y)).y - c.y - texture(uR, vUv).y, 0., 0., 1.); }`)
+  // neighbours: pressure 0 half a cell outside the open sides and top; no flow through the ground
+  const NB = `uniform sampler2D uP, uRhs; uniform vec2 uTexel; uniform float uH2, uOm;
+float nb(vec2 d, float pc){ vec2 p = vUv + d; if (p.y < 0.) return pc; return (p.x < 0. || p.x > 1. || p.y > 1.) ? -pc : texture(uP, p).x; }
+float sum4(float pc){ return nb(vec2(-uTexel.x, 0.), pc) + nb(vec2(uTexel.x, 0.), pc) + nb(vec2(0., -uTexel.y), pc) + nb(vec2(0., uTexel.y), pc); }
+`
+  const pJac = F.program(NB + `void main(){ float pc = texture(uP, vUv).x; o = vec4(mix(pc, (sum4(pc) - uH2 * texture(uRhs, vUv).x) * .25, uOm), 0., 0., 1.); }`)
+  const pRes = F.program(NB + `void main(){ float pc = texture(uP, vUv).x; o = vec4(texture(uRhs, vUv).x - (sum4(pc) - 4. * pc) / uH2, 0., 0., 1.); }`)
+  const pRestrict = F.program(`uniform sampler2D uSrc; uniform vec2 uSTexel;
+void main(){ vec2 h = .5 * uSTexel; o = vec4(.25 * (texture(uSrc, vUv + h).x + texture(uSrc, vUv - h).x + texture(uSrc, vUv + vec2(h.x, -h.y)).x + texture(uSrc, vUv + vec2(-h.x, h.y)).x), 0., 0., 1.); }`)
+  const pProl = F.program(`uniform sampler2D uP, uC; void main(){ o = vec4(texture(uP, vUv).x + texture(uC, vUv).x, 0., 0., 1.); }`)
+  const pGrad = F.program(`uniform sampler2D uVel, uB, uR, uP; uniform vec2 uTexel;
+void main(){ vec4 c = texture(uVel, vUv); float p = texture(uP, vUv).x;
+  float pl = vUv.x - uTexel.x < 0. ? -p : texture(uP, vUv - vec2(uTexel.x, 0.)).x;
+  float pb = vUv.y - uTexel.y < 0. ? p : texture(uP, vUv - vec2(0., uTexel.y)).x;
+  o0 = vec4(c.x - (p - pl), c.y - (p - pb), c.zw); o1 = texture(uB, vUv); o2 = texture(uR, vUv); }`, { mrt: 3 })
+  // ------------------------------------------------------------------ shaders: sparks
+  // Two texels per spark: position + velocity ; heat (0 = out), age, seed, lifetime.
+  const pSpark = F.program(G.hash + G.noise + `uniform sampler2D uS0, uS1, uVel, uM; uniform vec2 uOrg, uInvW, uVTexel; uniform float uDt, uTime, uRate, uAmb, uDrag;
+uniform vec4 uLog[6]; uniform vec4 uLogR[6]; uniform vec4 uBurst;      // burst: x, y, chance, speed
+vec2 gas(vec2 w){ vec2 uv = (w - uOrg) * uInvW;
+  vec2 v = vec2(texture(uVel, uv + vec2(.5 * uVTexel.x, 0.)).x, texture(uVel, uv + vec2(0., .5 * uVTexel.y)).y);
+  return mix(vec2(uAmb, .2), v, step(0., uv.x) * step(uv.x, 1.) * step(uv.y, 1.)); }
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy); float id = float(ip.y * 32 + ip.x);
+  vec4 a = texelFetch(uS0, ip, 0), b = texelFetch(uS1, ip, 0);
+  if (b.x > 0.) {
+    float wob = uTime * 4. + b.z * 100.;
+    vec2 acc = (gas(a.xy) - a.zw) * uDrag + vec2(0., 1.1 * b.x - .45)        // carried by the air; its own heat lifts it, its weight pulls
+      + 5. * (vec2(vnoise(vec2(wob, b.z * 37.)), vnoise(vec2(wob + 31., b.z * 91.))) - .5);   // it tumbles
+    vec2 v = a.zw + acc * uDt, x = a.xy + v * uDt;
+    float heat = b.x - uDt / b.w;
+    if (x.y < .004) { x.y = .004; v = vec2(v.x * .5, 0.); heat -= uDt * 1.5; }
+    if (abs(x.x) > 2.5 || x.y > 2.5 || (b.y > .08 && texture(uM, (x - uOrg) * uInvW).x > .6)) heat = 0.;   // gone, or stuck in a log
+    o0 = vec4(x, v); o1 = vec4(heat, b.y + uDt, b.z, b.w);
+  } else {
+    float h1 = hash12(vec2(id, fract(uTime * 7.13) * 911.)), h2 = hash12(vec2(id + 3.3, fract(uTime * 5.71) * 733.));
+    vec2 h3 = hash22(vec2(id * 1.7 + 9., fract(uTime * 3.37) * 577.)), h4 = hash22(vec2(id * 2.3 + 5., fract(uTime * 9.91) * 353.));
+    o0 = a; o1 = vec4(0., 0., h3.x, 1.);
+    if (h1 < uBurst.z) {
+      float ang = (h3.x - .5) * 2.6, spd = uBurst.w * (.25 + h3.y);
+      o0 = vec4(uBurst.xy + (h4 - .5) * .05, vec2(sin(ang), cos(ang)) * spd);
+      o1 = vec4(1., 0., h4.x, .35 + 2.2 * h4.y * h4.y);
+    } else if (h2 < uRate) {
+      int k = int(h3.x * 5.999);
+      if (uLogR[k].w > .9 && uLogR[k].y > .3) {
+        vec2 la = uLog[k].xy, lb = uLog[k].zw, dir = normalize(lb - la + 1e-5), up = vec2(-dir.y, dir.x) * sign(dir.x + 1e-5);
+        o0 = vec4(mix(la, lb, h3.y) + up * uLogR[k].x, (h4.x - .5) * .7, .25 + .8 * h4.y);
+        o1 = vec4(1., 0., h4.y, .4 + 2.6 * h4.x * h4.x);
+      }
+    }
+  }
+}`, { mrt: 2 })
+  // Each spark is drawn as a short streak: where it was while the shutter was open. (Raw GL: the kit draws only
+  // full-screen passes. No vertex buffers, everything comes from gl_VertexID.)
+  const drawSparks = (function () {
+    const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { console.error('spark shader: ' + gl.getShaderInfoLog(sh)); throw new Error('spark shader') } return sh }
+    const p = gl.createProgram()
+    gl.attachShader(p, mk(gl.VERTEX_SHADER, `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uS0, uS1; uniform vec4 uView; uniform float uShutter, uWidth, uGain;
+out vec2 vL; out vec3 vC; out float vH;
+` + G.blackbody + `void main(){
+  int i = gl_VertexID / 6, c = gl_VertexID % 6; ivec2 ip = ivec2(i % 32, i / 32);
+  vec4 a = texelFetch(uS0, ip, 0), b = texelFetch(uS1, ip, 0);
+  vec2 q = vec2(c == 1 || c == 3 || c == 4 ? 1. : -1., c == 2 || c >= 4 ? 1. : -1.);
+  float sp = length(a.zw); vec2 dir = sp > 1e-4 ? a.zw / sp : vec2(0., 1.);
+  float hl = .5 * sp * uShutter, L = hl + uWidth;
+  vec2 pos = a.xy - dir * hl + dir * (q.x * L) + vec2(-dir.y, dir.x) * (q.y * uWidth);
+  vL = q; vH = fract(b.z * 7.31) < .2 ? 1. : 0.;                // about one spark in five has a bright burning head
+  float heat = clamp(b.x, 0., 1.), K = 850. + 950. * heat * (.7 + .3 * b.z);
+  float tw = .75 + .25 * sin(b.y * (20. + 40. * b.z) + b.z * 50.);
+  vC = blackbody(K) * (exp(-10000. * (1. / K - 1. / 1500.)) * uGain * tw * (.5 + b.z) * pow(uWidth / L, .6) * smoothstep(0., .08, heat));
+  gl_Position = b.x > 0. ? vec4((pos - uView.xy) / uView.zw * 2. - 1., 0., 1.) : vec4(3., 3., 0., 1.);
+}`))
+    gl.attachShader(p, mk(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; in vec2 vL; in vec3 vC; in float vH; out vec4 o;
+// along the streak the spark was cooling: the tail (where it was when the shutter opened) is dimmer than the head
+void main(){ float k = max(1. - vL.y * vL.y, 0.), a = .5 + .5 * vL.x; o = vec4(vC * (k * k * smoothstep(1., .55, abs(vL.x)) * (.3 + .7 * a * a + vH * 2.5 * smoothstep(.55, .9, vL.x))), 1.); }`))
+    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('spark link: ' + gl.getProgramInfoLog(p))
+    const U = {}; for (const n of ['uS0', 'uS1', 'uView', 'uShutter', 'uWidth', 'uGain']) U[n] = gl.getUniformLocation(p, n)
+    const vao = gl.createVertexArray()
+    return function (sp, dest, view, width, gain) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dest.fbo); gl.viewport(0, 0, dest.w, dest.h)
+      gl.useProgram(p)
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sp.read.texs[0]); gl.uniform1i(U.uS0, 0)
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, sp.read.texs[1]); gl.uniform1i(U.uS1, 1)
+      gl.uniform4fv(U.uView, view); gl.uniform1f(U.uShutter, P.shutter); gl.uniform1f(U.uWidth, width); gl.uniform1f(U.uGain, gain)
+      gl.bindVertexArray(vao); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.TRIANGLES, 0, 512 * 6); gl.disable(gl.BLEND)
+    }
+  })()
+  // ------------------------------------------------------------------ shaders: the picture
+  // How bright the whole fire is right now, and where its light comes from (16x16 samples of samples, then one texel).
+  const pLum1 = F.program(EMIT + `uniform sampler2D uA, uB, uR; uniform vec2 uOrg, uW;
+void main(){ vec4 acc = vec4(0.);
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec2 uv = vUv + (vec2(float(i), float(j)) - 1.5) / 64.;
+    vec4 a = texture(uA, uv), b = texture(uB, uv); vec3 es, et; fireEmit(a.z, b.x, b.w, texture(uR, uv).x, a.w, es, et);
+    float ls = dot(es, vec3(.3, .5, .2)), lt = dot(et, vec3(.34));
+    acc += vec4(ls, lt, (ls + lt) * (uOrg + uv * uW));
+  }
+  o = acc / 16.; }`)
+  const pLum2 = F.program(`uniform sampler2D uSrc, uPrev; uniform float uArea, uK;
+void main(){ vec4 s = vec4(0.); for (int j = 0; j < 16; j++) for (int i = 0; i < 16; i++) s += texelFetch(uSrc, ivec2(i, j), 0);
+  s /= 256.; float e = s.x + s.y;
+  vec4 now = vec4(s.xy * uArea, e > 1e-5 ? s.zw / e : vec2(0., .12));
+  o = mix(texelFetch(uPrev, ivec2(0), 0), now, uK); }`)
+  const pStat = F.program(`uniform sampler2D uA, uB;
+void main(){ float mT = 0., aT = 0., mV = 0., aS = 0.;
+  for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) { vec2 uv = vUv + (vec2(float(i), float(j)) - 3.5) / 64.; vec4 a = texture(uA, uv);
+    mT = max(mT, a.z); aT += a.z; mV = max(mV, length(a.xy)); aS += texture(uB, uv).x; }
+  o = vec4(mT, aT / 64., mV, aS / 64.); }`)
+  const SCENE = G.hash + NOISE + G.bicubic + LOGFN + EMIT + `
+uniform sampler2D uA, uB, uR, uLum, uM;
+uniform vec2 uARes, uOrg, uInvW; uniform vec4 uView; uniform vec3 uTintL;
+uniform float uTime, uPx, uShim, uEmber, uSmokeVis, uLightK, uSaltStreak;
+uniform vec4 uStone[12];                       // x, z, radius, seed (far ones first)
+uniform sampler2D uSMap, uTrees;               // drawn once in JavaScript: which stone covers each pixel (+ the stones' shadows); the tree line
+const float HC = .3, CD = 1.8;                 // camera height above the ground, and its distance from the fire
+const vec3 NIGHT = vec3(.0022, .0032, .0058);  // what the night sky gives
+float fbm3(vec2 p){ return .55 * vnoise(p) + .3 * vnoise(mat2(1.7, 1.28, -1.28, 1.7) * p + 7.1) + .15 * vnoise(mat2(.9, 4.2, -4.2, .9) * p + 13.7); }
+// cell pattern: x = distance to the nearest cell border, y = a random number for the cell
+vec2 cells(vec2 p){
+  vec2 i = floor(p), f = fract(p); float d1 = 8., d2 = 8., id = 0.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y)), h = texelFetch(uNoise, ivec2(mod(i + g, 256.)), 0).yz, r = g + h - f; float d = dot(r, r);
+    if (d < d1) { d2 = d1; d1 = d; id = h.x + h.y * .37; } else if (d < d2) d2 = d;
+  }
+  return vec2(sqrt(d2) - sqrt(d1), fract(id * 7.31));
+}
+// glowing charcoal: black-body light for a "heat" of 0..1.5 (about 700 to 1450 K); 1 is a bright orange coal
+vec3 glow(float h){ h = clamp(h, 0., 1.5); return blackbody(700. + 500. * h) * (exp(4.2 * (h - 1.)) * smoothstep(.1, .4, h)); }
+vec3 coal(vec2 g, float heat, vec3 irr){
+  vec2 c = cells(g);
+  float body = smoothstep(.015, .2, c.x), ash = smoothstep(.6, .9, fract(c.y * 13.7)) * smoothstep(.05, .3, c.x);   // some coals wear a skin of grey ash
+  float h = heat * (.22 + .78 * c.y * c.y * c.y) * (.7 + .6 * vnoise(vec2(c.y * 91., uTime * .7)));     // every coal pulses on its own; most are dull
+  float vein = 1. - smoothstep(0., .07, abs(vnoise(g * 2.4 + c.y * 17.) - .5));                        // brighter veins where the char has split
+  h *= mix(1.12, .88 - .45 * ash, body) * (.74 + .3 * vein + .4 * (vnoise(g * 5.3 + c.y * 40.) - .5)); // the gaps glow a little hotter than the faces, ash hides the glow
+  h = min(h, 1.02) * mix(.92, 1., body);                                                                // narrow gaps are partly shadowed
+  float dome = smoothstep(0., .35, c.x);                                                                // each coal a lump: its top catches the light, its sides fall into shadow
+  return glow(h) * (.55 + .45 * dome) + vec3(.05, .046, .042) * (.4 + c.y + 1.5 * ash) * (irr * (.12 + .88 * dome * dome) + NIGHT);
+}
+vec3 ground(vec2 p, vec3 Lcol, vec3 Lpos, float sh){
+  float s = max(1. - p.y / HC, .012); vec2 g = vec2(p.x / s, CD * (1. / s - 1.));         // where the view ray meets the ground
+  float r = length(g), far = smoothstep(1.5, 5., r);
+  vec4 nf = vnoise4(g * 85.);
+  float n = fbm3(g * 4.), hgt = fbm3(g * 21.), fine = mix(.45 * nf.x + .3 * vnoise(g * 190. + 7.) + .25 * nf.y, .5, far);
+  vec3 alb = mix(vec3(.06, .045, .033), vec3(.125, .097, .072), n) * (.7 + .6 * fine) * (.8 + .4 * hgt);
+  vec2 pb = cells(g * 55.);                                                                // scattered small stones
+  float peb = smoothstep(.86, .9, pb.y) * smoothstep(.1, .28, pb.x) * (1. - far);
+  alb = mix(alb, vec3(.15, .14, .13) * (.7 + .6 * fine), peb);
+  float grass = smoothstep(.6, 1.05, r + .5 * (n - .5));
+  alb = mix(alb, vec3(.035, .058, .024) * (.3 + 1.4 * mix(vnoise(vec2(g.x * 120. + 9. * hgt, g.y * 14.)), .5, far)), grass);
+  float pit = smoothstep(.44, .24, r + .16 * (n - .5));                                    // ash around the fire
+  alb = mix(alb, vec3(.105, .1, .096) * (.6 + .7 * fine), pit * .85);
+  vec3 P3 = vec3(g.x, 0., g.y), toL = Lpos - P3; float d2 = dot(toL, toL);
+  vec2 ld = toL.xz * inversesqrt(dot(toL.xz, toL.xz) + 1e-5);
+  float slope = (fbm3((g + ld * .012) * 21.) - hgt) * (1. - far);                             // bumps that face the fire catch its light
+  vec3 irr = Lcol * (Lpos.y / pow(d2 + .04, 1.5)) * clamp(1. - 3.5 * slope, 0., 2.) * sh * (.3 + .7 * smoothstep(.12, .32, r + .08 * (n - .5)));   // (under the pile the logs shade the ground from the flames)
+  vec3 col = alb * (irr + NIGHT);
+  float bed = smoothstep(.225, .17, r + .05 * (n - .5));
+  if (bed > 0.) col = mix(col, coal(g * vec2(24., 10.) * (.8 + .4 * n), uEmber * (1.25 - 2.4 * r) * (.4 + .9 * vnoise(g * 9. + 5.)) * smoothstep(.25, .6, vnoise(g * 26. + 2.)), irr), bed);
+  return col;
+}
+// the tree line: heights of the far and the near row of conifers along x (16-bit values in two bytes each)
+vec2 treeProf(float x){
+  float u = (x / 6. + .5) * 2048. - .5, i = floor(u); int k = clamp(int(i), 0, 2046);
+  vec4 a = texelFetch(uTrees, ivec2(k, 0), 0), b = texelFetch(uTrees, ivec2(k + 1, 0), 0);
+  return mix(vec2(a.r + a.g / 256., a.b + a.a / 256.), vec2(b.r + b.g / 256., b.b + b.a / 256.), clamp(u - i, 0., 1.)) * (255. / 256.);
+}
+vec3 sky(vec2 p, vec3 Lcol){
+  float up = p.y - HC;
+  vec3 c = mix(vec3(.0042, .0058, .0105), vec3(.0016, .0024, .0052), smoothstep(0., .9, up));    // (exposed for the fire, the night sky is nearly black)
+  vec2 sp = p * 42., id = floor(sp), h = hash22(id);
+  float d = length(fract(sp) - .2 - .6 * h), rs = max(46. * uPx, .035);
+  c += vec3(.75, .85, 1.) * (smoothstep(rs, rs * .3, d) * pow(h.x, 9.) * .1 * (.7 + .3 * sin(uTime * (2. + 5. * h.y) + h.x * 50.)));
+  float bough = fract(up * 34. + 3. * vnoise(vec2(p.x * 9., 4.))) - .5;                                   // drooping boughs: a saw-tooth outline
+  float xf = p.x + .007 * bough + .004 * (vnoise(p * 140.) - .5), xn = p.x + .02 * bough + .012 * (vnoise(p * 70.) - .5);
+  float far = treeProf(xf).x, near = treeProf(xn).y;                                                    // a far row of trees and a nearer one
+  c = mix(c, vec3(.0024, .003, .0042), smoothstep(far + uPx * 1.5, far - uPx * 1.5, up));
+  vec3 tc = vec3(.0018, .002, .0023) + Lcol * (.002 * vnoise(p * vec2(60., 22.)) * exp(-up * 3.));
+  return mix(c, tc, smoothstep(near + uPx * 1.5, near - uPx * 1.5, up));
+}
+void trunks(vec2 p, vec3 Lcol, vec3 Lpos, inout vec3 col){                                  // a few trunks near enough to catch the light
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i), z = 1.5 + 2.8 * hash11(fi * 5.1 + 2.), s = CD / (CD + z);
+    float xw = (hash11(fi * 3.7 + 1.) * 2. - 1.) * 2.4 + (fi < 2. ? sign(fi - .5) * 1.1 : 0.), hw = (.05 + .04 * hash11(fi * 9.3)) * s;
+    float qx = (p.x - xw * s) / hw; if (abs(qx) > 1.2) continue;
+    float base = HC * (1. - s), cov = smoothstep(1. + uPx / hw, 1. - uPx / hw, abs(qx)) * smoothstep(base - uPx, base + uPx, p.y);
+    vec3 n = vec3(qx, 0., -sqrt(max(1. - qx * qx, 0.))), toL = Lpos - vec3(xw, (p.y - HC) / s + HC, z); float d2 = dot(toL, toL);
+    float ndl = max((dot(n, toL) * inversesqrt(d2) + .3) / 1.3, 0.);                          // (bark is rough: light wraps a little round it)
+    float bark = .5 + .9 * vnoise(vec2(qx * 5. + fi * 7., p.y / s * 30.)) * vnoise(vec2(qx * 2. + fi, p.y / s * 4.));
+    col = mix(col, vec3(.12, .085, .06) * bark * (Lcol * (ndl / d2) * 10. * (.35 + .65 * (1. - qx * qx)) + NIGHT * .5), cov);
+  }
+}
+// A stone of the ring: an uneven ellipse half sunk in the ground. q = position inside it, rr = 1 on its outline.
+// (Which stone covers which pixel is drawn once, in JavaScript, with the same formula.)
+vec3 stoneAt(vec2 p, vec4 st, vec3 Lcol, vec3 Lpos){
+  float s = CD / (CD + st.y);
+  vec2 rad = st.z * s * vec2(1.1 + .35 * fract(st.w * 7.3 + .31), .8), q = (p - vec2(st.x * s, HC * (1. - s) + rad.y * .5)) / rad;
+  float ang = atan(q.y, q.x), rr = length(q) / (1. + .12 * sin(ang * 3. + st.w * 9.) + .07 * sin(ang * 5. + st.w * 23.) + .04 * sin(ang * 8. + st.w * 41.));
+  vec2 f = vnoise4(q * 2.1 + st.w * 5.).xy - .5;                                                       // facets
+  vec3 n = normalize(vec3(q.x + f.x * .9, q.y * .9 + .25 + f.y * .9, -sqrt(max(1. - rr * rr, 0.)) - .15));
+  vec3 P3 = vec3(st.x + q.x * st.z, st.z * (q.y * .8 + .5), st.y + n.z * st.z * .8), toL = Lpos - P3; float d2 = dot(toL, toL) + .01;
+  float ndl = max(dot(n, toL) * inversesqrt(d2), 0.);
+  vec4 g = vnoise4(q * 9. + st.w * 3.);
+  vec3 alb = mix(vec3(.1, .095, .09), vec3(.26, .235, .2), fbm3(q * 3.5 + st.w * 11.)) * (.6 + .8 * (.5 * g.x + .3 * vnoise(q * 21. + st.w) + .2 * g.y));
+  float rim = pow(clamp(rr, 0., 1.), 5.) * max(dot(normalize(q + vec2(0., .25)), normalize(toL.xy)), 0.) * step(st.y, 0.);   // light spilling over the edge of a stone seen from behind
+  vec3 vd = normalize(vec3(0., HC, -CD) - P3), hv = normalize(normalize(toL) + vd);
+  float spec = pow(max(dot(n, hv), 0.), 24.) * .06 * smoothstep(.3, .7, g.z);                              // a faint sheen on the smoother faces
+  return alb * (Lcol * ((ndl * .32 + rim * .1) / d2) + NIGHT * (.6 + .4 * n.y)) * (.45 + .55 * smoothstep(-.62, -.2, q.y)) + Lcol * (spec / d2);
+}
+// A log: charred bark with checked cracks, grey ash on top, embers glowing in the cracks where it is hot.
+vec3 logShade(int i, vec2 w, vec3 Lcol, vec3 Lpos){
+  float t, q, len; sdLog(w, i, t, q, len);
+  float rad = logR(i, t), burn = uLogR[i].y, seed = uLogR[i].z;
+  float qn = clamp(q / rad, -1., 1.), nz = sqrt(1. - qn * qn), wrap = asin(qn);
+  vec2 dir = (uLog[i].zw - uLog[i].xy) / len, perp = vec2(-dir.y, dir.x);
+  float upS = qn * sign(perp.y + 1e-4);                                                                 // +1 on the upper edge
+  vec2 bu = vec2(t * 30. + seed * 13., wrap * 2.2 + seed * 7.);
+  vec4 n1 = vnoise4(bu * vec2(.35, 2.2)), n2 = vnoise4(vec2(t * 60., wrap * 9.)), n3 = vnoise4(vec2(t * 90., wrap * 14.) + seed * 9.);
+  float bark = .6 * n1.x + .4 * vnoise(bu * vec2(1.4, 5.));                                            // ridges along the trunk
+  // charred wood checks into "alligator" blocks: long cracks along the grain, shorter deep ones across it, each row of
+  // blocks offset from the next, the lines wandering a little
+  vec2 bp = vec2(t / rad * .9 + seed * 31., wrap * 2.1 + seed * 3.) + .4 * (vnoise4(vec2(t / rad * .5, wrap * 1.3) + seed * 5.).xy - .5) + .15 * (n2.xy - .5);
+  bp.y += .45 * (vnoise(vec2(t / rad * 1.7, floor(bp.y) * 3.1 + seed)) - .5);                             // the rows of blocks are not even
+  float row = floor(bp.y); vec4 hr = texelFetch(uNoise, ivec2(mod(row * 7. + 3., 256.), 11), 0);
+  float bx = bp.x * (.8 + .7 * hr.x) + hr.y * 9.; vec4 hb = texelFetch(uNoise, ivec2(mod(floor(bx), 256.), int(mod(row + 40., 256.))), 0);
+  float fy = fract(bp.y), fx = fract(bx);
+  float crX = smoothstep(.09, .02, min(fx, 1. - fx) * (.6 + .9 * hb.z)) * step(.15, hb.y), crY = smoothstep(.1, .03, min(fy, 1. - fy)) * smoothstep(.3, .6, hr.z) * hb.w * smoothstep(.2, .6, vnoise(vec2(bp.x * 1.3, row * 5.)));
+  float crack = max(crX, crY * smoothstep(.98, .8, abs(qn)));                                          // (seen edge-on at the outline, the long cracks close up)
+  vec2 ck = vec2(.1, hb.x);
+  float fine = .5 * n3.x + .3 * vnoise(vec2(t * 200., wrap * 31.) + seed) + .2 * n3.y;
+  float charred = smoothstep(0., .5, burn);
+  float ash = smoothstep(.5, .8, n1.y + .3 * fine) * smoothstep(-.2, .7, upS);                          // grey ash settles on top
+  vec3 alb = mix(vec3(.105, .07, .045) * (.45 + 1.1 * bark), vec3(.016, .015, .015) * (.45 + .8 * ck.y + .7 * fine) + vec3(.06, .057, .054) * ash, charred);
+  alb *= mix(1., 1. - .8 * crack, charred);
+  vec2 toL = Lpos.xy - w; float dl2 = dot(toL, toL) + .05;
+  float bump = (.5 - crack) * .5 + (fine - .5) * .6 + (hb.y - .5) * .5;                                // the blocks stand proud of the cracks, each tilted its own way
+  float ndl = max(dot(perp * qn, toL) * inversesqrt(dl2) + .35 * bump, 0.) * .9 + .12 * nz;            // lit along the edge that faces the flames
+  vec3 c = alb * (Lcol * (ndl / dl2) * .2 + NIGHT) * (.45 + .55 * smoothstep(1., .75, abs(qn)));    // the round of the log turns away at its outline
+  vec2 pc = (w - vec2(0., .06)) * vec2(1., 1.5);
+  float hs = smoothstep(.3, .82, .6 * vnoise(vec2(t * 7. + seed * 5., wrap * 1.1 + uTime * .18 + seed * 11.)) + .4 * vnoise(vec2(t * 19. - uTime * .1, wrap * 2.6 + seed)) + .25 * (uEmber - .8));   // hot patches drift over the log
+  float under = .5 + .5 * smoothstep(.5, -.7, upS);                                                    // the undersides, over the coals, are the hottest
+  float h = burn * uEmber * (.08 + 1.2 * exp(-dot(pc, pc) / .022)) * hs * under * (.85 + .3 * vnoise(vec2(hb.x * 57., uTime * .9)));
+  // embers: only where the wood is really hot do the cracks glow (deep cracks more than shallow), and the char blocks
+  // between them only at the very hottest; most of the network stays black
+  float gc = crack * smoothstep(.12, .45, h) * (.3 + .7 * hb.w);
+  return c + glow(min(h * (.3 * smoothstep(.45, .85, h) + .95 * gc) * (i == 3 ? .7 : 1.), 1.05)) * (.4 + .6 * nz);
+}
+vec3 backdrop(vec2 p, vec3 Lcol, vec3 Lpos){
+  vec4 sm = texture(uSMap, (p - uView.xy) / uView.zw);
+  vec3 c = p.y < HC ? mix(ground(p, Lcol, Lpos, sm.a), vec3(.0028, .0032, .0036), smoothstep(HC - .015, HC, p.y)) : sky(p, Lcol);
+  // undergrowth at the edge of the clearing: a ragged dark band of brush and grass, so there is no ruled horizon
+  float bt = HC + .004 + .032 * (fbm3(vec2(p.x * 2.6, 1.3)) - .45) + .01 * (vnoise(vec2(p.x * 41., 2.)) - .5) + .009 * pow(vnoise(vec2(p.x * 230., 3.)), 3.);
+  float ug = smoothstep(bt + uPx, bt - uPx, p.y) * smoothstep(HC - .06, HC - .015, p.y);
+  c = mix(c, vec3(.0017, .0019, .0021) + Lcol * (.0007 * vnoise(p * vec2(90., 40.))), ug);
+  trunks(p, Lcol, Lpos, c);
+  int k = (int(sm.r * 255. + .5) & 15) - 1;                                                             // the far half of the stone ring
+  if (k >= 0) c = mix(c, stoneAt(p, uStone[k], Lcol, Lpos), sm.g);
+  return c;
+}
+void main(){
+  vec2 w = uView.xy + vUv * uView.zw;
+  // the fire as a lamp: its measured brightness and centre, plus the dull glow of the ember bed
+  vec4 lum = texelFetch(uLum, ivec2(0), 0);
+  vec3 fireC = (vec3(1., .44, .11) * lum.x + uTintL * lum.y) * uLightK, embC = vec3(1., .3, .06) * (.1 * uEmber);
+  float wf = fireC.r + fireC.g + fireC.b, we = embC.r + embC.g + embC.b;
+  vec3 Lcol = fireC + embC, Lpos = vec3(lum.z * wf / (wf + we + 1e-5), (lum.w * wf + .05 * we) / (wf + we + 1e-5) + .03, 0.);
+  vec2 suv = (w - uOrg) * uInvW;
+  float inD = smoothstep(0., .05, suv.x) * smoothstep(1., .95, suv.x) * smoothstep(1., .93, suv.y) * step(0., suv.y);
+  // heat shimmer: hot air bends light, the view of what is behind the fire wobbles along the temperature gradient
+  vec2 e = 5. / uARes, e2 = 11. / uARes;
+  vec2 gT = vec2(texture(uA, suv + vec2(e.x, 0.)).z - texture(uA, suv - vec2(e.x, 0.)).z, texture(uA, suv + vec2(0., e.y)).z - texture(uA, suv - vec2(0., e.y)).z)
+    + .5 * vec2(texture(uA, suv + vec2(e2.x, e2.y)).z - texture(uA, suv - vec2(e2.x, -e2.y)).z, texture(uA, suv + vec2(-e2.x, e2.y)).z - texture(uA, suv - vec2(e2.x, e2.y)).z);
+  vec3 col = backdrop(w + clamp(gT * uShim, -.006, .006) * inD * smoothstep(.04, .16, w.y), Lcol, Lpos);
+  // the heap of coals between the logs
+  float mh = .06 * pow(max(1. - w.x * w.x / .04, 0.), .6) + .025 * (vnoise(vec2(w.x * 22., 3.)) - .5) + .012 * (vnoise(vec2(w.x * 70., 7.)) - .5);
+  float mb = -.004 - .012 * vnoise(vec2(w.x * 30., 5.)) * smoothstep(.2, .1, abs(w.x));                // (its foot spills out towards the camera, unevenly)
+  float mcov = smoothstep(mh + uPx, mh - uPx, w.y) * smoothstep(mb - uPx, mb + uPx, w.y);
+  if (mcov > 0.) col = mix(col, coal(w * vec2(42., 50.), uEmber * min(1.35 - 2. * abs(w.x), .95), Lcol * .12), mcov);   // (the logs above shade the heap from the flames)
+  // The simulation is one slice, but a real flame is a body some centimetres deep: the camera sums the light of several
+  // sheets along each ray, each swaying a little differently. So the slice is read four times, displaced by slow noise that
+  // grows with height (the layers part as they rise), and each copy is given a depth in the pile (z: -1 front .. 1 back).
+  vec2 dw[4]; vec4 zf;
+  for (int k = 0; k < 4; k++) {
+    float fk = float(k);
+    vec4 nn = vnoise4(vec2(w.x * 13. + fk * 31.7, w.y * 7. - uTime * (.8 + .25 * fk) + fk * 7.3));
+    dw[k] = k == 0 ? vec2(0.) : (nn.xy - .5) * vec2(.016, .01) * (.25 + 3.5 * max(w.y - .03, 0.));
+    zf[k] = (k == 0 ? 0. : k == 1 ? -.62 : k == 2 ? .62 : -.25) + .7 * (nn.z - .5);
+  }
+  // the logs: find the nearest that covers this pixel (they are listed back to front), shade only that one. Each layer of
+  // flame is in front of a log or behind it by depth; the camera looks down on the logs, so flame rising off a log's upper
+  // side is more often in front of it than flame near its underside.
+  // the heap, and the loose coals and ash of the bed, are on the camera's side of the lowest flames
+  float lowc = smoothstep(.006, -.004, w.y - .01 - .012 * vnoise(vec2(w.x * 55., 1.7))) * smoothstep(.24, .18, abs(w.x));
+  vec4 occl = vec4(max(.92 * mcov, .9 * lowc));
+  int l1 = -1, l2 = -1; float c1 = 0., c2 = 0.;
+  for (int i = 0; i < 6; i++) {
+    float on = uLogR[i].w; if (on < .01) continue;
+    float t, q, len, cv = smoothstep(uPx, -uPx, sdLog(w, i, t, q, len)) * min(on * 4., 1.);
+    if (cv > 0.) {
+      l2 = l1; c2 = c1; l1 = i; c1 = cv;
+      vec2 dir = (uLog[i].zw - uLog[i].xy) / len;
+      float up = clamp(q / uLogR[i].x, -1., 1.) * sign(dir.x + 1e-4);                                 // +1 on the upper edge
+      float lz = (i == 0 ? .7 : i == 3 ? -.9 : i == 1 ? -.45 : i == 2 ? -.3 : -.2) + .45 * up;
+      occl = max(occl, cv * smoothstep(-.18, .18, zf - lz));
+    }
+  }
+  if (l1 >= 0) { vec3 ls = logShade(l1, w, Lcol, Lpos); col = mix(mix(col, ls * .8, c2), ls, c1); }    // (under its soft edge: the log behind, much like it)
+  // the fire itself: glowing soot and gas in front of all that, smoke and steam lit by the fire
+  vec4 a = texBicubic(uA, suv, uARes), b = texBicubic(uB, suv, uARes);
+  vec4 bs = texBicubic(uB, suv, uARes * .25);                                                          // smoke and steam, seen soft (it is a 3D veil, not a sheet)
+  float T = max(a.z, 0.), soot = max(b.x, 0.) * inD, steam = max(bs.z, 0.) * inD;
+  // the salts of driftwood colour the flame in streaks and patches where a grain of them burns, not evenly
+  float sMask = mix(1., smoothstep(.5, .75, vnoise(vec2(w.x * 55., w.y * 11. - uTime * 2.6))), uSaltStreak);
+  vec3 es, et; fireEmit(T, soot, clamp(b.w, 0., 1.) * sMask, max(texBicubic(uR, suv, uARes).x, 0.), max(a.w, 0.), es, et);
+  float gas0 = 1. - smoothstep(.2, .8, texture(uM, suv).x);                                           // (inside the wood the slice holds no flame)
+  es *= gas0; et *= 1. - smoothstep(.04, .4, texBicubic(uM, suv, uARes * .4).x);                      // (nor a blue skin drawn round the wood's outline)
+  // luminous soot comes in streaks along the flow, not as an even sheet
+  float stk = .72 + .56 * vnoise(vec2(w.x * 46., w.y * 5. - uTime * 2.2));
+  vec3 E = .4 * (es * stk + et) * (1. - occl.x);
+  float sootA = .4 * soot, TA = .4 * T;
+  for (int k = 1; k < 4; k++) {
+    vec2 uv = suv + dw[k] * uInvW;
+    float inK = smoothstep(0., .05, uv.x) * smoothstep(1., .95, uv.x) * smoothstep(1., .93, uv.y) * step(0., uv.y);
+    vec4 ak = texBicubic(uA, uv, uARes), bk = texBicubic(uB, uv, uARes);
+    vec3 esk, etk; fireEmit(max(ak.z, 0.), max(bk.x, 0.) * inK, clamp(bk.w, 0., 1.) * sMask, 0., max(ak.w, 0.), esk, etk);
+    float gk = 1. - smoothstep(.2, .8, texture(uM, uv).x); esk *= gk; etk *= gk;
+    float sk = .72 + .56 * vnoise(vec2(w.x * 46. + float(k) * 17.1, w.y * 5. - uTime * (2. + .3 * float(k))));
+    E += .2 * (esk * sk + etk) * (1. - occl[k]);
+    sootA += .2 * max(bk.x, 0.) * inK; TA += .2 * max(ak.z, 0.);
+  }
+  E += .6 * et * (1. - occl.x);                                                                        // (the blue of the burning gas is read only once)
+  T = TA; soot = sootA;
+  float cool = 1. - smoothstep(.25, .6, T), smoke = .5 * max(bs.x, 0.) * inD * cool * uSmokeVis;
+  vec2 dL = w - Lpos.xy;
+  float sf = steam / (steam + smoke + 1e-4);                                                           // how much of the veil is steam (white droplets) rather than smoke (grey soot)
+  vec3 lit = Lcol * (.04 / (dot(dL, dL) + .06)) * mix(1., 1.4 * exp(-5. * max(w.y, 0.)), sf) + mix(NIGHT * 3., vec3(.016, .018, .021), sf);   // steam: warm from the coals below, cold night grey higher up
+  vec3 scat = (1. - exp(-1.2 * (smoke + .8 * steam))) * lit * mix(vec3(.5, .47, .45), vec3(.88, .92, 1.), sf);
+  col = col * exp(-uKappa * soot * (1. - cool) - .5 * smoke - .9 * steam) + E * inD + scat;
+  // the stones on the camera's side of the fire
+  vec4 sm = texture(uSMap, vUv); int k = (int(sm.r * 255. + .5) >> 4) - 1;
+  if (k >= 0) col = mix(col, stoneAt(w, uStone[k], Lcol, Lpos), sm.b);
+  o = vec4(min(col, vec3(60.)), 1.);
+}`
+  const pScene = F.program(SCENE)
+  // bloom: a pyramid of blurs (dual filtering), then the lens and the film
+  const pBDown = F.program(`uniform sampler2D uSrc; uniform vec2 uSTexel;
+void main(){ vec2 h = uSTexel; o = vec4((4. * texture(uSrc, vUv).rgb + texture(uSrc, vUv + h).rgb + texture(uSrc, vUv - h).rgb + texture(uSrc, vUv + vec2(h.x, -h.y)).rgb + texture(uSrc, vUv + vec2(-h.x, h.y)).rgb) / 8., 1.); }`)
+  const pBUp = F.program(`uniform sampler2D uSrc, uBase; uniform vec2 uSTexel;
+void main(){ vec2 h = .5 * uSTexel;
+  vec3 s = texture(uSrc, vUv + vec2(-2. * h.x, 0.)).rgb + texture(uSrc, vUv + vec2(2. * h.x, 0.)).rgb + texture(uSrc, vUv + vec2(0., 2. * h.y)).rgb + texture(uSrc, vUv + vec2(0., -2. * h.y)).rgb
+    + 2. * (texture(uSrc, vUv + h).rgb + texture(uSrc, vUv - h).rgb + texture(uSrc, vUv + vec2(h.x, -h.y)).rgb + texture(uSrc, vUv + vec2(-h.x, h.y)).rgb);
+  o = vec4(texture(uBase, vUv).rgb + s / 12., 1.); }`)
+  const pFinal = F.program(G.tonemap + `uniform sampler2D uScene, uBloom; uniform float uExpo, uBloomK, uTime, uAspect;
+void main(){
+  vec3 c = texture(uScene, vUv).rgb + texture(uBloom, vUv).rgb * uBloomK;
+  vec2 q = (vUv - .5) * vec2(min(uAspect, 1.4), 1.); c *= uExpo * (1. - .42 * dot(q, q));
+  c += dot(c, vec3(.3, .5, .2)) * vec3(.03, .035, .07);       // channel crosstalk: a very bright orange turns yellow, then white, as on film
+  c = toSrgb(aces(c));
+  float gr = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61., vec2(12.9898, 78.233))) * 43758.5453) - .5;
+  o = vec4(dither(c + gr * .014 * (c + .03), gl_FragCoord.xy), 1.);
+}`)
+
+  boot.push(Math.round(performance.now()))
+  // ------------------------------------------------------------------ the fire place
+  const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) }
+  const logs = [
+    { a: [-0.2, 0.082], b: [0.19, 0.064], r: 0.036, seed: 0.13, burn: 1, on: 1 },        // lying at the back, on the coals
+    { a: [-0.205, 0.032], b: [0.045, 0.185], r: 0.03, seed: 0.37, burn: 1, on: 1 },       // leaning in from the left
+    { a: [0.22, 0.032], b: [-0.04, 0.16], r: 0.032, seed: 0.61, burn: 1, on: 1 },      // leaning in from the right
+    { a: [-0.165, 0.027], b: [0.17, 0.03], r: 0.03, seed: 0.83, burn: 1, on: 1 },       // lying in front, bedded in the ash (the coals show only in a few gaps under it)
+    { a: [-0.15, 0.135], b: [0.12, 0.108], r: 0.025, seed: 0.29, burn: 0, on: 0, fall: 0, vy: 0, age: 0, r0: 0.025 },   // two places for logs thrown on
+    { a: [-0.09, 0.078], b: [0.17, 0.15], r: 0.024, seed: 0.71, burn: 0, on: 0, fall: 0, vy: 0, age: 0, r0: 0.024 }
+  ]
+  const stones = []
+  for (let k = 0; k < NS; k++) { const th = (k + 0.5 + 0.35 * (hash(k) - 0.5)) / NS * 2 * Math.PI, R = 0.34 + 0.04 * hash(k + 20); stones.push([R * Math.cos(th), R * Math.sin(th), 0.03 + 0.042 * hash(k + 40), hash(k + 60)]) }
+  stones.sort((p, q) => q[1] - p[1])
+  const uStone = new Float32Array(NS * 4); stones.forEach((s, i) => uStone.set(s, i * 4))
+  const HC = 0.3, CD = 1.8                       // camera height and distance (the same numbers as in the picture shader)
+  const sst = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  // Which stone covers each pixel, and the stones' long shadows on the ground, drawn once per picture size in JavaScript
+  // (in the shader this was a loop over all twelve stones at every pixel). One byte each: far stone + 16 * near stone,
+  // far coverage, near coverage, shadow.
+  function stoneMap(w, h, view) {
+    const d = new Uint8Array(w * h * 4), px = view[3] / h, fr = x => x - Math.floor(x)
+    for (let i = 3; i < d.length; i += 4) d[i] = 255
+    stones.forEach(([sx, sz, sr, seed], k) => {
+      const s = CD / (CD + sz), rx = sr * s * (1.1 + 0.35 * fr(seed * 7.3 + 0.31)), ry = sr * s * 0.8, cx = sx * s, cy = HC * (1 - s) + ry * 0.5, aa = 1.5 * px / ry
+      const i0 = Math.max(0, Math.floor((cx - 1.3 * rx - view[0]) / view[2] * w)), i1 = Math.min(w - 1, Math.ceil((cx + 1.3 * rx - view[0]) / view[2] * w))
+      const j0 = Math.max(0, Math.floor((cy - 0.75 * ry - view[1]) / view[3] * h)), j1 = Math.min(h - 1, Math.ceil((cy + 1.3 * ry - view[1]) / view[3] * h))
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const qx = (view[0] + (i + 0.5) / w * view[2] - cx) / rx, qy = (view[1] + (j + 0.5) / h * view[3] - cy) / ry, ang = Math.atan2(qy, qx)
+        const rr = Math.hypot(qx, qy) / (1 + 0.12 * Math.sin(ang * 3 + seed * 9) + 0.07 * Math.sin(ang * 5 + seed * 23) + 0.04 * Math.sin(ang * 8 + seed * 41))
+        const cov = sst(1 + aa, 1 - aa, rr) * sst(-0.62 - aa, -0.62 + aa, qy); if (cov <= 0) continue
+        const o = (j * w + i) * 4
+        if (sz >= 0) { d[o] = (d[o] & 240) | (k + 1); d[o + 1] = Math.round(cov * 255) } else { d[o] = (d[o] & 15) | ((k + 1) << 4); d[o + 2] = Math.round(cov * 255) }
+      }
+    })
+    // shadows: is the straight line from a point of the ground to the fire blocked by a stone? (every second pixel)
+    const Ly = 0.17, jh = Math.min(h, Math.ceil((HC - view[1]) / view[3] * h))
+    for (let j = 0; j < jh; j += 2) {
+      const py = view[1] + (j + 1) / h * view[3], s = Math.max(1 - py / HC, 0.012), gz = CD * (1 / s - 1)
+      for (let i = 0; i < w; i += 2) {
+        const gx = (view[0] + (i + 1) / w * view[2]) / s; if (gx * gx + gz * gz > 9) continue
+        const d2 = gx * gx + Ly * Ly + gz * gz; let sh = 1
+        for (let k = 0; k < NS && sh > 0.004; k++) {
+          const st = stones[k], ax = st[0] - gx, ay = st[2] * 0.4, az = st[1] - gz, tt = Math.min(1, Math.max(0, (ax * -gx + ay * Ly + az * -gz) / d2))
+          sh *= sst(st[2] * 0.5, st[2] * 1.15, Math.hypot(-gx * tt - ax, Ly * tt - ay, -gz * tt - az))
+        }
+        const v = Math.round(sh * 255), o = (j * w + i) * 4 + 3
+        d[o] = v; if (i + 1 < w) d[o + 4] = v; if (j + 1 < h) { d[o + w * 4] = v; if (i + 1 < w) d[o + w * 4 + 4] = v }
+      }
+    }
+    return F.target(w, h, { format: 'rgba8', filter: 'nearest', data: d })
+  }
+  // The tree line: heights of a far and a near row of conifers along x (every tree a narrow triangle of its own height)
+  const treeTex = (function () {
+    const N = 2048, d = new Uint8Array(N * 4), fr = x => x - Math.floor(x), h1 = n => fr(Math.sin(n * 91.345 + 7.13) * 43758.5453)
+    const vn = x => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return h1(i) * (1 - u) + h1(i + 1) * u }
+    const fbm1 = x => 0.5 * vn(x) + 0.25 * vn(x * 2.03 + 17.7) + 0.125 * vn(x * 4.1 + 31.1) + 0.0625 * vn(x * 8.3 + 5.3)
+    const top = (x, off, sc) => { const xs = x * sc + off, id = Math.floor(xs); let t = 0; for (let k = -1; k <= 1; k++) { const i = id + k, h = h1(i * 1.31 + off), cx = i + 0.2 + 0.6 * h1(i * 2.17 + off * 3); t = Math.max(t, 0.35 + 0.65 * h - Math.abs(xs - cx) * (3.6 + 2.4 * h)) } return t }
+    for (let i = 0; i < N; i++) {
+      const x = (i / N - 0.5) * 6
+      const far = 0.13 + 0.1 * fbm1(x * 0.8 + 3) + 0.17 * Math.max(top(x, 3, 6), 0.8 * top(x, 20, 8.3)), near = 0.02 + 0.09 * fbm1(x * 0.6 + 9) + 0.4 * Math.max(top(x, 11, 2.6), 0.75 * top(x, 31, 3.7))
+      const a = Math.min(65535, Math.round(far * 65536)), b = Math.min(65535, Math.round(near * 65536))
+      d[i * 4] = a >> 8; d[i * 4 + 1] = a & 255; d[i * 4 + 2] = b >> 8; d[i * 4 + 3] = b & 255
+    }
+    return F.target(N, 1, { format: 'rgba8', filter: 'nearest', data: d })
+  })()
+  const uLog = new Float32Array(NL * 4), uLogR = new Float32Array(NL * 4)
+  const SETS = [
+    { sootY: 1, saltAmt: 0, saltFlat: 0, saltCut: 0, tintA: [0.08, 0.4, 1], tintB: [0.05, 1, 0.45], tintGain: 0, blue: 1, q: 1, tintSoot: 2.5, etCap: 0.1 },          // wood
+    { sootY: 0.9, saltAmt: 1, saltFlat: 0, saltCut: 0.5, tintA: [0.07, 0.42, 1], tintB: [0.04, 1, 0.42], tintGain: 0.6, blue: 1.2, q: 1, tintSoot: 0.7, etCap: 0.22 },   // driftwood: copper salts, in streaks inside a yellow flame
+    { sootY: 0.05, saltAmt: 1, saltFlat: 1, saltCut: 0, tintA: [0.1, 0.3, 1], tintB: [0.11, 0.32, 1], tintGain: 0.12, blue: 0.5, q: 0.85, tintSoot: 2.5, etCap: 0.1 }     // alcohol: almost no soot, a dim see-through blue flame that lights little
+  ]
+  const cur = JSON.parse(JSON.stringify(SETS[0]))
+  let setI = 0, sizePad = 1, wet = 0, fan = 0, calm = 0, crackle = 0, slow = false, gustAmb = 0, emberKick = 0
+  let simT = 0, stepN = 0, bassS = 0, amb = 0, nextLog = 0
+  const gusts = [], hands = [], bursts = []
+  const sn = (t, k) => Math.sin(t + k * 12.9898) * 0.5 + Math.sin(t * 2.31 + k * 78.233) * 0.3 + Math.sin(t * 4.87 + k * 37.719) * 0.2
+  const rnd = (a, b) => a + Math.random() * (b - a)
+  function gust(x, y, r, fx, fy, heat, fuel, life) { if (gusts.length < 8) gusts.push({ x, y, r, fx, fy, heat, fuel, life, age: 0 }) }
+  function burst(x, y, chance, speed) { if (bursts.length < 12) bursts.push([x, y, chance, speed]) }
+  function logPoint() { const k = Math.floor(Math.random() * 4), L = logs[k], s = Math.random(); return [L.a[0] + (L.b[0] - L.a[0]) * s, L.a[1] + (L.b[1] - L.a[1]) * s + L.r] }
+  function throwLog() {
+    const L = logs[4 + nextLog]; nextLog = 1 - nextLog
+    if (L.on > 0.5) burst((L.a[0] + L.b[0]) / 2, (L.a[1] + L.b[1]) / 2, 0.06, 1.2)   // the old one falls apart into the embers
+    L.on = 1; L.burn = 0; L.age = 0; L.fall = 0.85; L.vy = 0; L.r = L.r0; L.seed = Math.random()
+  }
+  function hit(i, v) {
+    if (i === 0) { gust(rnd(-0.06, 0.06), 0.09, 0.09, rnd(-0.4, 0.4), 1.4 * v, 0.7, 1.0, 0.25); burst(rnd(-0.08, 0.08), 0.09, 0.1 + 0.1 * v, 2.4); emberKick = 1 }
+    else if (i === 1) throwLog()
+    else if (i === 2 || i === 3) { const d = i === 2 ? 1 : -1; gustAmb += d * (1.1 + 0.9 * v); gust(-d * 0.42, rnd(0.15, 0.3), 0.16, d * 1.6 * v, 0, 0, 0, 0.5) }
+    else if (i <= 6) setI = i - 4
+    else if (i === 7) sizePad = Math.min(1.9, sizePad * 1.25)
+    else if (i === 8) sizePad = Math.max(0.45, sizePad / 1.25)
+    else if (i === 9) wet = 1
+    else if (i === 10) { for (let k = 0; k < 3; k++) { const p = logPoint(); burst(p[0], p[1], 0.1, 2.6) } emberKick = 0.6 }
+    else if (i === 11) fan = 1.8
+    else if (i === 12) crackle = 3.5
+    else if (i === 13) { calm = 3; gustAmb = 0; gusts.length = 0 }
+    else if (i === 14) { gust(rnd(-0.08, 0.08), 0.1, 0.13, 0, 0.8, 1.0, 3.0, 0.5); burst(0, 0.12, 0.07, 2) }
+    else if (i === 15) slow = !slow
+  }
+
+  // ------------------------------------------------------------------ grids
+  let S = null, V = null                         // what depends on the picture's shape; what depends on its size
+  const c32 = x => Math.ceil(x / 32 - 1e-6) * 32
+  const noiseTex = (function () {                 // 256 x 256 random bytes, tiling
+    const d = new Uint8Array(256 * 256 * 4); let x = 0x2545F491
+    for (let i = 0; i < d.length; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; d[i] = (x >>> 8) & 255 }
+    return F.target(256, 256, { format: 'rgba8', wrap: 'repeat', data: d })
+  })()
+  const sp = F.doubleMrt(32, 16, [{ format: F.float32 ? 'rgba32f' : 'rgba16f', filter: 'nearest' }, { format: F.float32 ? 'rgba32f' : 'rgba16f', filter: 'nearest' }])
+  const lum1 = F.target(16, 16, { format: 'rgba16f', filter: 'nearest' }), lum = F.double(1, 1, { format: 'rgba16f', filter: 'nearest' }), stat = F.target(8, 8, { format: 'rgba16f', filter: 'nearest' })
+  function viewOf() {                             // the part of the world in the picture: x0, y0, width, height
+    const asp = canvas.width / canvas.height, Hv = Math.max(0.88, 0.74 / asp), Wv = Hv * asp   // filmed close; the fire fills the width on a phone held upright
+    return [-Wv / 2, -0.19 * Math.pow(Hv, 0.8) - 0.45 * Math.max(Hv - 0.95, 0), Wv, Hv]   // (in a tall frame the camera looks a little lower, the fire sits near the middle)
+  }
+  function build() {
+    if (S) { [S.fld, S.t1, S.t2, S.curl, S.M].forEach(F.dispose); S.mg.forEach(g => { F.dispose(g.p); F.dispose(g.rhs); F.dispose(g.res) }) }
+    const asp = canvas.width / canvas.height, [, yb, Wv, Hv] = viewOf()
+    const cell = coarse ? Math.min(P.cell, 224) : P.cell, dx = 1 / cell
+    const nx = c32(Math.min(Wv + 0.16, 1.28) * cell), ny = c32(Math.min(Hv + yb + 0.14, 1.3) * cell)
+    S = { asp, view: viewOf(), nx, ny, dx, W: [nx * dx, ny * dx], invW: [1 / (nx * dx), 1 / (ny * dx)], org: [-nx * dx / 2, 0] }
+    const L3 = [{ format: 'rgba16f' }, { format: 'rgba16f' }, { format: 'rg16f' }]
+    S.fld = F.doubleMrt(nx, ny, L3); S.t1 = F.mrt(nx, ny, L3); S.t2 = F.mrt(nx, ny, L3)
+    S.curl = F.target(nx, ny, { format: 'rg16f' }); S.M = F.target(nx, ny, { format: 'rgba16f' })
+    S.mg = []
+    for (let w = nx, h = ny, s = 1; ; w /= 2, h /= 2, s *= 2) {
+      S.mg.push({ p: F.double(w, h, { format: PF }), rhs: F.target(w, h, { format: PF }), res: F.target(w, h, { format: PF }), texel: [1 / w, 1 / h], h2: s * s })
+      if (w % 2 || h % 2 || Math.min(w, h) < 16) break
+    }
+    F.draw(pInit, {}, S.fld.read); F.draw(pInit, {}, S.fld.write)
+  }
+  function buildView() {
+    if (V) { F.dispose(V.scene); F.dispose(V.smap); V.down.forEach(F.dispose); V.up.forEach(F.dispose) }
+    S.view = viewOf()
+    V = { w: canvas.width, h: canvas.height, scene: F.target(canvas.width, canvas.height, { format: 'rgba16f' }), smap: stoneMap(canvas.width, canvas.height, S.view), down: [], up: [] }
+    for (let w = canvas.width >> 1, h = canvas.height >> 1, i = 0; i < 7 && Math.min(w, h) >= 6; w >>= 1, h >>= 1, i++) { V.down.push(F.target(w, h, { format: 'rgba16f' })); V.up.push(F.target(w, h, { format: 'rgba16f' })) }
+  }
+
+  // ------------------------------------------------------------------ one simulation step
+  const zero4 = n => new Float32Array(n * 4), zero2 = n => new Float32Array(n * 2)
+  const uSplat = zero4(4), uSplatF = zero4(4), uHand = zero4(3), uHandV = zero2(3)
+  function smoothP(g, n) { for (let i = 0; i < n; i++) { F.draw(pJac, { uP: g.p, uRhs: g.rhs, uTexel: g.texel, uH2: g.h2, uOm: 0.8 }, g.p.write); g.p.swap() } }
+  function vcycle() {
+    const mg = S.mg, L = mg.length
+    for (let l = 0; l < L; l++) {
+      const g = mg[l]
+      if (l > 0) F.clear(g.p.read)
+      if (l === L - 1) { smoothP(g, 12); break }
+      smoothP(g, 2)
+      F.draw(pRes, { uP: g.p, uRhs: g.rhs, uTexel: g.texel, uH2: g.h2 }, g.res)
+      F.draw(pRestrict, { uSrc: g.res, uSTexel: g.texel }, mg[l + 1].rhs)
+    }
+    for (let l = L - 2; l >= 0; l--) { const g = mg[l]; F.draw(pProl, { uP: g.p, uC: mg[l + 1].p }, g.p.write); g.p.swap(); smoothP(g, 2) }
+  }
+  function sizeNow() { return pSize.value * sizePad * (1 + 0.3 * bassS) * (1 + 0.6 * Math.min(fan, 1)) }
+  function setLogs() {
+    for (let i = 0; i < NL; i++) { const L = logs[i], f = L.fall || 0; uLog.set([L.a[0], L.a[1] + f, L.b[0], L.b[1] + f], i * 4); uLogR.set([L.r, L.burn, L.seed, L.on], i * 4) }
+  }
+  function geometry() {
+    setLogs()
+    F.draw(pGeom, { uNoise: noiseTex, uLog, uLogR, uOrg: S.org, uW: S.W, uDx: S.dx, uTime: simT, uSize: (sizeNow() - 1) * 0.22 }, S.M)
+  }
+  function step(dt) {
+    simT += dt; stepN++
+    const { fld, dx, W, invW, org } = S, texel = [1 / S.nx, 1 / S.ny]
+    // slowly changing things
+    wet = Math.max(0, wet - dt / 14);             // a soaked fire hisses and smoulders for ten seconds or so before it catches again
+    fan = Math.max(0, fan - dt); calm = Math.max(0, calm - dt); emberKick *= Math.exp(-dt * 1.6)
+    gustAmb *= Math.exp(-dt * 0.9)
+    for (const k in cur) { const tgt = SETS[setI][k], f = Math.min(1, dt * 1.6); if (typeof tgt === 'number') cur[k] += (tgt - cur[k]) * f; else for (let j = 0; j < 3; j++) cur[k][j] += (tgt[j] - cur[k][j]) * f }
+    for (let i = 4; i < NL; i++) {                 // logs that were thrown on: fall, land, catch, burn down
+      const L = logs[i]; if (L.on < 0.01) continue
+      if (L.fall > 0) { L.vy -= 9 * dt; L.fall += L.vy * dt; if (L.fall <= 0) { L.fall = 0; burst((L.a[0] + L.b[0]) / 2, (L.a[1] + L.b[1]) / 2, 0.09, 2.2); emberKick = 0.8 } }
+      else { L.age += dt; L.burn = Math.min(1, L.age / 5); if (L.age > 70) { L.r = Math.max(0.006, L.r - dt * 0.003); if (L.r <= 0.0065) L.on = 0 } }
+    }
+    amb = calm > 0 ? 0 : pWind.value * 1.3 + gustAmb + 0.1 * sn(simT * 0.21, 1) + 0.06 * sn(simT * 0.57, 2)
+    uSplatF.fill(0)
+    for (let i = gusts.length - 1; i >= 0; i--) {
+      const g = gusts[i]; g.age += dt
+      if (g.age >= g.life) { gusts.splice(i, 1); continue }
+      if (i < 4) { const env = Math.sin(Math.PI * g.age / g.life) * dt / g.life * 1.57; uSplat.set([g.x, g.y, 0.5 / (g.r * g.r), 0], i * 4); uSplatF.set([g.fx * env, g.fy * env, g.heat * env, g.fuel * env], i * 4) }
+    }
+    for (let i = 0; i < 3; i++) {
+      const h = hands[i]; uHand[i * 4 + 3] = h ? h.grip : 0
+      if (h) { uHand[i * 4] = h.x; uHand[i * 4 + 1] = h.y; uHand[i * 4 + 2] = 0.5 / (0.032 * 0.032); uHandV[i * 2] = h.vx; uHandV[i * 2 + 1] = h.vy }
+    }
+    if (crackle > 0) { crackle -= dt; if (Math.random() < dt * 7) { const p = logPoint(); burst(p[0], p[1], 0.012 + 0.02 * Math.random(), 2.2) } }
+    const A = fld.read.texs[0], B = fld.read.texs[1]
+    const common = { uVel: A, uTexel: texel, uInvW: invW }
+    // 1. carry everything along the flow (MacCormack)
+    F.draw(pAdv, { ...common, uSrcA: A, uSrcB: B, uDt: dt }, S.t1)
+    F.draw(pAdv, { ...common, uSrcA: S.t1.texs[0], uSrcB: S.t1.texs[1], uDt: -dt }, S.t2)
+    F.draw(pMac, { ...common, uB: B, uFA: S.t1.texs[0], uFB: S.t1.texs[1], uBA: S.t2.texs[0], uBB: S.t2.texs[1], uDt: dt, uMac: P.mac }, fld.write); fld.swap()
+    // 2. combustion and forces
+    F.draw(pCurlP, { uVel: fld.read.texs[0], uTexel: texel, uInvDx: 1 / dx }, S.curl)
+    const size = sizeNow()
+    F.draw(pForce, { uVel: fld.read.texs[0], uB: fld.read.texs[1], uCurl: S.curl, uM: S.M, uTexel: texel, uW: W, uOrg: org, uDt: dt,
+      uNu: Math.min(0.2, P.nu * dt / (dx * dx)), uKap: Math.min(0.2, P.kap * dt / (dx * dx)), uKapS: Math.min(0.2, P.kapS * dt / (dx * dx)), uBuoy: P.buoy * dt, uConf: P.conf * pFlick.value * dx * dt, uConfE: 1,
+      uDragK: (P.drag + (calm > 0 ? 3 : 0)) * dt, uEdgeK: 4 * dt, uEdgeW: 0.08, uVmax: P.vmax, uAmb: amb,
+      uFuel: P.fuel * dt * size, uFuelMax: Math.min(1.6, 0.8 + 0.5 * size), uPilotT: P.pilotT, uPilotK: P.pilotK, uTig: P.tig, uBurnF: 1 - Math.exp(-P.kburn * dt), uSt: P.st, uQ: P.q * cur.q,
+      uSootY: P.soot * cur.sootY, uKox: P.kox * dt, uC1: P.c1, uC4: P.c4, uMixF: 1 - Math.exp(-P.kmix * (1 + 1.5 * Math.min(fan, 1)) * dt),
+      uSmokeKeep: Math.exp(-P.smokeK * dt), uSteamKeep: Math.exp(-0.35 * dt), uSaltKeep: Math.exp(-1.5 * dt),
+      uNoise: noiseTex, uTime: simT, uSmoulder: 1.2 * dt * 4 * wet * (1 - wet) * (wet > 0.03 ? 1 : 0),
+      uExpand: P.expand * dx / dt, uInject: P.inject / 3 * Math.sqrt(size), uRateK: 0.05 / dt, uSaltAmt: cur.saltAmt, uSaltFlat: cur.saltFlat, uSaltCut: cur.saltCut, uWet: wet, uSteamSrc: 5 * dt * wet * wet * wet,
+      uSplat, uSplatF, uHand, uHandV }, fld.write); fld.swap()
+    // 3. make the flow incompressible (apart from the expansion of burning gas)
+    F.draw(pDiv, { uVel: fld.read.texs[0], uR: fld.read.texs[2], uTexel: texel }, S.mg[0].rhs)
+    vcycle()
+    F.draw(pGrad, { uVel: fld.read.texs[0], uB: fld.read.texs[1], uR: fld.read.texs[2], uP: S.mg[0].p, uTexel: texel }, fld.write); fld.swap()
+    // 4. sparks
+    const b = bursts.length ? bursts.shift() : [0, 0, 0, 0]
+    F.draw(pSpark, { uS0: sp.read.texs[0], uS1: sp.read.texs[1], uVel: fld.read.texs[0], uM: S.M, uOrg: org, uInvW: invW, uVTexel: texel, uDt: dt, uTime: simT,
+      uRate: P.sparks * pSparks.value * Math.sqrt(size) * (1 - wet) * dt / 480, uAmb: amb, uDrag: P.sdrag, uLog, uLogR, uBurst: b }, sp.write); sp.swap()
+  }
+
+  // ------------------------------------------------------------------ one picture
+  function emitU() {
+    return { uTintA: cur.tintA, uTintB: cur.tintB, uWien: P.wien, uKappa: P.kappa, uGain: P.gain, uTintGain: cur.tintGain, uBlueGain: P.blue * cur.blue, uTintSoot: cur.tintSoot, uEtCap: cur.etCap }
+  }
+  function render(a) {
+    const { fld, view } = S, A = fld.read.texs[0], B = fld.read.texs[1], R = fld.read.texs[2], eu = emitU()
+    F.draw(pLum1, { ...eu, uA: A, uB: B, uR: R, uOrg: S.org, uW: S.W }, lum1)
+    F.draw(pLum2, { uSrc: lum1, uPrev: lum, uArea: S.W[0] * S.W[1], uK: Math.min(1, a.dt * 30) }, lum.write); lum.swap()
+    const ember = (0.8 + 0.12 * sn(simT * 0.9, 5) + 0.3 * bassS + 0.7 * Math.min(fan, 1) + 0.6 * emberKick) * (1 - 0.72 * wet)
+    const tl = [0, 1, 2].map(j => 0.2 * (cur.tintA[j] + cur.tintB[j]) + 0.6 * [0.75, 0.8, 0.9][j])   // the gas's light on the scene: mostly its brightness, a little of its colour
+    setLogs()
+    F.draw(pScene, { ...eu, uNoise: noiseTex, uSMap: V.smap, uTrees: treeTex, uA: A, uB: B, uR: R, uM: S.M, uLum: lum, uARes: [S.nx, S.ny], uOrg: S.org, uInvW: S.invW, uView: view, uTintL: tl, uSaltStreak: 1 - cur.saltFlat,
+      uTime: simT, uPx: view[3] / canvas.height, uShim: P.shim,uEmber: ember, uSmokeVis: pSmoke.value, uLightK: P.light, uStone, uLog, uLogR }, V.scene)
+    drawSparks(sp, V.scene, view, Math.max(0.0011, 1.05 * view[3] / canvas.height), 26)
+    const n = V.down.length
+    for (let i = 0; i < n; i++) { const src = i ? V.down[i - 1] : V.scene; F.draw(pBDown, { uSrc: src, uSTexel: src.texel }, V.down[i]) }
+    for (let i = n - 2; i >= 0; i--) { const src = i === n - 2 ? V.down[n - 1] : V.up[i + 1]; F.draw(pBUp, { uSrc: src, uBase: V.down[i], uSTexel: src.texel }, V.up[i]) }
+    F.draw(pFinal, { uScene: V.scene, uBloom: n > 1 ? V.up[0] : V.down[0], uExpo: P.expo * pExpo.value, uBloomK: P.bloom / Math.max(1, n) * 3, uTime: a.t || simT, uAspect: canvas.width / canvas.height }, null)
+  }
+
+  // ------------------------------------------------------------------ run
+  const DT = 1 / P.hz, steps = FluidKit.stepper(P.hz, 4), MAXPX = 1700000
+  F.fit(1.5, MAXPX); build(); buildView(); gl.finish(); boot.push(Math.round(performance.now()))
+  function warm(n) { for (let i = 0; i < n; i++) { if (i % 4 === 0) geometry(); step(DT); if (i % 40 === 39) gl.flush() } }
+  warm(Q.has('warm') ? FluidKit.warm : 300); gl.finish(); boot.push(Math.round(performance.now()))
+  const ptr = F.pointers()
+  const trace = Q.has('trace') ? [] : null       // ?trace=1: record brightness and height of the fire every frame (slow; for measuring the flicker)
+  // tuning probe: node tools/fluid-shot.mjs fluid-fire --eval "__fire.stats()"
+  window.__fire = { P, boot, time() {
+      const px = new Uint8Array(4), sync = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) }, a = { dt: 0.016, t: 0 }
+      render(a); sync(); let t = performance.now(); for (let i = 0; i < 20; i++) step(DT); sync(); const st = (performance.now() - t) / 20
+      t = performance.now(); for (let i = 0; i < 10; i++) render(a); sync(); const r = (performance.now() - t) / 10
+      return { stepMs: +st.toFixed(2), renderMs: +r.toFixed(2), canvas: [canvas.width, canvas.height], grid: [S.nx, S.ny] } }, stats() {
+    F.draw(pStat, { uA: S.fld.read.texs[0], uB: S.fld.read.texs[1] }, stat)
+    const d = F.read(stat), l = F.read(lum); let mT = 0, aT = 0, mV = 0, aS = 0
+    for (let i = 0; i < 64; i++) { mT = Math.max(mT, d[i * 4]); aT += d[i * 4 + 1] / 64; mV = Math.max(mV, d[i * 4 + 2]); aS += d[i * 4 + 3] / 64 }
+    const f = x => +x.toFixed(3)
+    const tr = {}; if (trace && trace.length > 60) { const n = trace.length, T = trace[n - 1][0] - trace[0][0]; for (const [k, name] of [[1, 'lum'], [2, 'height']]) { let m = 0, sd = 0, zc = 0; for (const r of trace) m += r[k] / n; for (let i = 0; i < n; i++) { sd += (trace[i][k] - m) ** 2 / n; if (i && (trace[i][k] - m) * (trace[i - 1][k] - m) < 0) zc++ } tr[name] = { mean: f(m), sd: f(Math.sqrt(sd)), hz: f(zc / 2 / T) } } tr.secs = f(T) }
+    return { trace: tr, simT: f(simT), grid: [S.nx, S.ny, S.mg.length], canvas: [canvas.width, canvas.height], maxT: f(mT), meanT: f(aT), maxV: f(mV), meanSoot: f(aS), lum: Array.from(l).map(f), amb: f(amb) } } }
+
+  kit.loop(a => {
+    if (F.fit(1.5, MAXPX)) { if (Math.abs(canvas.width / canvas.height / S.asp - 1) > 0.03) { build(); warm(240) } buildView() }
+    F.tick()
+    for (const [i, v] of pending.splice(0)) hit(i, v)
+    bassS += (musicK * a.bass - bassS) * Math.min(1, a.dt * 6)
+    if (!quiet && a.onset && Math.random() < 0.7 * Math.min(1, musicK)) { const p = logPoint(); burst(p[0], p[1], 0.006 + 0.008 * (a.onsetStrength || 0), 1.8) }   // a pop of sparks
+    hands.length = 0
+    const view = S.view
+    for (const p of ptr.update()) {
+      if (hands.length >= 3) break
+      let vx = p.justDown ? 0 : p.dx * view[2] / Math.max(a.dt, 0.008), vy = p.justDown ? 0 : p.dy * view[3] / Math.max(a.dt, 0.008)
+      const spd = Math.hypot(vx, vy); if (spd > 3) { vx *= 3 / spd; vy *= 3 / spd }
+      if (!p.down && (!p.mouse || spd < 0.03)) continue
+      hands.push({ x: view[0] + p.x * view[2], y: view[1] + p.y * view[3], vx, vy, grip: p.down ? 0.7 : 0.3 })
+    }
+    steps.rate = P.hz * (slow ? 0.4 : 1)
+    const n = steps(a.dt)
+    if (n > 0) geometry()
+    for (let i = 0; i < n; i++) step(DT)
+    render(a)
+    if (boot.length < 8) { if (boot.length === 4) gl.finish(); boot.push(Math.round(performance.now())) }
+    if (trace) { const l = F.read(lum); trace.push([simT, l[0] + l[1], l[3]]) }
+  })
+})()
+else kit.loop(() => {})
+</script></body></html>
