@@ -152,5 +152,9 @@
   $('rand').onclick = () => { const arch = P.archived(); const pool = all.filter(e => !arch.has(e.slug)); const e = pool[Math.floor(Math.random() * pool.length)]; if (e) location.href = e.slug + '/' }
   addEventListener('hashchange', () => { const t = tagFromHash(); if (t !== tag) { tag = t; ss('gallery.tag', t); render() } })
   P.onChange(render)
+  // Where favourites / archive live: shared through the host, or this browser only
+  const SYNC_TEXT = { synced: ['☁ Favourites and archive synced across your devices', 'ok'], syncing: ['☁ Syncing favourites…', ''], offline: ['☁ Can\'t reach the sync right now: changes are kept here and sent later', 'warn'], local: ['Favourites and archive are saved in this browser', ''] }
+  const showSync = s => { const el = $('sync'), [t, c] = SYNC_TEXT[s] || SYNC_TEXT.local; el.textContent = t; el.className = 'g-sync ' + c }
+  P.onStatus(showSync); showSync(P.status())
   render()
 })()

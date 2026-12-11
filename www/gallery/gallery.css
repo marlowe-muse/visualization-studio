@@ -59,6 +59,7 @@ html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4
 .g-fav[aria-pressed="true"] { color: var(--gold); border-color: #f5c04aaa; }
 @media (hover: hover) { .g-card:not(.fav):not(.arch) .g-act { opacity: 0; transition: opacity .12s; } .g-card:hover .g-act, .g-card:focus-within .g-act { opacity: 1; } }
 .g-empty { color: var(--dim); padding: 20px 0; }
+.g-sync { font-size: 12px; color: var(--dim); white-space: nowrap; } .g-sync.ok { color: #9be59b; } .g-sync.warn { color: #f5c04a; }
 @media (max-width: 640px) {   /* phones: tags on one swipeable line, so the cards start near the top */
   .g-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
   .g-tags::-webkit-scrollbar { display: none; }
