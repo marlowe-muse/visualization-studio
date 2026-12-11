@@ -493,7 +493,7 @@ vec4 backlit(vec2 uv){
  c+=vec3(1.)*.28*exp(-pow((dw-1.02)*30.,2.));
  return vec4(c,1.);
 }
-void main(){if(uBk.x>0.){o=backlit(gl_FragCoord.xy/uRes);return;}vec2 uv=gl_FragCoord.xy/uRes,d=uv-.5;float sp=spotS();vec3 c=texture(uAcc,uv).rgb+texture(uBloom,uv).rgb*(uBloomAmt+uBloomFx*sp);if(uEchoW>0.)c+=texture(uEcho,uv).rgb*uEchoW*sp;c+=vec3(.005,.006,.014)*(1.-length(d));c=pow(1.-exp(-c*1.25),vec3(.92));o=vec4(c*(1.-dot(d,d)*.7),1.);}`
+void main(){vec2 uv=gl_FragCoord.xy/uRes;if(uBk.y>.5){vec3 c=texture(uAcc,uv).rgb;if(uEchoW>0.)c=mix(c,max(c,texture(uEcho,uv).rgb),uEchoW*.75);if(uBk.x<=.5){float sp=spotS();c+=texture(uBloom,uv).rgb*(uBloomAmt*.42+uBloomFx*sp*.5);c=pow(1.-exp(-max(c,0.)*1.25),vec3(.95));}o=vec4(c,1.);return;}if(uBk.x>0.){o=backlit(uv);return;}vec2 d=uv-.5;float sp=spotS();vec3 c=texture(uAcc,uv).rgb+texture(uBloom,uv).rgb*(uBloomAmt+uBloomFx*sp);if(uEchoW>0.)c+=texture(uEcho,uv).rgb*uEchoW*sp;c+=vec3(.005,.006,.014)*(1.-length(d));c=pow(1.-exp(-c*1.25),vec3(.92));o=vec4(c*(1.-dot(d,d)*.7),1.);}`
   // 2026-11-02 Bank 5 · Mirror (J-1102-21): one screen-space pass over the accumulated image,
   // run only while a mirror effect is alive (its cost does not depend on the particle count).
   // Folds (kaleidoscopes, mirrors, rotating plane, tiles) bend the lookup coordinate and are
@@ -610,7 +610,8 @@ void main(){
     const geoPack = new Float32Array(root.VizCore.FSIM_GEO_FLOATS || 68), geoRound = new Float32Array(root.VizCore.FSIM_GEO_FLOATS || 68)
     geoRound.set([0, .5, .5, .5]); for (let i = 0; i < 8; i++) geoRound[4 + i * 8] = -1
     // 2026-11-28 (v0.18.0) Ferro Sim: the GPU particle simulation (render/ferro-sim.js), made on first use.
-    let fsim = null, fsimInfo = null, glInfoCache = null, simLast = false
+    // 2026-12-10 Liquid Globs 3D (core/ferro-globs.js, render/ferro-globs.js): selectable 3D raymarched fluid.
+    let fsim = null, fglobs = null, fglobsInst = null, fsimInfo = null, glInfoCache = null, simLast = false, globsLast = false
     // A point on the screen (normalised device coordinates) → the world point on the plane through the
     // cloud's centre that faces the camera (fov .9: half the screen height = radius · tan .45 there).
     function screenToWorld(out, o, x, y, aspect, radius) {
@@ -736,18 +737,28 @@ void main(){
         // Ferrofluid window off centre: shift the picture up by cy in clip space (after the hands used the plain camera).
         if (ferroCy) for (let i = 0; i < 4; i++) mvp[i * 4 + 1] += ferroCy * mvp[i * 4 + 3]
         gl.bindVertexArray(vao); gl.disable(gl.BLEND)
-        // Ferro Sim: the fluid steps on the GPU (the cloud's own update pass rests; its particles keep their places).
+        // Ferro Sim: the fluid steps on the GPU (Classic) or 3D multi-scale globs (Globs 3D); the cloud update rests.
         let simT = null
+        const useGlobs = !!(fs && fs.engine === 'globs' && root.VizFerroGlobsGL && root.VizCore.FerroGlobs)
+        globsLast = useGlobs
         if (fs) {
-          if (!fsim) fsim = root.VizFerroSimGL.create(gl, G)
           const spU = fs.u
           // The Effect spot in sim coordinates (the window's centre = the screen's; its radius ferroWinR in NDC).
           if (spotU[0] > 0) { spU[32] = 1; spU[33] = .5 + spotU[1] * aspect / (2 * ferroWinR); spU[34] = .5 + (spotU[2] - ferroCy) / (2 * ferroWinR); spU[35] = spotU[3] / ferroWinR; spU[36] = spotU[4]; spU[24] = spU[33]; spU[25] = spU[34] }
-          const k = fsim.step(Number.isFinite(fs.simDt) ? fs.simDt : dt, spU, fs.count, fs.fluid, fs.reset, fs.rate, fs.mags || null, { kinds: fs.kinds || null, geo: ferroGeo, pack: geoPack, sub: fs.sub || 0 })
-          simT = fsim.textures()
-          const winPx = ferroWinR * h / 2, ppx = simT.n * fs.display / Math.max(50, fs.fluid * root.VizCore.fsimFluidArea(ferroGeo) * 4 * winPx * winPx)
-          fsimInfo = { substeps: k, particles: simT.n, drawn: simT.n * fs.display, pointsPerPixel: +ppx.toFixed(2), floatState: fsim.floatState, winPx: Math.round(winPx), grid: fsim.grid() }
-          fs.ppx = ppx
+          if (useGlobs) {
+            if (!fglobs) fglobs = root.VizFerroGlobsGL.create(gl, G)
+            if (!fglobsInst) fglobsInst = new root.VizCore.FerroGlobs()
+            const k = fglobsInst.step(Number.isFinite(fs.simDt) ? fs.simDt : dt, spU, fs.mags || null, fs.kinds || null, { geo: ferroGeo, count: root.VizCore.fsimGlobsCount(fs.quality), fluid: fs.fluid, reset: fs.reset, lavaLamp: fs.lavaLamp, breakup: fs.globBreakup, audio: fs.audio || null })
+            const winPx = ferroWinR * h / 2
+            fsimInfo = { engine: 'globs', substeps: k, particles: fglobsInst.n, drawn: fglobsInst.n, pointsPerPixel: 1, floatState: true, winPx: Math.round(winPx), grid: [0, 0] }
+          } else {
+            if (!fsim) fsim = root.VizFerroSimGL.create(gl, G)
+            const k = fsim.step(Number.isFinite(fs.simDt) ? fs.simDt : dt, spU, fs.count, fs.fluid, fs.reset, fs.rate, fs.mags || null, { kinds: fs.kinds || null, geo: ferroGeo, pack: geoPack, sub: fs.sub || 0 })
+            simT = fsim.textures()
+            const winPx = ferroWinR * h / 2, ppx = simT.n * fs.display / Math.max(50, fs.fluid * root.VizCore.fsimFluidArea(ferroGeo) * 4 * winPx * winPx)
+            fsimInfo = { engine: 'classic', substeps: k, particles: simT.n, drawn: simT.n * fs.display, pointsPerPixel: +ppx.toFixed(2), floatState: fsim.floatState, winPx: Math.round(winPx), grid: fsim.grid() }
+            fs.ppx = ppx
+          }
         }
         if (!fs) {
         gl.useProgram(upd.p); gl.bindFramebuffer(gl.FRAMEBUFFER, P[1 - cur].fbo); gl.viewport(0, 0, pw, ph)
@@ -764,6 +775,17 @@ void main(){
         setFerro(u, fe, state)
         gl.drawArrays(gl.TRIANGLES, 0, 3); cur = 1 - cur
         }
+        if (useGlobs) {
+          const back = !!(state.ferro && state.ferro.backlit), spU = fs.u
+          const spkAmt = Math.min(2, spU[13] * (spU[44] + .35 * Math.min(1.5, spU[37] + spU[38])))
+          fglobs.draw(accF, w, h, {
+            cy: ferroCy, winR: ferroWinR, geoPack: ferroGeo ? geoPack : geoRound,
+            packA: fglobsInst.packA, packB: fglobsInst.packB, count: fglobsInst.n, bMin: fglobsInst.bMin, bMax: fglobsInst.bMax,
+            backlit: back, gloss: Number.isFinite(fs.globGloss) ? fs.globGloss : 1, spikes: spkAmt, time: spU[23],
+            ink: fs.ink, hue: state.look.hue + state.hueOffset + hueDrift, sat: state.look.saturation, bright: state.look.brightness,
+            look: root.VizCore.ferroPresetLook('I'), paletteIndex: palettes.indexOf(state.look.palette)
+          })
+        } else {
         gl.bindFramebuffer(gl.FRAMEBUFFER, accF); gl.viewport(0, 0, w, h); gl.enable(gl.BLEND)
         gl.useProgram(fade.p); gl.blendFunc(gl.ZERO, gl.SRC_ALPHA)
         const trails0 = Math.min(.995, state.look.trails ? .1 + .885 * Math.sqrt(state.look.trails) : 0)
@@ -808,6 +830,7 @@ void main(){
         gl.uniform3f(d.uEye, Math.cos(eyeYaw) * Math.cos(eyePitch) * radius, Math.sin(eyePitch) * radius, Math.sin(eyeYaw) * Math.cos(eyePitch) * radius)
         setFerro(d, fe, state); const back = !!((fe || fs) && state.ferro && state.ferro.backlit); gl.uniform4f(d.uFLook, back ? 1 : 0, fe || fs ? 1 : 0, 0, 0)
         gl.drawArrays(gl.POINTS, 0, simT ? simT.n * fs.display : np); gl.disable(gl.BLEND)
+        }
         // Bank 5 · Mirror: src = the accumulated picture, mirrored while a mirror effect is alive.
         let src = acc
         const echoOn = fx[ECHO_I] > .002, tm = probe ? finish() : 0
@@ -859,7 +882,7 @@ void main(){
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloom.out)
         gl.uniform1i(comp.u.uAcc, 0); gl.uniform1i(comp.u.uBloom, 1); gl.uniform2f(comp.u.uRes, w, h)
         { const back = !!((fe || fs) && state.ferro && state.ferro.backlit), lk = root.VizCore.ferroPresetLook(fs ? 'I' : state.ferro ? state.ferro.preset : 'I')
-          gl.uniform4f(comp.u.uBk, back ? 1 : 0, 0, 0, fs ? 1 : state.ferro ? state.ferro.ink : 1); gl.uniform4f(comp.u.uWin, 0, ferroCy, ferroWinR, aspect)
+          gl.uniform4f(comp.u.uBk, back ? 1 : 0, useGlobs ? 1 : 0, 0, fs ? 1 : state.ferro ? state.ferro.ink : 1); gl.uniform4f(comp.u.uWin, 0, ferroCy, ferroWinR, aspect)
           { const gp = fs && ferroGeo ? geoPack : geoRound; gl.uniform4fv(comp.u.uCt, gp.subarray(0, 4)); gl.uniform4fv(comp.u.uOb, gp.subarray(4)) }
           gl.uniform3fv(comp.u.uWinC, lk.win); gl.uniform3fv(comp.u.uPanC, lk.panel); gl.uniform3fv(comp.u.uFluC, lk.fluid); gl.uniform3fv(comp.u.uGliC, lk.glint) }
         gl.uniform1f(comp.u.uBloomAmt, state.look.bloom); gl.uniform1f(comp.u.uBloomFx, fx[6] * 2 + fx[14] * 2 + (fx[SB + 4] || 0) * 1.5 + gv(GV.flash) * 1.2); setSpotS(comp.u)
@@ -910,6 +933,10 @@ void main(){
       },
       ferroHealth(view) {
         if (!ferroOn) return null
+        if (globsLast && fglobsInst) {
+          const st = fglobsInst.stats(ferroGeo), r3 = v => +v.toFixed(3)
+          return { n: st.count, bad: st.finite ? 0 : st.count, spread: r3(st.spread), box: st.box.map(r3), mean: [r3((st.centroid[0] - .5) * 2), r3((st.centroid[1] - .5) * 2)], onScreen: 1, pieces: st.pieces }
+        }
         let buf = null, stride = 1, toWin = null
         try {
           // (v0.21.0: 8 rows of the state, not all of it: a full read every second stalled the GPU in normal use)
@@ -934,7 +961,7 @@ void main(){
         return { n, bad, spread: r3(spread), box: [r3(x0), r3(y0), r3(x1), r3(y1)], mean: [r3(mx), r3(my)], onScreen: r3(vis / n) }
       },
       // Ferro Sim diagnostics: substeps last frame, particles, points drawn; read() = the state (tools only, stalls).
-      fsimInfo() { return fsimInfo }, fsimRead(which) { return fsim ? fsim.read(which) : null },
+      fsimInfo() { return fsimInfo }, fsimRead(which) { return fsim ? fsim.read(which) : null }, fsimGlobsStats() { return globsLast && fglobsInst ? fglobsInst.stats(ferroGeo) : null },
       probe(on) { probe = on ? { frames: 0, frame: 0, mirror: null } : null },
       stats() { return probe && Object.assign({ width: w, height: h, particles: np }, probe) },
       dispose() {
@@ -942,7 +969,7 @@ void main(){
         for (const p of P) { gl.deleteTexture(p.pos); gl.deleteTexture(p.vel); gl.deleteFramebuffer(p.fbo) }
         gl.deleteTexture(acc); gl.deleteFramebuffer(accF); gl.deleteVertexArray(vao); freeMirror(); freeGlitch()
         for (const p of [upd, draw, fade, comp, mirP, echoP, glP]) gl.deleteProgram(p.p)
-        if (fsim) fsim.dispose()
+        if (fsim) fsim.dispose(); if (fglobs) fglobs.dispose()
       }
     }
     return api

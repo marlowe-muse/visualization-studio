@@ -322,6 +322,19 @@
       if (source !== 'load') spotToast('Ferro Sim quality: ' + qualityLabel())
       return true
     },
+    setFsimEngine(id, source = 'panel') {
+      if (!C.FSIM_ENGINE_IDS.includes(id)) return false
+      const changed = app.state.fsim.engine !== id
+      app.state.fsim.engine = id
+      if (changed) { fsimCtl.reset(); fsimReset = true }
+      ferroChip(); app.changed()
+      if (!panelEl.hidden && source !== 'panel') app.panel.render()
+      app.menu?.refresh()
+      if (source !== 'load' && changed) spotToast(id === 'globs' ? 'Ferro Sim: Liquid Globs 3D (lava-lamp droplets & necks)' : 'Ferro Sim: Classic (GPU particle fluid)')
+      return true
+    },
+    fsimEngineNext() { return app.setFsimEngine(app.state.fsim.engine === 'globs' ? 'classic' : 'globs', 'menu') },
+    fsimGlobsStats() { return renderer?.fsimGlobsStats?.() || null },
     fsimQuality() { const fs = app.state.fsim, c = C.fsimQualityCaps(fs, qualityLevel()); return { setting: fs.quality, level: c.level, caps: c, auto: fs.quality === 'auto', why: fsimQ.why, steps: fsimQ.steps, frameMs: +fsimQ.ema.toFixed(1), software: softwareGpu(), gpu: renderer?.glInfo?.()?.gpu || '', canvas: [canvas.width, canvas.height], label: qualityLabel() } },
     // A spot by pad index (0..15) or by x, y (-1..1 of the window): Eco's and the render tool's "finger".
     // hold: true = held until fsimSpotRelease(key); false = a tap (pulls for fsim.padHold).
@@ -678,12 +691,19 @@
   }
   // Ferrofluid: the badge, the ☰ pill, the ⚡ Pulse chip.
   function ferroChip() {
-    const f = app.state.ferro
-    const b = document.getElementById('ferro-badge'); if (b) { b.hidden = !f.on; b.textContent = '🧲 ' + (simOn() ? 'Ferro Sim' : C.FERRO_PRESETS[f.preset]?.name || 'Ferro') }
+    const f = app.state.ferro, fs = app.state.fsim
+    const b = document.getElementById('ferro-badge'); if (b) { b.hidden = !f.on; b.textContent = '🧲 ' + (simOn() ? (fs.engine === 'globs' ? 'Globs 3D' : 'Ferro Sim') : C.FERRO_PRESETS[f.preset]?.name || 'Ferro') }
     const sp = document.getElementById('fsim-pill'); if (sp) { const on = simOn(); sp.textContent = on ? 'Sim on' : 'Sim off'; sp.dataset.on = on ? '1' : '0'; sp.setAttribute('aria-pressed', String(on)) }
     const pl = document.getElementById('ferro-pill'); if (pl) { pl.textContent = f.on ? 'Ferro on' : 'Ferro off'; pl.dataset.on = f.on ? '1' : '0'; pl.setAttribute('aria-pressed', String(f.on)) }
     const pu = document.getElementById('ferro-pulse'); if (pu) pu.hidden = !f.on
-    speedChip(); fsimDotsShow(); containerChip()
+    engineChip(); speedChip(); fsimDotsShow(); containerChip()
+  }
+  function engineChip() {
+    const el = document.getElementById('fsim-engine'); if (!el) return
+    const gl = app.state.fsim.engine === 'globs'
+    el.textContent = gl ? '🫧 Globs 3D' : '💧 Classic'
+    el.dataset.on = simOn() && gl ? '1' : '0'
+    el.title = 'Ferro Sim version: ' + (gl ? 'Liquid Globs 3D (lava-lamp droplets & necks)' : 'Classic (GPU particle fluid)') + ' (tap = switch)'
   }
   // v0.20.0 the ☰ → Container pill: Round → Big → Obstacles · Pegs → · Bars → · Mixed.
   const FSIM_CONTAINER_STEPS = [['round', 'pegs'], ['big', 'pegs'], ['obstacles', 'pegs'], ['obstacles', 'bars'], ['obstacles', 'mixed']]
@@ -792,7 +812,7 @@
     const qc = C.fsimQualityCaps(fs, qualityLevel()); Object.assign(fsimEff, fs); fsimEff.count = qc.count; fsimEff.rate = qc.rate; fsimEff.display = qc.display
     const u = fsimCtl.uniforms(fsimEff, { fx: fsimFx }, fsimU)
     // (the renderer puts the Effect spot in: it knows where the window sits on screen)
-    const out = { u, mags: fsimCtl.magnets(fs, fsimM, fsimK), kinds: fsimK, container: fs.container, obstacles: fs.obstacles, simDt: fsimCtl.simDt, count: qc.count, fluid: fs.fluid, rate: qc.rate, display: qc.display, sub: qc.sub, quality: qc.level, spikes: fs.spikes, ink: fs.ink, reset: fsimReset || u[39] > 0 }
+    const out = { u, mags: fsimCtl.magnets(fs, fsimM, fsimK), kinds: fsimK, container: fs.container, obstacles: fs.obstacles, engine: fs.engine || 'classic', lavaLamp: fs.lavaLamp, globBreakup: fs.globBreakup, globGloss: fs.globGloss, audio: heard || null, simDt: fsimCtl.simDt, count: qc.count, fluid: fs.fluid, rate: qc.rate, display: qc.display, sub: qc.sub, quality: qc.level, spikes: fs.spikes, ink: fs.ink, reset: fsimReset || u[39] > 0 }
     fsimReset = false
     return out
   }
@@ -1120,6 +1140,7 @@
   for (const [id, fn] of [['spot-pill', () => app.toggleSpot('menu')], ['follow-pill', () => app.toggleFollow('menu')], ['ferro-pill', () => app.toggleFerro('menu')], ['fsim-pill', () => app.toggleFerroSim('menu')], ['ferro-pulse', () => app.ferroPulse(1)]]) { const el = document.getElementById(id); if (el) el.onclick = event => { app.gesture(); fn(); event.currentTarget.blur() } }
   document.getElementById('bank-chip').onclick = () => { app.gesture(); app.setBank(bankNext(1), 'chip'); document.activeElement?.blur() }
   { const sc = document.getElementById('fsim-speed'); if (sc) sc.onclick = event => { app.gesture(); speedNext(); event.currentTarget.blur() } }
+  { const ec = document.getElementById('fsim-engine'); if (ec) ec.onclick = event => { app.gesture(); app.fsimEngineNext(); event.currentTarget.blur() } }
   { const cc = document.getElementById('fsim-container'); if (cc) cc.onclick = event => { app.gesture(); app.fsimContainerNext(); event.currentTarget.blur() } }
   canvas.addEventListener('pointerdown', () => app.gesture())
   canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); showError(new Error('The GPU context was interrupted. Waiting to restore…')) })
@@ -1176,6 +1197,7 @@
       set(k, v) {
         if (k === 'ferro.on') return app.setFerro(!!v, 'load')
         if (k === 'fsim.on') return app.setFerroSim(!!v, 'load')
+        if (k === 'fsim.engine') return app.setFsimEngine(v, 'load')
         if (k === 'fsim.count') return app.setFsimCount(+v)
         if (k === 'fsim.pulse2') return app.fsimPulse2(+v || 1)
         if (k === 'fsim.shakeNow') return app.fsimShake(+v || 1)

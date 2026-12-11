@@ -73,6 +73,7 @@
     list.push({ key: 'ferro.backlit', name: 'Ferrofluid backlit look (lit window, black glossy fluid); off = the lab\'s palettes', type: 'bool', value: state.ferro?.backlit !== false, aliases: ['backlit', 'backlight'] })
     // 2026-11-28 (v0.18.0) Ferro Sim (core/ferro-sim.js); its numbers (fsim.density …) are numeric params above.
     list.push({ key: 'fsim.on', name: 'Ferro Sim: a real particle simulation of a dense fluid floating in a lighter one; magnets and other forces push it (turns Ferrofluid mode on)', type: 'bool', value: !!(state.ferro?.on && state.fsim?.on), aliases: ['ferro sim', 'fluid sim', 'ferrofluid simulation', 'particle fluid'] })
+    list.push({ key: 'fsim.engine', name: 'Ferro Sim version: classic = GPU particle fluid, globs = Liquid Globs 3D (smooth glossy 3D lava-lamp droplets & necks)', type: 'enum', options: C.FSIM_ENGINE_IDS.slice(), value: state.fsim?.engine || 'classic', aliases: ['sim version', 'ferro version', 'lava lamp', 'globs', 'liquid globs', 'droplets'] })
     list.push({ key: 'fsim.count', name: 'Ferro Sim: simulated particles', type: 'enum', options: C.FSIM_COUNTS.slice(), value: state.fsim?.count || 32768, aliases: ['sim particles', 'fluid particles'] })
     list.push({ key: 'fsim.pulse2', name: 'Ferro Sim: pulse the second magnet now (true = one pulse)', type: 'bool', value: false, aliases: ['second magnet', 'pulse magnet two'] })
     list.push({ key: 'fsim.shakeNow', name: 'Ferro Sim: shake the cell now (true = one jolt)', type: 'bool', value: false, aliases: ['shake', 'shake it'] })

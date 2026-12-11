@@ -36,6 +36,7 @@
         <div class="mi mi-row" data-for="follow-pill"><span class="mi-i">🖐</span><span class="mi-l">Follow hands <kbd>Alt+O</kbd></span><button id="follow-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Follow hands (tap or Alt+O: with Camera hands on, the cloud is pulled toward your hands and stirred by them)">Follow off</button></div>
         <div class="mi mi-row" data-for="ferro-pill"><span class="mi-i">🧲</span><span class="mi-l">Ferrofluid <kbd>Alt+M</kbd></span><button id="ferro-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Ferrofluid mode (tap or Alt+M: a magnet-driven fluid in a backlit window; drag moves the magnet, A or a kick pad pulses it; presets in Settings → Effects)">Ferro off</button></div>
         <div class="mi mi-row" data-for="fsim-pill"><span class="mi-i">💧</span><span class="mi-l">Ferro Sim <kbd>Alt+Shift+M</kbd></span><button id="fsim-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Ferro Sim (tap or Alt+Shift+M: a particle simulation of a dense fluid floating in a lighter liquid; drag holds the magnet, A or a kick pad pulses it; forces in Settings → Effects)">Sim off</button></div>
+        <div class="mi mi-row" data-for="fsim-engine"><span class="mi-i">🫧</span><span class="mi-l">Sim version</span><button id="fsim-engine" class="chip spot-pill mi-pill" data-on="0" aria-label="Ferro Sim version (tap = switch between Classic particle fluid and Liquid Globs 3D lava-lamp droplets)">💧 Classic</button></div>
         <div class="mi mi-row" data-for="fsim-container"><span class="mi-i">▭</span><span class="mi-l">Container</span><button id="fsim-container" class="chip spot-pill mi-pill" data-on="0" aria-label="Ferro Sim container (tap = next: Round, Big, Obstacles with Pegs, Bars or Mixed)">◯ Round</button></div>
         <button id="menu-fav" class="mi" role="menuitem" title="Star the last effect played (Alt+S · Numpad * · Star on the Mikro)"><span class="mi-i" id="menu-fav-icon">☆</span><span class="mi-l">Favourite <kbd>Alt+S</kbd></span><span class="mi-s" id="menu-fav-state">play an effect first</span></button>
       </section>
@@ -77,6 +78,7 @@
   <script src="core/spot.js"></script>
   <script src="core/ferro.js"></script>
   <script src="core/ferro-sim.js"></script>
+  <script src="core/ferro-globs.js"></script>
   <script src="core/search.js"></script>
   <script src="core/fullscreen.js"></script>
   <script src="core/sources.js"></script>
@@ -96,6 +98,7 @@
   <script src="audio/drums.js"></script>
   <script src="render/gl.js"></script>
   <script src="render/ferro-sim.js"></script>
+  <script src="render/ferro-globs.js"></script>
   <script src="render/cloud.js"></script>
   <script src="ui/overlay.js"></script>
   <script src="ui/legend.js"></script>
