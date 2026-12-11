@@ -226,7 +226,9 @@
     hud.querySelector('.vk-fs').onclick = toggleFs
     // ← → walk the gallery in index order, keeping the audio source (2026-11-05)
     function go(step) {
-      const nav = list => { const i = list.findIndex(e => e.slug === slug), n = list[(i + step + list.length) % list.length]; if (n) location.href = '../' + n.slug + '/?src=' + (source === 'none' ? (saved.source || 'demo') : source) }
+      // skip entries archived in the gallery (gallery/prefs.js key; 2026-12-11), but keep this one so the walk has a place to start
+      let arch = new Set(); try { arch = new Set(JSON.parse(localStorage.getItem('gallery.archived') || '[]')) } catch (_) {}
+      const nav = all => { const list = all.filter(e => e.slug === slug || !arch.has(e.slug)); const i = list.findIndex(e => e.slug === slug), n = list[(i + step + list.length) % list.length]; if (n) location.href = '../' + n.slug + '/?src=' + (source === 'none' ? (saved.source || 'demo') : source) }
       if (root.GALLERY_ENTRIES) return nav(root.GALLERY_ENTRIES)
       const sc = document.createElement('script'); sc.src = '../entries.js'; sc.onload = () => nav(root.GALLERY_ENTRIES || []); document.head.append(sc)
     }

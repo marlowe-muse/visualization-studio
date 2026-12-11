@@ -17,6 +17,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "air-element/thumb.jpg"
  },
  {
@@ -38,6 +39,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "arm-lasers/thumb.jpg"
  },
  {
@@ -57,6 +59,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "arrival-threshold/thumb.jpg"
  },
  {
@@ -76,6 +79,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "ascii-scene/thumb.jpg"
  },
  {
@@ -94,6 +98,7 @@ window.GALLERY_ENTRIES = [
    "3d"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "audio-blob/thumb.jpg"
  },
  {
@@ -115,6 +120,7 @@ window.GALLERY_ENTRIES = [
    "sunset"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "audio-terrain-flight/thumb.jpg"
  },
  {
@@ -136,6 +142,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "aura-colour-reading/thumb.jpg"
  },
  {
@@ -157,6 +164,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "aurora-3d-sky/thumb.jpg"
  },
  {
@@ -175,6 +183,7 @@ window.GALLERY_ENTRIES = [
    "spectrum"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "aurora-curtains/thumb.jpg"
  },
  {
@@ -194,6 +203,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "aurora-portal/thumb.jpg"
  },
  {
@@ -215,6 +225,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "bamboo-wind/thumb.jpg"
  },
  {
@@ -234,6 +245,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "bar-city/thumb.jpg"
  },
  {
@@ -253,6 +265,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "bar-poem/thumb.jpg"
  },
  {
@@ -271,6 +284,7 @@ window.GALLERY_ENTRIES = [
    "polar"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:38:24-05:00",
   "thumb": "beat-clock-spiral/thumb.jpg"
  },
  {
@@ -290,6 +304,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "beat-dominoes/thumb.jpg"
  },
  {
@@ -308,6 +323,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:28:14-05:00",
   "thumb": "beat-tunnel/thumb.jpg"
  },
  {
@@ -327,6 +343,7 @@ window.GALLERY_ENTRIES = [
    "frame-difference"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "body-aura/thumb.jpg"
  },
  {
@@ -348,6 +365,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "body-point-cloud/thumb.jpg"
  },
  {
@@ -369,6 +387,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "body-rain/thumb.jpg"
  },
  {
@@ -390,6 +409,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "body-instrument-meter/thumb.jpg"
  },
  {
@@ -409,6 +429,7 @@ window.GALLERY_ENTRIES = [
    "lab-banks"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "bpm-tapper-visual/thumb.jpg"
  },
  {
@@ -428,6 +449,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:55:48-05:00",
   "thumb": "breath-floor/thumb.jpg"
  },
  {
@@ -447,6 +469,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "breath-guide/thumb.jpg"
  },
  {
@@ -466,6 +489,7 @@ window.GALLERY_ENTRIES = [
    "pads"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "breath-of-the-crowd/thumb.jpg"
  },
  {
@@ -485,6 +509,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:42:01-05:00",
   "thumb": "breathing-architecture/thumb.jpg"
  },
  {
@@ -503,6 +528,7 @@ window.GALLERY_ENTRIES = [
    "particles"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:36:35-05:00",
   "thumb": "build-and-drop/thumb.jpg"
  },
  {
@@ -522,6 +548,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "call-and-response/thumb.jpg"
  },
  {
@@ -543,6 +570,7 @@ window.GALLERY_ENTRIES = [
    "sparks"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T23:32:33-05:00",
   "thumb": "fluid-fire/thumb.jpg"
  },
  {
@@ -564,6 +592,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:25:08-05:00",
   "thumb": "cave-crystals/thumb.jpg"
  },
  {
@@ -583,6 +612,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "chakra-column/thumb.jpg"
  },
  {
@@ -602,6 +632,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "chroma-ghosts/thumb.jpg"
  },
  {
@@ -621,6 +652,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "chromatic-bloom/thumb.jpg"
  },
  {
@@ -640,6 +672,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "closing-circle/thumb.jpg"
  },
  {
@@ -659,6 +692,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:55:48-05:00",
   "thumb": "colour-of-the-room/thumb.jpg"
  },
  {
@@ -680,6 +714,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "coloured-shadows/thumb.jpg"
  },
  {
@@ -699,6 +734,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "crt-channel-flip/thumb.jpg"
  },
  {
@@ -719,6 +755,7 @@ window.GALLERY_ENTRIES = [
    "instancing"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "crystal-growth/thumb.jpg"
  },
  {
@@ -740,6 +777,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "crystal-heart/thumb.jpg"
  },
  {
@@ -760,6 +798,7 @@ window.GALLERY_ENTRIES = [
    "circles"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "crowd-sim/thumb.jpg"
  },
  {
@@ -779,6 +818,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "dance-floor-heatmap/thumb.jpg"
  },
  {
@@ -800,6 +840,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "dance-hall-lights/thumb.jpg"
  },
  {
@@ -819,6 +860,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:42:01-05:00",
   "thumb": "dance-instructor/thumb.jpg"
  },
  {
@@ -841,6 +883,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "dance-trail-sculpture/thumb.jpg"
  },
  {
@@ -862,6 +905,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "desert-night-fire/thumb.jpg"
  },
  {
@@ -880,6 +924,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "disco-ball/thumb.jpg"
  },
  {
@@ -899,6 +944,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "disco-chickens/thumb.jpg"
  },
  {
@@ -918,6 +964,7 @@ window.GALLERY_ENTRIES = [
    "lab-banks"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "droplet-zero-g/thumb.jpg"
  },
  {
@@ -937,6 +984,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "drum-constellations/thumb.jpg"
  },
  {
@@ -956,6 +1004,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "duet-mirror/thumb.jpg"
  },
  {
@@ -975,6 +1024,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "earth-element/thumb.jpg"
  },
  {
@@ -996,6 +1046,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "echo-choir/thumb.jpg"
  },
  {
@@ -1015,6 +1066,7 @@ window.GALLERY_ENTRIES = [
    "mood"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "ecstatic-arc/thumb.jpg"
  },
  {
@@ -1035,6 +1087,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "edge-neon-cam/thumb.jpg"
  },
  {
@@ -1054,6 +1107,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:42:01-05:00",
   "thumb": "emotion-compass/thumb.jpg"
  },
  {
@@ -1074,6 +1128,7 @@ window.GALLERY_ENTRIES = [
    "bass"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "ferrofluid/thumb.jpg"
  },
  {
@@ -1093,6 +1148,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "fire-element/thumb.jpg"
  },
  {
@@ -1114,6 +1170,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "fireflies-forest/thumb.jpg"
  },
  {
@@ -1133,6 +1190,7 @@ window.GALLERY_ENTRIES = [
    "journey"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "five-rhythms/thumb.jpg"
  },
  {
@@ -1155,6 +1213,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "floating-islands/thumb.jpg"
  },
  {
@@ -1174,6 +1233,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "floor-light/thumb.jpg"
  },
  {
@@ -1196,6 +1256,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "floor-projection-sim/thumb.jpg"
  },
  {
@@ -1217,6 +1278,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T23:30:57-05:00",
   "thumb": "fluid-gas-giant/thumb.jpg"
  },
  {
@@ -1236,6 +1298,7 @@ window.GALLERY_ENTRIES = [
    "lab-banks"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "gate-pulse-grid/thumb.jpg"
  },
  {
@@ -1256,6 +1319,7 @@ window.GALLERY_ENTRIES = [
    "spectrum"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "geodesic-dome/thumb.jpg"
  },
  {
@@ -1275,6 +1339,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:55:48-05:00",
   "thumb": "giant-count/thumb.jpg"
  },
  {
@@ -1294,6 +1359,7 @@ window.GALLERY_ENTRIES = [
    "lab-banks"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "glitch-portrait/thumb.jpg"
  },
  {
@@ -1315,6 +1381,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "gpgpu-curl-particles/thumb.jpg"
  },
  {
@@ -1336,6 +1403,7 @@ window.GALLERY_ENTRIES = [
    "galaxy"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "gravity-well-hands/thumb.jpg"
  },
  {
@@ -1355,6 +1423,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "grounding-roots/thumb.jpg"
  },
  {
@@ -1374,6 +1443,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "gyroid-cathedral/thumb.jpg"
  },
  {
@@ -1393,6 +1463,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "halftone-pop/thumb.jpg"
  },
  {
@@ -1414,6 +1485,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-16",
+  "created": "2026-11-16T21:57:10-05:00",
   "thumb": "hand-dance/thumb.jpg"
  },
  {
@@ -1434,6 +1506,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "hand-light-painter/thumb.jpg"
  },
  {
@@ -1454,6 +1527,7 @@ window.GALLERY_ENTRIES = [
    "wave"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "hand-theremin-visual/thumb.jpg"
  },
  {
@@ -1473,6 +1547,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "heart-coherence/thumb.jpg"
  },
  {
@@ -1492,6 +1567,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "heartbeat-field/thumb.jpg"
  },
  {
@@ -1510,6 +1586,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "hex-pulse-floor/thumb.jpg"
  },
  {
@@ -1530,6 +1607,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "hype-crowd/thumb.jpg"
  },
  {
@@ -1549,6 +1627,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "in-sync-web/thumb.jpg"
  },
  {
@@ -1570,6 +1649,7 @@ window.GALLERY_ENTRIES = [
    "webgl2"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T22:42:03-05:00",
   "thumb": "fluid-incense-smoke/thumb.jpg"
  },
  {
@@ -1591,6 +1671,7 @@ window.GALLERY_ENTRIES = [
    "webgl2"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T22:40:10-05:00",
   "thumb": "fluid-ink-drop/thumb.jpg"
  },
  {
@@ -1611,6 +1692,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "ink-marbling/thumb.jpg"
  },
  {
@@ -1631,6 +1713,7 @@ window.GALLERY_ENTRIES = [
    "ripples"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "instanced-cube-wave/thumb.jpg"
  },
  {
@@ -1650,6 +1733,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "instrument-conversation/thumb.jpg"
  },
  {
@@ -1669,6 +1753,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "intention-card/thumb.jpg"
  },
  {
@@ -1690,6 +1775,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "jellyfish-deep/thumb.jpg"
  },
  {
@@ -1712,6 +1798,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "jump-shockwave/thumb.jpg"
  },
  {
@@ -1731,6 +1818,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "kaleido-flowers/thumb.jpg"
  },
  {
@@ -1749,6 +1837,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "kaleido-tunnel/thumb.jpg"
  },
  {
@@ -1770,6 +1859,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "kaleidoscope-room-3d/thumb.jpg"
  },
  {
@@ -1789,6 +1879,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "key-weather/thumb.jpg"
  },
  {
@@ -1808,6 +1899,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "kite-festival/thumb.jpg"
  },
  {
@@ -1830,6 +1922,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "lantern-festival/thumb.jpg"
  },
  {
@@ -1849,6 +1942,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "laser-show/thumb.jpg"
  },
  {
@@ -1869,6 +1963,7 @@ window.GALLERY_ENTRIES = [
    "webgl2"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T22:39:56-05:00",
   "thumb": "fluid-lava-lamp/thumb.jpg"
  },
  {
@@ -1890,6 +1985,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "lava-lamp-3d/thumb.jpg"
  },
  {
@@ -1911,6 +2007,7 @@ window.GALLERY_ENTRIES = [
    "crowd"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "led-wall-stage/thumb.jpg"
  },
  {
@@ -1932,6 +2029,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "light-saber-limbs/thumb.jpg"
  },
  {
@@ -1951,6 +2049,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "light-weaving/thumb.jpg"
  },
  {
@@ -1972,6 +2071,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "limb-spectrum/thumb.jpg"
  },
  {
@@ -1990,6 +2090,7 @@ window.GALLERY_ENTRIES = [
    "reflection"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "liquid-chrome/thumb.jpg"
  },
  {
@@ -2009,6 +2110,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "liquid-crystal-display/thumb.jpg"
  },
  {
@@ -2028,6 +2130,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:42:01-05:00",
   "thumb": "loop-braid/thumb.jpg"
  },
  {
@@ -2047,6 +2150,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "mandala-builder/thumb.jpg"
  },
  {
@@ -2067,6 +2171,7 @@ window.GALLERY_ENTRIES = [
    "liquid"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "marching-cubes-blob/thumb.jpg"
  },
  {
@@ -2088,6 +2193,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "marey-strobe/thumb.jpg"
  },
  {
@@ -2109,6 +2215,7 @@ window.GALLERY_ENTRIES = [
    "morph"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "math-surfaces/thumb.jpg"
  },
  {
@@ -2128,6 +2235,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "memory-palace/thumb.jpg"
  },
  {
@@ -2149,6 +2257,7 @@ window.GALLERY_ENTRIES = [
    "webgl2"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T23:33:00-05:00",
   "thumb": "fluid-milk-and-soap/thumb.jpg"
  },
  {
@@ -2168,6 +2277,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "mirror-hall-dancers/thumb.jpg"
  },
  {
@@ -2187,6 +2297,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "mirror-kaleido-cam/thumb.jpg"
  },
  {
@@ -2208,6 +2319,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "mirror-me-avatar/thumb.jpg"
  },
  {
@@ -2226,6 +2338,7 @@ window.GALLERY_ENTRIES = [
    "shader"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:34:11-05:00",
   "thumb": "moire-beat/thumb.jpg"
  },
  {
@@ -2245,6 +2358,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "motion-heat/thumb.jpg"
  },
  {
@@ -2264,6 +2378,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "motion-particles-flow/thumb.jpg"
  },
  {
@@ -2287,6 +2402,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:25:08-05:00",
   "thumb": "mountain-sunrise-flight/thumb.jpg"
  },
  {
@@ -2308,6 +2424,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:28:58-05:00",
   "thumb": "movement-vocabulary/thumb.jpg"
  },
  {
@@ -2327,6 +2444,7 @@ window.GALLERY_ENTRIES = [
    "lab-banks"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "murmuration-sky/thumb.jpg"
  },
  {
@@ -2347,6 +2465,7 @@ window.GALLERY_ENTRIES = [
    "space"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:02:56-05:00",
   "thumb": "n-body-dance/thumb.jpg"
  },
  {
@@ -2365,6 +2484,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "neon-echo-shapes/thumb.jpg"
  },
  {
@@ -2384,6 +2504,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "neon-words/thumb.jpg"
  },
  {
@@ -2405,6 +2526,7 @@ window.GALLERY_ENTRIES = [
    "spectrum"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "night-drive-city/thumb.jpg"
  },
  {
@@ -2425,6 +2547,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "northern-lake/thumb.jpg"
  },
  {
@@ -2447,6 +2570,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:25:08-05:00",
   "thumb": "ocean-bioluminescence/thumb.jpg"
  },
  {
@@ -2466,6 +2590,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "ocean-of-bodies/thumb.jpg"
  },
  {
@@ -2484,6 +2609,7 @@ window.GALLERY_ENTRIES = [
    "ambient"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "ocean-swell/thumb.jpg"
  },
  {
@@ -2502,6 +2628,7 @@ window.GALLERY_ENTRIES = [
    "storm"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "onset-lightning/thumb.jpg"
  },
  {
@@ -2521,6 +2648,7 @@ window.GALLERY_ENTRIES = [
    "beat-grid"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "onset-map/thumb.jpg"
  },
  {
@@ -2542,6 +2670,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "origami-fold/thumb.jpg"
  },
  {
@@ -2561,6 +2690,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "paper-boats/thumb.jpg"
  },
  {
@@ -2583,6 +2713,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "partner-sync/thumb.jpg"
  },
  {
@@ -2602,6 +2733,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:55:48-05:00",
   "thumb": "tribal-pattern-wall/thumb.jpg"
  },
  {
@@ -2621,6 +2753,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "peak-moment/thumb.jpg"
  },
  {
@@ -2642,6 +2775,7 @@ window.GALLERY_ENTRIES = [
    "webgl2"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T23:25:31-05:00",
   "thumb": "fluid-rheoscopic/thumb.jpg"
  },
  {
@@ -2663,6 +2797,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "phoenix-rising/thumb.jpg"
  },
  {
@@ -2682,6 +2817,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "pixel-crowd-cam/thumb.jpg"
  },
  {
@@ -2703,6 +2839,7 @@ window.GALLERY_ENTRIES = [
    "spectrum"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "planet-rings/thumb.jpg"
  },
  {
@@ -2723,6 +2860,7 @@ window.GALLERY_ENTRIES = [
    "morph"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "point-cloud-morph/thumb.jpg"
  },
  {
@@ -2741,6 +2879,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:56:09-05:00",
   "thumb": "polyrhythm-wheels/thumb.jpg"
  },
  {
@@ -2762,6 +2901,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "pose-calligraphy/thumb.jpg"
  },
  {
@@ -2783,6 +2923,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "pose-constellations/thumb.jpg"
  },
  {
@@ -2804,6 +2945,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "pose-mandala/thumb.jpg"
  },
  {
@@ -2824,6 +2966,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "pose-ribbons/thumb.jpg"
  },
  {
@@ -2843,6 +2986,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "prayer-flags/thumb.jpg"
  },
  {
@@ -2865,6 +3009,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T23:34:13-05:00",
   "thumb": "fluid-rain-glass/thumb.jpg"
  },
  {
@@ -2886,6 +3031,7 @@ window.GALLERY_ENTRIES = [
    "noir"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:25:08-05:00",
   "thumb": "rain-on-neon/thumb.jpg"
  },
  {
@@ -2905,6 +3051,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "ritual-drum-circle/thumb.jpg"
  },
  {
@@ -2926,6 +3073,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "sacred-forest-canopy/thumb.jpg"
  },
  {
@@ -2945,6 +3093,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "safe-strobe/thumb.jpg"
  },
  {
@@ -2964,6 +3113,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "set-timer-arc/thumb.jpg"
  },
  {
@@ -2983,6 +3133,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "shadow-animals/thumb.jpg"
  },
  {
@@ -3002,6 +3153,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "shadow-clone-dance/thumb.jpg"
  },
  {
@@ -3021,6 +3173,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "silence-garden/thumb.jpg"
  },
  {
@@ -3043,6 +3196,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "silhouette-galaxy/thumb.jpg"
  },
  {
@@ -3064,6 +3218,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "skeleton-fireworks/thumb.jpg"
  },
  {
@@ -3085,6 +3240,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "skeleton-strings/thumb.jpg"
  },
  {
@@ -3104,6 +3260,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "smoke-and-light/thumb.jpg"
  },
  {
@@ -3124,6 +3281,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T22:40:41-05:00",
   "thumb": "fluid-soap-film/thumb.jpg"
  },
  {
@@ -3143,6 +3301,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:42:01-05:00",
   "thumb": "song-portrait/thumb.jpg"
  },
  {
@@ -3162,6 +3321,7 @@ window.GALLERY_ENTRIES = [
    "pads"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:40:54-05:00",
   "thumb": "sound-garden/thumb.jpg"
  },
  {
@@ -3179,6 +3339,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:31:11-05:00",
   "thumb": "spectrum-rose/thumb.jpg"
  },
  {
@@ -3198,6 +3359,7 @@ window.GALLERY_ENTRIES = [
    "lab-banks"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:20:45-05:00",
   "thumb": "spike-garden/thumb.jpg"
  },
  {
@@ -3217,6 +3379,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "stained-glass-pulse/thumb.jpg"
  },
  {
@@ -3237,6 +3400,7 @@ window.GALLERY_ENTRIES = [
    "line-art"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:02:56-05:00",
   "thumb": "standing-waves/thumb.jpg"
  },
  {
@@ -3258,6 +3422,7 @@ window.GALLERY_ENTRIES = [
    "drop"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "starship-hyperdrive/thumb.jpg"
  },
  {
@@ -3278,6 +3443,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:13:26-05:00",
   "thumb": "stillness-reward/thumb.jpg"
  },
  {
@@ -3297,6 +3463,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "stomp-mosaic/thumb.jpg"
  },
  {
@@ -3318,6 +3485,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "stone-circle-solstice/thumb.jpg"
  },
  {
@@ -3337,6 +3505,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:55:48-05:00",
   "thumb": "sun-and-moon/thumb.jpg"
  },
  {
@@ -3359,6 +3528,7 @@ window.GALLERY_ENTRIES = [
    "calm"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T22:45:03-05:00",
   "thumb": "fluid-pool-caustics/thumb.jpg"
  },
  {
@@ -3378,6 +3548,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "sunrise-set/thumb.jpg"
  },
  {
@@ -3396,6 +3567,7 @@ window.GALLERY_ENTRIES = [
    "experiment"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:33:24-05:00",
   "thumb": "surprise-engine/thumb.jpg"
  },
  {
@@ -3415,6 +3587,7 @@ window.GALLERY_ENTRIES = [
    "retro"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:39:12-05:00",
   "thumb": "synthwave-road/thumb.jpg"
  },
  {
@@ -3436,6 +3609,7 @@ window.GALLERY_ENTRIES = [
    "immersive"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:25:08-05:00",
   "thumb": "temple-of-light/thumb.jpg"
  },
  {
@@ -3455,6 +3629,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "tempo-detector/thumb.jpg"
  },
  {
@@ -3475,6 +3650,7 @@ window.GALLERY_ENTRIES = [
    "flight"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "torus-knot-tunnel/thumb.jpg"
  },
  {
@@ -3497,6 +3673,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-06T00:22:04-05:00",
   "thumb": "trail-ribbon-floor/thumb.jpg"
  },
  {
@@ -3516,6 +3693,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "tribe-circle/thumb.jpg"
  },
  {
@@ -3537,6 +3715,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:25:08-05:00",
   "thumb": "tunnel-of-hands/thumb.jpg"
  },
  {
@@ -3556,6 +3735,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "two-orbs-contact/thumb.jpg"
  },
  {
@@ -3578,6 +3758,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:39:55-05:00",
   "thumb": "underwater-cathedral/thumb.jpg"
  },
  {
@@ -3597,6 +3778,7 @@ window.GALLERY_ENTRIES = [
    "beat"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:57:45-05:00",
   "thumb": "vhs-tracking/thumb.jpg"
  },
  {
@@ -3615,6 +3797,7 @@ window.GALLERY_ENTRIES = [
    "dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T22:36:35-05:00",
   "thumb": "visual-looper/thumb.jpg"
  },
  {
@@ -3635,6 +3818,7 @@ window.GALLERY_ENTRIES = [
    "equalizer"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:17:46-05:00",
   "thumb": "voxel-equalizer/thumb.jpg"
  },
  {
@@ -3654,6 +3838,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:11:06-05:00",
   "thumb": "water-element/thumb.jpg"
  },
  {
@@ -3674,6 +3859,7 @@ window.GALLERY_ENTRIES = [
    "desk-toy"
   ],
   "added": "2026-12-10",
+  "created": "2026-12-10T23:29:58-05:00",
   "thumb": "fluid-wave-bottle/thumb.jpg"
  },
  {
@@ -3693,6 +3879,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-05",
+  "created": "2026-11-05T23:55:48-05:00",
   "thumb": "waveform-horizon/thumb.jpg"
  },
  {
@@ -3714,6 +3901,7 @@ window.GALLERY_ENTRIES = [
    "ecstatic-dance"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:44:56-05:00",
   "thumb": "whale-song/thumb.jpg"
  },
  {
@@ -3735,6 +3923,7 @@ window.GALLERY_ENTRIES = [
    "beat-locked"
   ],
   "added": "2026-11-06",
+  "created": "2026-11-06T00:33:13-05:00",
   "thumb": "zen-garden-raked/thumb.jpg"
  }
 ]
