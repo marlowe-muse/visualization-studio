@@ -1,9 +1,4 @@
-/* 2026-12-10 Ferro Sim engine "globs": true 3D smooth-min SDF raymarched glossy liquid.
- * Renders the incompressible PBD parcels from core/ferro-globs.js using an order-independent log-sum-exp
- * smooth union SDF + smooth glass-wall & obstacle meniscus flattening (smax against phi and z glass plates).
- * Because PBD prevents parcels from crushing onto one point, the smooth-min SDF preserves exact fluid volume,
- * flattens realistically against curved glass walls and obstacles, forms crisp concave necks as globs tear apart,
- * and rounds cleanly into glossy spheres when droplets detach. */
+/* Liquid Globs 3D. Compact smooth union of the 3D ellipsoids in core/ferro-globs.js. */
 (function (root) {
   'use strict'
   const GLOBS_FS = `#version 300 es
@@ -18,10 +13,11 @@ uniform vec4 uLook;   // x: backlit (0/1), y: gloss, z: spikeAmt, w: time
 uniform vec4 uLookB;  // x: ink, y: hue, z: sat, w: bright
 uniform vec3 uWinC,uPanC,uFluC,uGliC;
 uniform int uPalette;
+uniform vec4 uNeedle[16],uLight,uStyle,uBeat,uTint,uFocus;
+uniform vec2 uCentre;
+float fxWeight;
 out vec4 o;
 ${(root.VizFerroSimGL && root.VizFerroSimGL.SDF) || ''}
-const float BLEND_K = 0.036;
-const float Z_GLASS = 0.240;
 
 vec3 pal(float t){return .5+.5*cos(6.28318*(t+vec3(0.,.33,.67)));}
 vec3 themeCol(float t){
@@ -34,238 +30,355 @@ vec3 themeCol(float t){
  return mix(vec3(dot(base,vec3(.2126,.7152,.0722))),base,uLookB.z);
 }
 
-float smax(float a, float b, float k){
- float h = max(k - abs(a - b), 0.0) / k;
- return max(a, b) + h * h * k * 0.25;
+// A parcel has weight (1 - d / support)^5 inside its support and zero outside.
+// The surface is sum = 1. A lone drop keeps its exact radius, and a disappearing
+// neighbour has zero slope. Cache the quadratic for each vertical ray once.
+const float SUPPORT = ${root.VizCore.FSIM_GLOBS_SUPPORT};
+const float PLATE = 0.24;
+const float WET = 0.017;
+// Most of a magnetic peak grows towards the viewer. Limit sideways growth
+// to keep the tip attached as it passes the silhouette.
+const float AXIAL = .76;
+vec4 profile[64]; // closest z, z coefficient, squared perpendicular distance, transverse radius
+int count;
+
+float field(float z) {
+ float sum = 0.;
+ for(int i=0; i<64; i++){
+  if(i>=count) break;
+  vec4 q = profile[i];
+  float dz = z - q.x;
+  float w = max(0., 1. + (q.w - sqrt(q.z + q.y*dz*dz)) / SUPPORT);
+  float w2 = w*w;
+  sum += w2*w2*w;
+ }
+ return SUPPORT*(1. - pow(sum, .2));
 }
 
-// Smooth studio + backlit circular chamber reflection environment for wet obsidian liquid.
-vec3 studioEnv(vec3 R, vec3 winC, float gloss){
- float backGlow = smoothstep(0.35, -0.75, R.z);
- vec3 col = mix(vec3(0.016, 0.020, 0.030), winC * 0.94, backGlow * 0.74);
- vec3 Lbox = normalize(vec3(-0.46, 0.62, 0.63));
- float box = smoothstep(0.66, 0.96, dot(R, Lbox));
- col += vec3(0.96, 0.98, 1.0) * box * 0.60 * gloss;
- vec3 Lrim = normalize(vec3(0.58, -0.42, -0.69));
- float rim = smoothstep(0.55, 0.95, dot(R, Lrim));
- col += winC * rim * 0.42 * gloss;
- return col;
+float meniscus(float a, float b) {
+ float h = max(WET - abs(a-b), 0.);
+ return max(a,b) + h*h*(.25/WET);
 }
 
-// Lipschitz-safe volume-preserving oriented ellipsoid SDF.
-float sdBlob(vec3 p, vec4 A, vec4 B){
- vec3 d = p - A.xyz;
- float st = B.w;
- float dp = dot(d, B.xyz);
- float invSt = 1.0 / st;
- float sPerp = sqrt(st);
- vec3 q = (d - dp * B.xyz) * sPerp + (dp * invSt) * B.xyz;
- return (length(q) - A.w) / sPerp;
+// Three waves 120 degrees apart give a hexagonal array of magnetic peaks.
+// Return height and its xy gradient. The peaks deform the fluid before it
+// meets the walls so a pulse cannot punch through the glass.
+vec3 magnetic(vec2 p){
+ if(uLook.z<.02) return vec3(0.);
+ const vec3 dx=vec3(1.,-.5,-.5)*105.;
+ const vec3 dy=vec3(0.,.8660254,-.8660254)*105.;
+ vec2 shift=.006*vec2(sin(uLook.w*1.6),cos(uLook.w*1.1));
+ vec3 phase=dx*(p.x+shift.x)+dy*(p.y+shift.y);
+ float h=clamp((dot(cos(phase),vec3(1.))+1.5)/4.5,0.,1.);
+ vec2 dh=-vec2(dot(sin(phase),dx),dot(sin(phase),dy))/4.5;
+ float tip=sqrt(1.015-h);
+ return .022*uLook.z*vec3(h*(1.-tip)-.16,dh*(1.-tip+.5*h/tip));
 }
 
-// Order-independent log-sum-exp smooth union of candidate blobs + smooth glass-wall & obstacle meniscus.
-float mapFluid(vec3 p, int hits[32], int nHit){
- float m = 1e9;
- float ds[32];
- for(int k = 0; k < 32; k++){
-  if(k >= nHit) break;
-  int idx = hits[k];
-  float di = sdBlob(p, uBA[idx], uBB[idx]);
-  ds[k] = di;
-  m = min(m, di);
+// A pad bends the magnetic field over the moving body. The same height
+// changes the ray intersection, its silhouette and the lighting normal.
+// Bend the density field in the plane of the glass as well as in depth.
+// Angular lobes taper toward the tips. Each active pad has its own profile.
+vec2 spines(vec2 xy){
+ vec2 q=xy-uCentre;
+ float r=length(q), a=atan(q.y,q.x+.000001), lift=0.;
+ for(int j=0;j<16;j++){
+  vec3 spec=uNeedle[j].xyz;
+  if(spec.x<.003) break;
+  int i=int(spec.z);
+  float w=spec.x,t=spec.y, f=12., phase=0., power=2.4, amp=.61;
+  if(i==1){f=29.;power=4.2;amp=.73;}
+  if(i==2){f=6.;power=1.4;amp=.92;}
+  if(i==3){f=9.;phase=6.*r;power=3.;amp=.76;}
+  if(i==4){f=16.;power=5.;amp=1.2;}
+  if(i==5){f=10.;amp=.5+.42*sin(12.*t+1.);}
+  if(i==6){f=9.;phase=21.*r-5.*t;amp=.94;}
+  if(i==7){f=18.;amp=.13+.98*pow(.5+.5*cos(a-5.*t),3.);}
+  if(i==8){f=11.;phase=1.9*sin(19.*r-6.*t+3.*a);amp=.96;power=1.4;}
+  if(i==9){f=14.;amp=.29;phase=2.*t;}
+  if(i==10){f=22.;amp=.45+.39*cos(t*9.-3.*a);power=6.;}
+  if(i==11){f=17.;phase=floor(t*11.)+floor(a*16.);}
+  if(i==12){f=7.;phase=1.5*sin(14.*a+9.*r+2.*t);amp=.84;}
+  if(i==13){amp=1.05*smoothstep(-.2,.72,cos(a));}
+  if(i==14){f=34.;power=2.;amp=.22+.17*sin(t*5.);}
+  if(i==15){f=16.;amp=.94*smoothstep(.47,.91,sin(a));}
+  float k=.5+.5*cos(f*a+phase);
+  lift+=w*amp*(pow(k,power)-.125);
  }
- float s = 0.0;
- for(int k = 0; k < 32; k++){
-  if(k >= nHit) break;
-  float rel = (ds[k] - m) / BLEND_K;
-  if(rel < 7.5) s += exp(-rel);
+ return uCentre+q/(1.+clamp(lift*fxWeight,-.22,1.32)*smoothstep(.018,.085,r));
+}
+
+float relief(vec2 q){
+ float a=atan(q.y,q.x+.000001), r=length(q), h=0.;
+ for(int j=0;j<16;j++){
+  vec3 spec=uNeedle[j].xyz;
+  if(spec.x<.003) break;
+  int i=int(spec.z);
+  float w=spec.x,t=spec.y;
+  vec2 p=q;
+  float pitch=.080, power=2.6, amp=.062;
+  if(i==1){pitch=.044;power=4.5;amp=.055;}
+  if(i==2){pitch=.145;power=1.55;amp=.103;}
+  if(i==3){p=mat2(.86,-.5,.5,.86)*q;p.x*=1.8;p.y*=.55;power=1.25;amp=.076;}
+  if(i==4){h+=.092*w*pow(.5+.5*cos(16.*a),5.)*smoothstep(.01,.15,r);continue;}
+  if(i==5){amp*=.9+.78*sin(12.*t+1.);}
+  if(i==6){float b=7.*r+t*1.6;p=mat2(cos(b),-sin(b),sin(b),cos(b))*q;}
+  if(i==7)amp*=.15+1.65*pow(.5+.5*cos(a-5.*t),3.);
+  if(i==8){p+=.018*vec2(sin(28.*q.y+5.*t),cos(19.*q.x-4.*t));amp=.084;power=3.4;}
+  if(i==9){h+=.051*w*pow(.5+.5*cos(102.*r-6.*t),2.)*(.62+.38*cos(15.*a));continue;}
+  if(i==10){p.y+=t*.24;p.x*=1.6;power=5.;amp=.078;}
+  if(i==11){p.x+=.036*sin(floor(q.y*68.)*11.+floor(12.*t));pitch=.062;}
+  if(i==12){float b=a*7.+r*14.;h+=.074*w*pow(.5+.5*cos(b+2.4*sin(b-24.*r)),2.)*smoothstep(.02,.11,r);continue;}
+  if(i==13)amp*=1.6*smoothstep(-.05,.08,q.x);
+  if(i==14){pitch=.037;power=2.;amp=.035*(1.+.7*sin(t*5.));}
+  if(i==15){float k=smoothstep(-.01,.12,q.y);h+=w*k*.11*pow(.5+.5*cos(108.*q.x),2.);continue;}
+  vec2 v=p*(6.283185/pitch);
+  float f=(cos(v.x)+2.*cos(.5*v.x)*cos(.866025*v.y)+1.5)/4.5;
+  h+=amp*w*pow(max(0.,1.-sqrt(max(0.,1.-f))),power*.68);
  }
- float d = m - BLEND_K * log(max(s, 1.0));
- // Smoothly flatten liquid against curved container glass & obstacles with a real capillary meniscus!
- float dWall = phi(p.xy) + 0.002;
- d = smax(d, dWall, 0.020);
- float dZ = abs(p.z) - Z_GLASS;
- d = smax(d, dZ, 0.018);
- // Optional 3D magnetic surface spikes
- if(uLook.z >= 0.02 && abs(d) < 0.045){
-  float t = uLook.w;
-  d -= uLook.z * 0.0085 * sin(p.x * 84.0 + t * 3.8) * sin(p.y * 84.0 - t * 3.1) * cos(p.z * 72.0 + t * 2.2);
+ return .115*(1.-exp(-h/.115));
+}
+vec3 peaks(vec2 xy,float px){
+ vec3 peak=magnetic(xy);
+ if(uStyle.w<.003 || fxWeight<.001) return peak;
+ vec2 q=xy-uCentre;
+ float e=max(.00045,px*.6), h=relief(q);
+ vec2 slope=vec2(relief(q+vec2(e,0.))-relief(q-vec2(e,0.)),
+                 relief(q+vec2(0.,e))-relief(q-vec2(0.,e)))/(2.*e);
+ return peak+fxWeight*vec3(h,slope);
+}
+
+vec3 finishLiquid(vec3 c,vec3 p,vec3 n,bool backlit){
+ vec3 dye=pal(uLookB.y+.23*n.x-.18*n.y+p.z);
+ float edge=1.-max(0.,n.z);
+ // Colour can tint black oil without turning the diffuser into a light show.
+ vec3 base=mix(c, mix(c,dye,.58),clamp(uLight.z,0.,1.));
+ base=mix(base,uTint.rgb*(.32+.68*edge)+c*.62,uTint.w);
+ base=mix(base,vec3(1.)-base,clamp(uLight.y,0.,1.));
+ float glow=uStyle.y*(.3+1.35*max(0.,n.z))+uStyle.z*pow(.5+.5*cos(p.x*104.+p.y*78.+uLook.w*26.),6.);
+ base+=glow*(vec3(.18,.42,.78)+dye*.8);
+ float band=1.-smoothstep(.02,.085,abs(p.y-uCentre.y-.18*uBeat.x));
+ base+=band*uBeat.y*vec3(.39,.82,1.);
+ base=mix(base,vec3(.42,.84,1.)*(.58+.65*edge)+base*.58,clamp(uStyle.x,0.,1.));
+ base=base*uLight.w+vec3(1.,.91,.81)*uLight.x*(.38+.62*edge);
+ return mix(c,base,fxWeight);
+}
+
+// Exact gradient of the same field. Smooth glass contact, including around obstacles.
+vec3 normalAt(vec3 p, float wall, vec3 spike, vec2 xy, mat2 warp) {
+ vec3 grad = vec3(0.);
+ float sum = 0.;
+ for(int i=0; i<64; i++){
+  if(i>=uCount) break;
+  vec4 A=uBA[i], B=uBB[i];
+  vec3 d=p-A.xyz;
+  d.z-=AXIAL*spike.x;
+  float k=1.-1./(B.w*B.w*B.w);
+  vec3 g=d-B.xyz*(k*dot(d,B.xyz));
+  float len=sqrt(max(dot(d,g),1e-12));
+  float w=max(0.,1.+(A.w*inversesqrt(B.w)-len)/SUPPORT);
+  float w4=w*w*w*w;
+  grad+=g*(w4/len);
+  sum+=w4*w;
  }
- return d;
+ float a=pow(max(sum,.00001),.2);
+ grad/=a*a*a*a;
+ float f=SUPPORT*(1.-a)-(1.-AXIAL)*spike.x;
+ grad.xy=transpose(warp)*grad.xy;
+ grad.xy-=spike.yz*(1.-AXIAL+AXIAL*grad.z);
+ if(wall>f-WET) grad=mix(grad, vec3(phiN(xy),0.), clamp(.5+.5*(wall-f)/WET,0.,1.));
+ f=meniscus(f,wall);
+ grad=mix(grad,vec3(0.,0.,sign(p.z)),clamp(.5+.5*(abs(p.z)-PLATE-f)/WET,0.,1.));
+ return grad/max(length(grad),.00001);
+}
+
+// Occlusion from neighbouring lobes along a short segment above the surface.
+float clearance(vec3 p, vec3 n, vec3 ray, float wall){
+ float blocked=0.;
+ vec3 probe=p+.048*n;
+ float sum=0.;
+ for(int i=0;i<64;i++){
+  if(i>=uCount) break;
+  vec4 A=uBA[i], B=uBB[i];
+  // A neighbouring drop occludes the reflected softbox and the bright
+  // background. Fade in beyond the local skin to avoid self-shadowing.
+  vec3 offset=A.xyz-p;
+  float t=dot(offset,ray);
+  vec3 closest=offset-ray*t;
+  float radius=A.w+.026;
+  float occ=max(0.,1.-dot(closest,closest)/(radius*radius));
+  blocked+=occ*occ*smoothstep(.018,.065,t);
+  vec3 d=probe-A.xyz;
+  float axis=dot(d,B.xyz);
+  float r=sqrt(max(0.,dot(d,d)-axis*axis*(1.-1./(B.w*B.w*B.w))));
+  float w=max(0.,1.+(A.w*inversesqrt(B.w)-r)/SUPPORT);
+  sum+=w*w*w*w*w;
+ }
+ return (.08+.92*exp(-2.5*blocked))*smoothstep(-.014,.043,SUPPORT*(1.-pow(sum,.2))) * (.68+.32*smoothstep(-.001,.025,-wall));
+}
+
+// A large diffusion panel, a pair of strip lights and the chamber behind
+// the subject. The shapes belong to the studio, so they curve with the normal.
+float lightBox(vec3 ray, vec3 axis, vec2 size, float tilt, float blur){
+ vec3 x=normalize(cross(vec3(0.,1.,0.),axis)), y=cross(axis,x);
+ vec2 p=vec2(dot(ray,x),dot(ray,y));
+ p=mat2(cos(tilt),-sin(tilt),sin(tilt),cos(tilt))*p;
+ float z=dot(ray,axis);
+ vec2 d=abs(p)-size*z;
+ float dist=length(max(d,0.))+min(max(d.x,d.y),0.);
+ return smoothstep(0.,.1,z)*(1.-smoothstep(-blur,blur,dist));
+}
+
+vec3 liquid(vec3 p, vec3 N, vec3 V, vec3 r, float ao, bool backlit, float gloss, float px){
+ float nv=clamp(dot(N,V),0.,1.);
+ float fres=pow(1.-nv,4.);
+ float blur=.027+.115*pow(1.-clamp(gloss/1.5,0.,1.),2.)+min(.16,px*(14.+uLook.z*34.));
+ vec3 key=normalize(vec3(-.56,.76,.48));
+ float panel=lightBox(r,key,vec2(.62,.156),-.36,blur);
+ float rail=lightBox(r,normalize(vec3(-.61,.47,.66)),vec2(.48,.018),-.36,blur*.68);
+ // A fabric diffuser is brightest near its centre and falls off at the ends.
+ float keyLight=panel*(.6+.52*smoothstep(.85,.995,dot(key,r)))+.40*rail;
+ float edge=lightBox(r,normalize(vec3(.97,.16,-.31)),vec2(.083,.91),.31,blur*.8);
+ float kick=lightBox(r,normalize(vec3(-.78,-.43,-.48)),vec2(.34,.050),-.75,blur*.75);
+ float sky=smoothstep(-.12,.92,r.y+.15*r.x);
+ float glow=pow(max(0.,dot(key,r)),9.);
+ float rim=smoothstep(.25,.96,-r.z);
+ float soft=lightBox(r,normalize(vec3(.58,-.52,.7)),vec2(.79,.29),-.32,.31);
+ vec3 spec=vec3(1.,.99,.96)*keyLight*(1.1+.4*glow)
+          + uGliC*(edge*(.58+.4*r.y)+glow*.31) + vec3(1.,.84,.66)*kick*.76;
+ float exposed=gloss*mix(.12,1.,ao);
+ if(backlit){
+  float ink=clamp(uLookB.x,.25,2.5);
+  vec3 oil=uFluC*(.38/ink);
+  vec3 env=uGliC*(.16*sky+.105*soft) + uWinC*rim*(.16+.59*fres);
+  vec3 c=oil*(.45+.55*ao)+exposed*(env+spec);
+  return 1.-exp(-c*(1.+.9*c));
+ }
+ // Tinted mirror reflection for the unlit stage, with the selected palette.
+ vec3 tint=themeCol(uLookB.y+.21*r.y+.10*r.x+.34*(1.-nv)+.30*p.z);
+ vec3 body=tint*(.075+.79*sky+.42*soft+.60*rim+1.25*fres);
+ vec3 enamel=mix(tint,vec3(1.),.68);
+ return uLookB.w*(body*(.18+.82*ao)+exposed*(spec*enamel*2.12+rim*enamel*.17));
+}
+
+// Bevels and a recessed diffuser follow the same signed distance as the liquid.
+float band(float x,float radius){ float t=x/radius; return exp(-t*t); }
+vec3 chamber(vec2 pos, float d, float px, bool backlit, float shadow){
+ vec2 q=pos-.5;
+ vec2 n=abs(d)<.028 ? phiN(pos) : vec2(0.);
+ float light=dot(n,vec2(-.6,.8))*(1.-smoothstep(.013,.028,abs(d)));
+ float top=dot(q,vec2(-.48,.88));
+ float depth=clamp(-d,0.,1.);
+ float recess=exp(-depth*28.);
+ float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+ vec3 plate, housing;
+ if(backlit){
+  plate=mix(uWinC,vec3(.97,.98,1.),.46);
+  plate*=1.045+.122*top-.34*dot(q,q)-(.16+.09*light)*recess;
+  plate+=vec3(.08,.088,.084)*band(d+.009,.0045);
+  plate*=exp(-vec3(.5,.42,.345)*shadow);
+  housing=mix(uPanC,vec3(.79,.8,.83),.90)*(.98+.12*top-.09*dot(q,q));
+  housing+=.012*grain;
+ }else{
+  plate=vec3(.014,.018,.034)*(1.22+.46*top-.68*dot(q,q)+.58*recess);
+  housing=vec3(.006,.008,.016);
+ }
+ float x=max(d,0.);
+ vec3 metal=mix(vec3(.25,.29,.34),vec3(.88,.90,.93),.5+.43*light);
+ metal+=vec3(.4,.39,.36)*band(x-.004,.0025)-.28*band(x-.009,.002);
+ metal+=.32*band(x-.013,.0025)-.34*band(x,.0018);
+ metal*=backlit?vec3(1.):vec3(.085,.12,.21);
+ housing*=1.-.22*exp(-max(0.,x-.014)*63.);
+ housing=mix(metal,housing,smoothstep(.014-px,.014+px,x));
+ return mix(plate,housing,smoothstep(-px*.62,px*.62,d))+.004*grain;
 }
 
 void main(){
- vec2 uv = gl_FragCoord.xy / uRes;
- vec2 q = (uv * 2.0 - 1.0 - uWin.xy) * vec2(uWin.w, 1.0);
- float R = max(uWin.z, 1e-3);
- vec2 simXY = 0.5 + q * 0.5 / R;
- float rw = length(q) / R;
- float dw = 1.0 + 2.0 * phi(simXY);
- float px = 2.0 / uRes.y / R;
- bool backlit = uLook.x > 0.5;
- float gloss = clamp(uLook.y, 0.2, 1.6);
-
- // Clean matte off-white housing + luminous cool frosted circular chamber (matches the video).
- vec3 winC = backlit ? mix(uWinC, vec3(0.87, 0.93, 0.97), 0.55) : vec3(0.03, 0.04, 0.07);
- vec3 panC = backlit ? vec3(0.84, 0.82, 0.79) : vec3(0.015, 0.018, 0.028);
-
- float outMask = smoothstep(1.0 - px * 1.1, 1.0 + px * 1.1, dw);
- float rimBevel = exp(-pow((dw - 1.018) * 28.0, 2.0));
-
- vec3 bg;
- if(backlit){
-  float grad = dot(normalize(vec2(-0.7, 0.85)), q / R);
-  float innerSh = smoothstep(0.76, 1.0, dw) * 0.14;
-  bg = winC * (1.03 + 0.09 * grad - 0.07 * min(rw * rw, 1.5) - innerSh);
- } else {
-  bg = vec3(0.022, 0.028, 0.045) * (1.15 - 0.35 * min(rw * rw, 1.4));
+ vec2 uv=gl_FragCoord.xy/uRes;
+ float R=max(uWin.z,.001);
+ vec2 xy=.5+(uv*2.-1.-uWin.xy)*vec2(uWin.w,1.)*(.5/R);
+ float px=1./(uRes.y*R);
+ float d=phi(xy);
+ fxWeight=uFocus.z>0.?1.-smoothstep(uFocus.z*(1.-max(.001,uFocus.w)),uFocus.z,length(xy-uFocus.xy)):1.;
+ bool backlit=uLook.x>.5;
+ vec2 sampleXY=xy;
+ mat2 warp=mat2(1.);
+ if(uStyle.w>.002 && d<0. && fxWeight>0.){
+  sampleXY=spines(xy);
+  vec2 e=vec2(px*.52,0.);
+  warp=mat2(spines(xy+e)-spines(xy-e),spines(xy+e.yx)-spines(xy-e.yx))/(2.*e.x);
  }
- vec3 panel = panC * (0.96 - 0.05 * length(q)) * (1.0 - (backlit ? 0.20 : 0.45) * exp(-max(dw - 1.0, 0.0) * 14.0));
-
- if(dw > 1.0 + px * 2.0){
-  vec3 c = panel + (backlit ? vec3(1.0) * 0.26 : vec3(0.22, 0.35, 0.55) * 0.30) * rimBevel;
-  o = vec4(c, 1.0);
-  return;
- }
-
- // Gentle perspective camera looking straight into the thin 3D glass chamber (z = 0 aligns 1:1 with simXY).
- vec3 ro = vec3(0.5, 0.5, 2.35);
- vec3 rd = normalize(vec3(simXY, 0.0) - ro);
-
- // Soft depth-aware drop shadow cast by floating blobs onto the frosted rear glass.
- if(backlit){
-  vec2 shXY = simXY + vec2(-0.024, 0.028);
-  if(shXY.x >= uBMin.x - 0.05 && shXY.x <= uBMax.x + 0.05 && shXY.y >= uBMin.y - 0.05 && shXY.y <= uBMax.y + 0.05){
-   float sh = 0.0;
-   for(int i = 0; i < 64; i++){
-    if(i >= uCount) break;
-    vec4 A = uBA[i];
-    vec2 dd = shXY - A.xy;
-    float sr = A.w * 2.35 + 0.025;
-    float d2 = dot(dd, dd);
-    if(d2 < sr * sr){
-     float m = 1.0 - d2 / (sr * sr);
-     float depthW = clamp(0.75 - A.z * 1.4, 0.35, 1.0);
-     sh += m * m * depthW * 0.26;
-    }
+ float gloss=clamp(uLook.y,.2,1.6);
+ // Look squarely through the glass so surfaces at different depths share
+ // the exact touch and obstacle coordinates. Project each ellipsoid once.
+ count=0;
+ float upper=-1., lower=1., shadow=0.;
+ if(d<0. && all(greaterThanEqual(sampleXY,uBMin.xy)) && all(lessThanEqual(sampleXY,uBMax.xy))){
+  for(int i=0;i<64;i++){
+   if(i>=uCount) break;
+   vec4 A=uBA[i], B=uBB[i];
+   vec2 dp=sampleXY-A.xy;
+   float gap=PLATE+A.z;
+   if(backlit){
+    vec2 sc=dp-vec2(.093,-.122)*gap;
+    float rad=A.w*1.68+.155*gap;
+    float w=max(0.,1.-dot(sc,sc)/(rad*rad));
+    shadow+=w*w*(A.w/rad)*1.5;
    }
-   bg *= 1.0 - clamp(sh, 0.0, 0.16);
-  }
- }
-
- // Stage 0: Ray-AABB slab test against the global fluid bounding box.
- vec3 invD = 1.0 / (rd + vec3(1e-7));
- vec3 t0s = (uBMin.xyz - ro) * invD;
- vec3 t1s = (uBMax.xyz - ro) * invD;
- vec3 tSm = min(t0s, t1s);
- vec3 tLg = max(t0s, t1s);
- float tBox0 = max(max(tSm.x, tSm.y), tSm.z);
- float tBox1 = min(min(tLg.x, tLg.y), tLg.z);
-
- vec3 col = bg;
- if(tBox1 > max(tBox0, 0.0)){
-  // Stage 1: Per-ray candidate blob culling.
-  int hits[32];
-  int nHit = 0;
-  float tMin = 1e9, tMax = -1e9;
-  for(int i = 0; i < 64; i++){
-   if(i >= uCount) break;
-   vec4 A = uBA[i];
-   vec4 B = uBB[i];
-   vec3 oc = A.xyz - ro;
-   float tc = dot(oc, rd);
-   float maxR = A.w * B.w + 0.135;
-   float perp2 = dot(oc, oc) - tc * tc;
-   if(perp2 < maxR * maxR){
-    float hs = sqrt(maxR * maxR - perp2);
-    tMin = min(tMin, tc - hs);
-    tMax = max(tMax, tc + hs);
-    if(nHit < 32){ hits[nHit] = i; nHit++; }
-   }
-  }
-
-  if(nHit > 0 && tMax > max(tMin, 0.0)){
-   tMin = max(tMin, max(tBox0, 0.1));
-   tMax = min(tMax, tBox1);
-   float t = tMin;
-   float minD = 1e9;
-   float tBest = tMin;
-   bool hit = false;
-
-   // Stage 2: Exact sphere tracing over only the nHit candidate blobs.
-   for(int s = 0; s < 42; s++){
-    vec3 p = ro + rd * t;
-    float d = mapFluid(p, hits, nHit);
-    if(d < minD){ minD = d; tBest = t; }
-    if(d < 0.0006){ hit = true; tBest = t; break; }
-    t += max(d * 0.72, 0.0018);
-    if(t > tMax) break;
-   }
-
-   float pxW = 1.0 / max(uRes.y * R, 1.0);
-   float edgeCov = hit ? 1.0 : smoothstep(pxW * 1.45, 0.0, minD);
-   if(hit || edgeCov > 0.002){
-    vec3 pHit = ro + rd * tBest;
-
-    // Stage 3: 4-tap tetrahedral SDF gradient normal (captures liquid blobs, wall squish, & spikes cleanly).
-    const float ne = 0.0016;
-    vec2 ek = vec2(1.0, -1.0);
-    vec3 g =
-     ek.xyy * mapFluid(pHit + ek.xyy * ne, hits, nHit) +
-     ek.yyx * mapFluid(pHit + ek.yyx * ne, hits, nHit) +
-     ek.yxy * mapFluid(pHit + ek.yxy * ne, hits, nHit) +
-     ek.xxx * mapFluid(pHit + ek.xxx * ne, hits, nHit);
-    float gl = length(g);
-    vec3 N = gl > 1e-6 ? (g / gl) : -rd;
-    vec3 V = -rd;
-    float ndv = max(dot(N, V), 0.0);
-
-    // 3D crevice ambient occlusion directly from the exact SDF.
-    float aoD = mapFluid(pHit + N * 0.026, hits, nHit);
-    float ao = clamp(aoD / 0.026, 0.18, 1.0);
-
-    vec3 L1 = normalize(vec3(-0.44, 0.62, 0.65));
-    vec3 H1 = normalize(L1 + V);
-    vec3 L2 = normalize(vec3(0.52, -0.32, 0.79));
-    vec3 H2 = normalize(L2 + V);
-    vec3 Rvec = reflect(-V, N);
-    float fres = 0.04 + 0.96 * pow(1.0 - ndv, 3.3);
-
-    vec3 surf;
-    if(backlit){
-     float inkK = clamp(uLookB.x, 0.25, 2.5);
-     vec3 base = mix(vec3(0.055, 0.068, 0.090), vec3(0.014, 0.018, 0.026), clamp(inkK, 0.0, 1.0));
-     float diff = max(dot(N, L1), 0.0);
-     vec3 env = studioEnv(Rvec, winC, gloss);
-     float specBroad = pow(max(dot(N, H1), 0.0), 7.5) * 0.28 * gloss;
-     float specMid   = pow(max(dot(N, H1), 0.0), 32.0) * 0.42 * gloss;
-     float specPin   = pow(max(dot(N, H1), 0.0), 140.0) * 0.62 * gloss;
-     float specFill  = pow(max(dot(N, H2), 0.0), 20.0) * 0.15 * gloss;
-     vec3 rimGlow = winC * pow(1.0 - ndv, 2.5) * 0.34 * gloss;
-     surf = base + vec3(0.06, 0.075, 0.095) * diff * ao * gloss;
-     surf = mix(surf, env, fres * 0.58 * ao);
-     surf += vec3(0.92, 0.96, 1.0) * (specBroad + specMid + specPin) * ao;
-     surf += winC * specFill * ao + rimGlow * ao;
-     if(hit){
-      float silAA = smoothstep(0.0, 0.09, ndv);
-      surf = mix(mix(bg, surf, 0.84), surf, silAA);
-     }
-    } else {
-     vec3 tCol = themeCol(uLookB.y + N.y * 0.22 + (1.0 - ndv) * 0.28 + pHit.z * 0.6);
-     float diff = max(dot(N, L1), 0.0);
-     float specMid = pow(max(dot(N, H1), 0.0), 34.0) * 0.85 * gloss;
-     float specPin = pow(max(dot(N, H1), 0.0), 150.0) * 1.15 * gloss;
-     surf = tCol * (0.14 + 0.58 * diff + 0.85 * fres) * ao * uLookB.w;
-     surf += mix(tCol, vec3(1.0), 0.65) * (specMid + specPin) * ao;
-    }
-    col = mix(col, surf, edgeCov);
+   float k=1.-1./(B.w*B.w*B.w);
+   float axis=dot(dp,B.xy);
+   float a=1.-k*B.z*B.z;
+   float z=A.z+axis*k*B.z/a;
+   float perp=max(0.,dot(dp,dp)-k*axis*axis/a);
+   float r=A.w*inversesqrt(B.w);
+   float span=(r+SUPPORT)*(r+SUPPORT)-perp;
+   if(span>0.){
+    float dz=sqrt(span/a);
+    upper=max(upper,z+dz); lower=min(lower,z);
+    profile[count++]=vec4(z,a,perp,r);
    }
   }
  }
-
- vec3 finalCol = mix(col, panel, outMask);
- finalCol += (backlit ? vec3(1.0) * 0.26 : vec3(0.22, 0.35, 0.55) * 0.30) * rimBevel;
- o = vec4(finalCol, 1.0);
+ vec3 bg=chamber(xy,d,px,backlit,1.-exp(-shadow));
+ vec3 col=bg;
+ float mask=0.;
+ if(count>0){
+  float wall=min(d+.002,0.);
+  vec3 spike=peaks(xy,px);
+  float z=min(upper+AXIAL*spike.x,PLATE+.018);
+  lower+=AXIAL*spike.x;
+  float best=1., at=z, last=z, prev=1.;
+  for(int j=0;j<80;j++){
+   float dist=meniscus(meniscus(field(z-AXIAL*spike.x)-(1.-AXIAL)*spike.x,wall),abs(z)-PLATE);
+   if(dist<best){ best=dist; at=z; }
+   if(dist<.00005){
+    // Interpolate a crossing after the minimum step. A grazing near-miss
+    // must leave enough steps to resolve a second lobe behind the first.
+    if(dist<0.) at=mix(z,last,-dist/(prev-dist));
+    break;
+   }
+   if(z<lower) break;
+   last=z; prev=dist;
+   z-=max(dist*.65,.0055);
+  }
+  if(best<px){
+   vec3 p=vec3(sampleXY,at);
+   vec3 N=normalAt(p,wall,spike,xy,warp);
+   if(uStyle.x>.002){
+    vec3 facets=floor(N*4.+.5)/4.;
+    N=normalize(mix(N,facets,min(1.,uStyle.x*fxWeight)));
+   }
+   vec3 view=normalize(vec3((.5-p.xy)*.42,1.));
+   vec3 ray=reflect(-view,N);
+   float ao=clearance(p,N,ray,wall);
+   float edge=best-(best<.00005 ? .045*N.z*N.z : .0014*abs(N.z));
+   float cover=1.-smoothstep(-px*.60,px*.60,edge);
+   cover*=1.-smoothstep(-px*.65,px*.65,d+.002);
+   mask=cover;
+   col=mix(bg,finishLiquid(liquid(p,N,view,ray,ao,backlit,gloss,px),p,N,backlit),cover);
+  }
+ }
+ o=vec4(col,mask);
 }`
 
   function create(gl, G) {
@@ -285,6 +398,15 @@ void main(){
         gl.uniform4fv(u.uBA, data.packA)
         gl.uniform4fv(u.uBB, data.packB)
         gl.uniform1i(u.uCount, data.count)
+        const e = data.effects
+        gl.uniform4fv(u.uNeedle, e.needles)
+        gl.uniform2fv(u.uCentre, e.centre)
+        gl.uniform4fv(u.uLight, data.light)
+        gl.uniform4fv(u.uBeat, data.band)
+        gl.uniform4fv(u.uTint, data.tint)
+        gl.uniform4f(u.uStyle, e.ice, e.glow, e.flies, e.spike)
+        const f = data.focus
+        gl.uniform4f(u.uFocus, f[33], f[34], f[32] > .5 ? f[35] : 0, f[36])
         gl.uniform4fv(u.uBMin, data.bMin)
         gl.uniform4fv(u.uBMax, data.bMax)
         gl.uniform4f(u.uLook, data.backlit ? 1 : 0, data.gloss, data.spikes, data.time)

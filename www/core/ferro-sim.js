@@ -472,7 +472,16 @@
       const fin = p => p.kind === 'touch' || p.kind === 'pad'
       const list = Array.from(this.pts.values()).filter(p => p.s > .004).sort((a, b) => b.s * b.gain * (fin(b) ? fp : 1) - a.s * a.gain * (fin(a) ? fp : 1)).slice(0, MAX_POINTS)
       list.forEach((p, k) => { const q = toSim(p.x, p.y, this.geo); out.set([q[0], q[1], p.sign * f.strength * p.gain * p.s * (fin(p) ? fp : 1), p.s], k * 4); if (kinds) kinds[k] = fin(p) ? L : 0 })
-      if (kinds) kinds.core = Number.isFinite(f.fingerCore) ? f.fingerCore : FINGER_CORE
+      if (kinds) {
+        kinds.core = Number.isFinite(f.fingerCore) ? f.fingerCore : FINGER_CORE
+        // The CPU Globs solver needs touch velocities in the same order as the
+        // sorted magnets. Keep the packed floats for Classic and pads unchanged.
+        if (f.engine === 'globs') {
+          const motion = kinds.motion || (kinds.motion = [])
+          motion.length = list.length
+          for (let k = 0; k < list.length; k++) motion[k] = list[k].held ? list[k].stroke : null
+        } else if (kinds.motion) kinds.motion.length = 0
+      }
       return out
     }
     // The lab-unit half sizes of the container (Round: 1, 1).
@@ -554,6 +563,23 @@
         if (p.path) { const q = p.path(this.time); p.x = q[0]; p.y = q[1] }
         if (p.kicks && p.kicks.length && this.time - p.kicks[p.kicks.length - 1].t > 3) p.kicks = null
         p.s = this._ptEnv(p, f)
+        if (f.engine === 'globs' && p.kind === 'touch' && dt > 0) {
+          // Track the individual finger, never the magnet slot (which changes
+          // when another finger becomes stronger). Speeds are window widths/s.
+          const [x, y] = toSim(p.x, p.y, this.geo)
+          const m = p.stroke || (p.stroke = { x, y, vx: 0, vy: 0 })
+          if (p.held) {
+            const a = 1 - Math.exp(-dt / .042)
+            m.vx += ((x - m.x) / dt - m.vx) * a
+            m.vy += ((y - m.y) / dt - m.vy) * a
+            m.x = x; m.y = y
+          } else {
+            // A flick opens the grip quickly. A tap or paused hand still
+            // releases with the musician's normal decay setting.
+            const flick = clamp((Math.hypot(m.vx, m.vy) - .32) / .5, 0, 1)
+            p.s *= Math.exp(-45 * flick * (this.time - p.rel))
+          }
+        }
         if (!p.held && this.time > Math.max(p.rel, p.t0 + p.minHold) && p.s < .004) this.pts.delete(id)
       }
       let b = 0; for (const s of this.spk) b += kickEnv(this.time - s.t, s.a, FX_TUNE.spikes.decay); this.spikeBurst = Math.min(1.5, b)

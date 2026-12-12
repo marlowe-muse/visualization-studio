@@ -9,11 +9,15 @@
   //     carrier drag leaves trailing liquid necks and peeling droplets.
   //   - Short-range breakable surface-tension cohesion fuses nearby globs smoothly and snaps cleanly under shear,
   //     stretching necks, or wall impact.
-  //   - Optional 4-cell thermal lava-lamp convection warms globs at the bottom so they bud off, rise, cool & sink.
-  // Rendered as a true 3D smooth-min SDF with glass-wall meniscus flattening in render/ferro-globs.js.
+  //   - Optional thermal lava-lamp convection warms globs at the bottom so they bud off, rise, cool & sink.
+  // Rendered as a compact 3D density field with glass-wall meniscus flattening in render/ferro-globs.js.
   const C = typeof module !== 'undefined' ? Object.assign({}, require('./ferro-sim.js')) : root.VizCore
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
   const MAX_BLOBS = 64
+  const SUPPORT = 0.18  // distance past each parcel where the field reaches zero
+  const JOIN_GAP = 2 * SUPPORT * (1 - Math.pow(.5, .2))
+  const wallMargin = (r, scale) => r * .54 * Math.min(1, scale) + .002
+  const FILM_RANGE = .17
   const Z_HALF = 0.145   // 3D glass chamber depth (plump curved 3D domes, never flat clipped coins)
   const COUNT_BY_QUALITY = { high: 38, medium: 28, low: 20 }
 
@@ -58,13 +62,15 @@
       this.phase = new Float32Array(MAX_BLOBS)
       this.nc = new Float32Array(MAX_BLOBS)       // smoothed local neighbor coordination count
       this.impact = new Float32Array(MAX_BLOBS)   // wall-impact splash timer (s) — weakens cohesion during splat
-      this.spVx = new Float32Array(MAX_BLOBS)     // post-projection wall-splash crown impulse
-      this.spVy = new Float32Array(MAX_BLOBS)
-      // Dynamic 3D stretch axis (unit vector) and volume-preserving elongation ratio (1..1.42)
+      this.film = new Float32Array(MAX_BLOBS)     // recent impact strength, fades as the sheet retracts
+      this.wallX = new Float32Array(MAX_BLOBS)   // contact normal, retained through shape recovery
+      this.wallY = new Float32Array(MAX_BLOBS)
+      // Principal axis and constant-volume scale. Below one is a flattened drop.
       this.sx = new Float32Array(MAX_BLOBS)
       this.sy = new Float32Array(MAX_BLOBS)
       this.sz = new Float32Array(MAX_BLOBS)
       this.st = new Float32Array(MAX_BLOBS)
+      this.stRate = new Float32Array(MAX_BLOBS)
       // Packed GPU arrays: A = (x, y, z, r), B = (sx, sy, sz, stretch)
       this.packA = new Float32Array(MAX_BLOBS * 4)
       this.packB = new Float32Array(MAX_BLOBS * 4)
@@ -138,11 +144,12 @@
         this.temp[i] = (i % 2 === 0 ? 1 : -1) * (0.25 + rand() * 0.65)
         this.phase[i] = rand() * Math.PI * 2
         this.nc[i] = 3
-        this.impact[i] = 0
-        this.sx[i] = 0; this.sy[i] = 1; this.sz[i] = 0; this.st[i] = 1
+        this.impact[i] = 0; this.film[i] = 0
+        this.wallX[i] = 0; this.wallY[i] = 0
+        this.sx[i] = 0; this.sy[i] = 1; this.sz[i] = 0; this.st[i] = 1; this.stRate[i] = 0
       }
       // Run 6 initial relaxation passes so seeded parcels start cleanly separated (non-overlapping).
-      for (let it = 0; it < 6; it++) this._projectConstraints(g, 0.92, false, 0.01)
+      for (let it = 0; it < 6; it++) this._projectConstraints(g, 0.92, false)
       for (let i = 0; i < n; i++) { this.px[i] = this.x[i]; this.py[i] = this.y[i]; this.pz[i] = this.z[i] }
       this._pack()
       return this
@@ -169,7 +176,7 @@
     // Hard PBD incompressibility & glass-wall constraints:
     // Prevents parcels from ever stacking onto one point; slamming into a wall forces trailing parcels
     // sideways along the glass, creating genuine wall-squish ribbons and splashing breakaway droplets!
-    _projectConstraints(geo, minSepRatio, trackImpact, h) {
+    _projectConstraints(geo, minSepRatio, trackImpact) {
       const n = this.n
       const x = this.x, y = this.y, z = this.z, r = this.r, invM = this.invM
       const vx = this.vx, vy = this.vy
@@ -180,8 +187,17 @@
         const xi = x[i], yi = y[i], zi = z[i], ri = r[i], wi = invM[i]
         for (let j = i + 1; j < n; j++) {
           const dx = x[j] - xi, dy = y[j] - yi, dz = z[j] - zi
-          const minD = (ri + r[j]) * minSepRatio
+          let minD = (ri + r[j]) * minSepRatio
           const d2 = dx * dx + dy * dy + dz * dz
+          // Compressed parcels occupy less room across the film and more
+          // along it. Keep a compliant core so contact cannot lock into rows.
+          if (this.st[i] < 1 || this.st[j] < 1) {
+            if (d2 >= 1.7 * minD * minD) continue
+            const a = dx * this.wallX[i] + dy * this.wallY[i]
+            const b = dx * this.wallX[j] + dy * this.wallY[j]
+            const si = 1 - Math.min(1, this.st[i]), sj = 1 - Math.min(1, this.st[j])
+            minD *= 1 + .18 * (si + sj - 3 * (si * a * a + sj * b * b) / (d2 + 1e-8))
+          }
           if (d2 >= minD * minD) continue
           let d = Math.sqrt(d2)
           let nx, ny, nz
@@ -202,18 +218,10 @@
         }
       }
 
-      // Compute fluid centroid so fast wall impacts splat cleanly OUTWARD along the wall tangent
-      // (top half of a right-wall slam splashes UP along the rim, bottom half splashes DOWN!).
-      let cmx = 0, cmy = 0
-      if (trackImpact && n > 0) {
-        for (let i = 0; i < n; i++) { cmx += x[i]; cmy += y[i] }
-        cmx /= n; cmy /= n
-      }
-
-      // 2. Container & obstacle glass walls (margin = 0.56 * r so smooth-min SDF visibly flattens against glass!)
+      // 2. Glass walls and obstacles. Leave part of each parcel behind the contact plane.
       for (let i = 0; i < n; i++) {
         let nx = x[i], ny = y[i], nz = z[i]
-        const margin = r[i] * 0.54 + 0.002
+        const margin = wallMargin(r[i], this.st[i])
         if (hasObs && trackImpact) {
           const ox = this.px[i], oy = this.py[i]
           for (let k = 1; k <= 3; k++) {
@@ -223,7 +231,7 @@
         }
         let ph = C.fsimSdf(geo, nx, ny) + margin
         if (ph > 0) {
-          let nn = C.fsimSdfGrad(geo, nx, ny)
+          let nn
           for (let it = 0; it < 3 && ph > 0; it++) {
             nn = C.fsimSdfGrad(geo, nx, ny)
             nx -= nn[0] * ph; ny -= nn[1] * ph
@@ -231,27 +239,12 @@
           }
           if (trackImpact) {
             const vn = vx[i] * nn[0] + vy[i] * nn[1]
-            if (vn > 0.16) {
-              // Fast impact on glass triggers genuine liquid splat: weakens cohesion & channels normal momentum sideways!
-              const hitStr = clamp((vn - 0.16) * 1.8, 0, 1.5)
-              const tx = -nn[1], ty = nn[0]
-              const offT = (nx - cmx) * tx + (ny - cmy) * ty
-              const vt = vx[i] * tx + vy[i] * ty
-              const isFlank = Math.abs(offT) > 0.032 || this.r[i] < 0.030
-              this.impact[i] = Math.max(this.impact[i], isFlank ? 0.45 + 0.45 * hitStr : 0.22 + 0.25 * hitStr)
-              // Push outward from the impact core along the wall tangent so the glob flattens & flings rim droplets!
-              const dir = Math.abs(offT) > 0.005 ? Math.sign(offT) : (Math.abs(vt) > 0.04 ? Math.sign(vt) : (i % 2 === 0 ? 1 : -1))
-              const spreadFactor = clamp(0.65 + Math.abs(offT) * 11.0, 0.65, 1.85)
-              const splash = vn * 1.15 * spreadFactor
-              nx += tx * dir * splash * h
-              ny += ty * dir * splash * h
-              // Outer crown / flank droplets receive a real splash velocity impulse (tangential + slight inward arc)
-              // so they visibly pinch off the squished wall ribbon instead of getting sucked straight back in!
-              if (isFlank && hitStr > 0.22) {
-                const kick = vn * (0.95 + 0.65 * Math.min(1, Math.abs(offT) * 12))
-                this.spVx[i] += tx * dir * kick - nn[0] * vn * 0.55
-                this.spVy[i] += ty * dir * kick - nn[1] * vn * 0.55
-              }
+            if (vn > .08) {
+              // Normal kinetic energy drives compression. A glancing pass
+              // with a large tangential speed should barely dimple the drop.
+              const hit = vn * vn / (vn * vn + .48)
+              this.film[i] = Math.max(this.film[i], hit)
+              this.impact[i] = Math.max(this.impact[i], .33 * hit)
             }
           }
         }
@@ -261,6 +254,23 @@
         else if (nz < -zLim) nz = -zLim
         x[i] = nx; y[i] = ny; z[i] = nz
       }
+    }
+
+    // Signed offset from the local mass centre, measured along the glass.
+    // Other lobes cannot bias the direction. An isolated head-on hit just flattens.
+    _freeSide(i, tx, ty) {
+      const x = this.x, y = this.y, z = this.z
+      let moment = 0, weight = 0
+      for (let j = 0; j < this.n; j++) {
+        if (j === i) continue
+        const dx = x[i] - x[j], dy = y[i] - y[j], dz = z[i] - z[j]
+        const u = 1 - (dx * dx + dy * dy + .35 * dz * dz) / (.19 * .19)
+        if (u <= 0) continue
+        const w = u * u * this.mass[j]
+        moment += (dx * tx + dy * ty) * w
+        weight += w
+      }
+      return Math.tanh(moment / (.022 * (weight + .1)))
     }
 
     _substep(h, U, M, K, geo, opts) {
@@ -289,6 +299,9 @@
       const relax = U[45] || 0
 
       const lava = clamp(Number.isFinite(opts.lavaLamp) ? opts.lavaLamp : 0.45, 0, 1.5)
+      // Keep zero fully heavy. Give warm parcels enough lift at the default setting
+      // to reach the cooling zone, with less acceleration at the top of the slider.
+      const lift = lava * (1.65 - 0.65 * Math.min(1, lava))
       const brk = clamp(Number.isFinite(opts.breakup) ? opts.breakup : 0.55, 0, 1)
       const bass = clamp(opts.audio && opts.audio.bass ? opts.audio.bass : 0, 0, 1.5)
 
@@ -307,7 +320,8 @@
           const sw = M[k * 4 + 3]
           if (sw > 0) {
             const zOff = 0.036 * Math.sin(k * 2.17 + t * 0.65)
-            mags.push([M[k * 4], M[k * 4 + 1], zOff, M[k * 4 + 2], sw, K ? K[k] : 0])
+            const finger = K && K.motion && K.motion[k]
+            mags.push([M[k * 4], M[k * 4 + 1], zOff, M[k * 4 + 2], sw, K ? K[k] : 0, finger])
           }
         }
       }
@@ -320,35 +334,36 @@
       const by = geo ? geo.by : 0.5
       const yBot = 0.5 - by, ySpan = Math.max(0.2, 2 * by)
 
-      // 1. Body forces: gravity + 4-cell lava-lamp convection + spatially varying magnetic pull + extra forces
+      // 1. Body forces: gravity + lava-lamp convection + spatially varying magnetic pull + extra forces
       for (let i = 0; i < n; i++) {
         if (imp[i] > 0) imp[i] = Math.max(0, imp[i] - h)
+        this.film[i] *= 1 - h * 2.8
         const px = x[i], py = y[i], pz = z[i]
         if (lava > 0.001) {
           const yn = clamp((py - yBot) / ySpan, 0, 1)
           const xn = Math.abs(px - 0.5) / Math.max(0.15, bx)
-          const cell = i & 3
-          const cellPhase = cell * 1.5708 + 0.35 * Math.sin(this.phase[i])
-          const centerHot = Math.exp(-xn * xn * 1.8)
-          const heat = yn < 0.38 ? ((0.38 - yn) / 0.38) * (0.45 + 0.85 * centerHot) : 0
-          const cool = yn > 0.56 ? ((yn - 0.56) / 0.44) * (0.65 + 0.55 * xn) : (xn > 0.65 ? 0.14 * (xn - 0.65) : 0)
-          const wave = Math.sin(t * 0.55 + cellPhase)
-          const cellDrive = 0.52 * wave * (0.5 + 0.5 * brk)
-          temp[i] = clamp(temp[i] + h * (0.85 * heat + cellDrive - 0.80 * cool - 0.14 * temp[i]), -1, 1)
+          // Heat is exchanged with the base and the cool glass. Small drops
+          // respond faster. Retaining heat in transit gives a real rise/fall cycle.
+          const centerHot = Math.exp(-xn * xn * 2.4)
+          const heat = clamp((0.32 - yn) / 0.26, 0, 1) * (0.48 + 0.82 * centerHot)
+          const cool = clamp((yn - 0.64) / 0.28, 0, 1) + 0.16 * xn * xn
+          const exchange = clamp(.028 / r[i], .72, 1.55)
+          const flux = heat * (1 - temp[i]) - cool * (1 + temp[i])
+          temp[i] = clamp(temp[i] + h * (exchange * flux - .055 * temp[i]), -1, 1)
         } else {
           temp[i] *= Math.max(0, 1 - h * 0.9)
         }
-        const gScale = lava > 0.001
-          ? (1 - 0.86 * Math.min(1, lava)) - 1.55 * lava * temp[i]
-          : 1
+        const gScale = 1 - .95 * Math.min(1, lift) - 1.36 * lift * temp[i]
         let fx = gx * gPrime * gScale + shx
         let fy = gy * gPrime * gScale + shy
         let fz = -pz * 0.45
 
         if (lava > 0.01) {
-          const cell = i & 3
-          fx += Math.sin(t * 0.48 + cell * 1.7 + py * 3.8) * 0.45 * lava
-          fz += Math.cos(t * 0.42 + cell * 2.1 - py * 3.4) * 0.20 * lava
+          // A slow circulating current advects neighbouring parcels together.
+          const dx = (px - .5) / bx
+          const dy = (py - .5) / by
+          fx += lift * (.32 * dx * dy + .18 * Math.sin(t * .85 + py * 5 + pz * 9))
+          fz += lift * .16 * Math.cos(t * .72 + px * 6 - py * 4)
         }
 
         // Magnets & touch/pad/FX pull points:
@@ -365,12 +380,24 @@
           let acc
           if (L > 0) {
             // Finger/pad pull with crisp spatial falloff so nearer parcels accelerate faster than trailing ones
-            const prox = 0.65 + 0.75 * Math.exp(-r2d * r2d / 0.055)
+            const prox = 0.81 + 0.59 * Math.exp(-r2d * r2d / 0.055)
             acc = m[3] * C.fsimFingerKernel(r2d, L, fCore) * 0.56 * prox
           } else {
             const kern = physMode ? C.fsimPhysKernel(r2d, dMag) : C.fsimSoftKernel(r2d, dMag)
             const prox = 0.72 + 0.62 * Math.exp(-r2d * r2d / 0.08)
             acc = m[3] * (physMode ? m[4] : 1) * kern * 0.56 * prox
+          }
+          // Moving fingers entrain nearby liquid. Transfer momentum during
+          // contact, never an extra launch on release. The outskirts lag behind.
+          const hand = m[6]
+          if (hand && m[3] > 0) {
+            const speed = Math.hypot(hand.vx, hand.vy)
+            const grip = clamp((speed - .08) / .65, 0, 1) * Math.min(1, m[3] / 34)
+            const width = .157 + .7 * L
+            const rate = 68 * grip * Math.exp(-r3d * r3d / (width * width))
+            const gain = Math.min(1.55, 3.1 / Math.max(speed, .01))
+            fx += (hand.vx * gain - vx[i]) * rate
+            fy += (hand.vy * gain - vy[i]) * rate
           }
           const a = acc * mg
           const axm = dx / r3d * a, aym = dy / r3d * a, azm = dz / r3d * a * 0.55
@@ -437,7 +464,7 @@
       //    stretching necks, high velocity shear, or thermal contrast so real droplets break free!
       const cohScale = (0.36 + 0.065 * cohesion + 16 * tension) * (1.38 - 0.98 * brk) * (1 + 1.4 * relax)
       const rcMul = 2.02 - 0.48 * brk + 0.28 * relax
-      const viscK = clamp(0.085 * viscosity, 0.12, 2.8)
+      const viscK = clamp(0.4 * viscosity, 0.12, 12)
 
       for (let i = 0; i < n; i++) {
         const xi = x[i], yi = y[i], zi = z[i], ri = r[i]
@@ -448,6 +475,16 @@
           const s = ri + r[j]
           const rMax = s * rcMul
           const d2 = dx * dx + dy * dy + dz * dz
+          // Tension in the wall film draws the two rims back towards the
+          // thicker part of the sheet. Pair forces are equal and opposite.
+          if (d2 < FILM_RANGE * FILM_RANGE && this.film[i] > .01 && this.film[j] > .01 &&
+              this.wallX[i] * this.wallX[j] + this.wallY[i] * this.wallY[j] > 0) {
+            const recovery = Math.max(0, 1 - 4.2 * Math.max(impI, imp[j]))
+            const edge = Math.sqrt(this.film[i] * this.film[j]) * recovery
+            const k = Math.min(2.5, cohScale) * 86 * edge * (1 - d2 / (FILM_RANGE * FILM_RANGE))
+            ax[i] += k * dx * invM[i]; ay[i] += k * dy * invM[i]; az[i] += k * dz * invM[i]
+            ax[j] -= k * dx * invM[j]; ay[j] -= k * dy * invM[j]; az[j] -= k * dz * invM[j]
+          }
           if (d2 >= rMax * rMax) continue
           const d = Math.sqrt(d2) + 1e-6
           const nx = dx / d, ny = dy / d, nz = dz / d
@@ -522,7 +559,9 @@
         const exposure = clamp(1 - nc[i] / 5.5, 0, 1)
         const stokes = clamp(0.032 / Math.max(0.012, r[i]), 0.65, 1.85)
         const dEff = baseDrag * (0.55 + 0.75 * exposure) * (0.65 + 0.35 * stokes)
-        const invD = 1 / (1 + h * dEff)
+        // Fast-moving fluid entrains some of the carrier during flight.
+        const entrained = clamp((Math.hypot(vx[i], vy[i]) - .38) * .8, 0, 1)
+        const invD = 1 / (1 + h * dEff * (1 - .52 * entrained))
         let nvx = (vx[i] + h * aax) * invD
         let nvy = (vy[i] + h * aay) * invD
         let nvz = (vz[i] + h * aaz) * invD
@@ -535,39 +574,61 @@
 
       // 4. Hard PBD constraint solver (4 iterations):
       //    Enforces real liquid volume preservation + converts wall slam into wide sideways squish & splash!
-      this.spVx.fill(0, 0, n); this.spVy.fill(0, 0, n)
       for (let it = 0; it < 4; it++) {
-        this._projectConstraints(geo, 0.90, it === 0, h)
+        this._projectConstraints(geo, 0.90, it === 0)
       }
 
       // 5. Update true post-projection velocities + crown splash + wall friction + plump 3D elongation
       const invH = 1 / Math.max(1e-5, h)
-      const stRelax = 1 - Math.exp(-h * 9.5)
+      const stRelax = 1 - Math.exp(-h * 14)
+      const wetDrag = 2 + viscosity * .25
+      const slipRatio = (.48 + .43 * brk) * clamp(1 + (12 - viscosity) * .011, .65, 1.09)
       for (let i = 0; i < n; i++) {
-        let nvx = (x[i] - this.px[i]) * invH + this.spVx[i] * (0.45 + 0.85 * brk)
-        let nvy = (y[i] - this.py[i]) * invH + this.spVy[i] * (0.45 + 0.85 * brk)
+        let nvx = (x[i] - this.px[i]) * invH
+        let nvy = (y[i] - this.py[i]) * invH
         let nvz = (z[i] - this.pz[i]) * invH
-        // Gentle viscous wetting drag right along the glass wall (reduced during fast splash so droplets glide & break off!)
-        const phW = C.fsimSdf(geo, x[i], y[i]) + r[i] * 0.65
-        if (phW > 0 && imp[i] < 0.08) {
-          const fr = Math.min(0.6, 0.08 * h * 60)
-          nvx *= (1 - fr); nvy *= (1 - fr)
+        const gap = -C.fsimSdf(geo, x[i], y[i])
+        let squash = 0
+        if (gap < r[i] * 1.5) {
+          const [nx, ny] = C.fsimSdfGrad(geo, x[i], y[i])
+          this.wallX[i] = nx; this.wallY[i] = ny
+          const touch = clamp(1.5 - gap / r[i], 0, 1)
+          const hit = Math.min(1, imp[i] / .23)
+          const load = clamp((ax[i] * nx + ay[i] * ny) * .035, 0, 1)
+          squash = touch * (.14 + Math.max(.49 * hit, .24 * load))
+
+          // The wall stops incoming flow. Let liquid escape towards the
+          // nearest free edge of this lobe, independent of distant droplets.
+          const margin = wallMargin(r[i], this.st[i])
+          if (gap <= margin + .0001) {
+            const vn = vx[i] * nx + vy[i] * ny
+            const vout = Math.max(0, nvx * nx + nvy * ny)
+            nvx -= nx * vout; nvy -= ny * vout
+            if (vn > .08) {
+              const tx = -ny, ty = nx
+              const side = this._freeSide(i, tx, ty)
+              const vt = nvx * tx + nvy * ty
+              const slip = vn * slipRatio * Math.sqrt(hit)
+              const limit = Math.hypot(vt, slip)
+              const dv = clamp(vt + side * slip, -limit, limit) - vt
+              nvx += tx * dv; nvy += ty * dv
+            }
+          }
+          // Pressure releases after the leading edge has spread. Gradually
+          // peel the compressed sheet off the wall instead of bouncing.
+          const recoil = h * 6 * Math.min(2, cohScale) * this.film[i] * touch * (1 - hit)
+          nvx -= nx * recoil; nvy -= ny * recoil
+          const wet = 1 / (1 + h * wetDrag * touch * (1 - hit))
+          nvx *= wet; nvy *= wet
         }
         const vl = Math.hypot(nvx, nvy, nvz)
         if (vl > 3.2) { const sc = 3.2 / vl; nvx *= sc; nvy *= sc; nvz *= sc }
         vx[i] = nvx; vy[i] = nvy; vz[i] = nvz
 
-        // Plump 3D liquid elongation along velocity/stretch (or flattened tangent to the wall when pressed on glass!)
-        let dirX = nvx * 1.4 + pullX[i] * 0.14
-        let dirY = nvy * 1.4 + pullY[i] * 0.14
-        let dirZ = nvz * 1.4 + pullZ[i] * 0.14
-        let wallSquish = 0
-        if (phW > 0) {
-          const nn = C.fsimSdfGrad(geo, x[i], y[i])
-          // Stretch tangentially along the curved glass wall when squished against it!
-          dirX += -nn[1] * 0.65; dirY += nn[0] * 0.65
-          wallSquish = 0.24
-        }
+        // Maintain the flight axis behind the contact deformation.
+        const dirX = nvx * 1.4 + pullX[i] * 0.14
+        const dirY = nvy * 1.4 + pullY[i] * 0.14
+        const dirZ = nvz * 1.4 + pullZ[i] * 0.14
         const dMagS = Math.hypot(dirX, dirY, dirZ)
         if (dMagS > 0.05) {
           const tx = dirX / dMagS, ty = dirY / dMagS, tz = dirZ / dMagS
@@ -579,10 +640,15 @@
           const rl = Math.hypot(rx, ry, rz) || 1
           this.sx[i] = rx / rl; this.sy[i] = ry / rl; this.sz[i] = rz / rl
         }
-        const isolated = nc[i] < 0.45
-        const cap = isolated ? 1.18 : 1.42
-        const tgtSt = clamp(1 + wallSquish + vl * 0.34, 1, cap)
-        this.st[i] += (tgtSt - this.st[i]) * stRelax
+        // Surface tension rounds the drop after a pull. Integrate its damped
+        // stretch separately from the centre of mass so the tail can catch up.
+        const cap = 1.18 + .24 * clamp(nc[i] / .65, 0, 1)
+        const target = 1 - squash + Math.min(cap - 1, vl * .38) * Math.max(0, 1 - 10 * squash)
+        const omega = (27 + 31 * Math.min(1, squash * 8)) * Math.sqrt(.03 / r[i])
+        this.stRate[i] += h * (omega * omega * (target - this.st[i]) - 1.35 * omega * this.stRate[i])
+        const floor = squash > 0 || this.st[i] < 1 ? .36 : 1
+        this.st[i] = clamp(this.st[i] + h * this.stRate[i], floor, 1.42)
+        if (this.st[i] <= floor || this.st[i] >= 1.42) this.stRate[i] = 0
       }
     }
 
@@ -592,9 +658,14 @@
       for (let i = 0; i < n; i++) {
         const px = this.x[i], py = this.y[i], pz = this.z[i], ri = this.r[i], st = this.st[i]
         A[i * 4] = px; A[i * 4 + 1] = py; A[i * 4 + 2] = pz; A[i * 4 + 3] = ri
-        B[i * 4] = this.sx[i]; B[i * 4 + 1] = this.sy[i]; B[i * 4 + 2] = this.sz[i]; B[i * 4 + 3] = st
-        // Smooth-min SDF influence margin around each blob
-        const pad = ri * st + 0.135
+        // Cross through a sphere when switching from the flight axis
+        // to the wall normal. The two transverse axes both scale as 1/sqrt(st).
+        const flat = st < 1
+        B[i * 4] = flat ? this.wallX[i] : this.sx[i]
+        B[i * 4 + 1] = flat ? this.wallY[i] : this.sy[i]
+        B[i * 4 + 2] = flat ? 0 : this.sz[i]
+        B[i * 4 + 3] = st
+        const pad = Math.max(st, 1 / Math.sqrt(st)) * (ri + SUPPORT * Math.sqrt(st))
         if (px - pad < x0) x0 = px - pad
         if (py - pad < y0) y0 = py - pad
         if (pz - pad < z0) z0 = pz - pad
@@ -637,8 +708,8 @@
           const a = st.pop(); sz++
           for (let b = 0; b < n; b++) {
             if (seen[b]) continue
-            // Two blobs are visibly fused under smooth-min K = 0.038 when gap < ~0.055 Wh
-            const cut = this.r[a] + this.r[b] + 0.052
+            // Two equal spherical fields touch when each contributes half density.
+            const cut = this.r[a] + this.r[b] + JOIN_GAP
             const dx = this.x[a] - this.x[b], dy = this.y[a] - this.y[b], dz = this.z[a] - this.z[b]
             if (dx * dx + dy * dy + dz * dz < cut * cut) { seen[b] = 1; st.push(b) }
           }
@@ -657,7 +728,7 @@
     }
   }
 
-  const api = { FSIM_GLOBS_MAX: MAX_BLOBS, FSIM_GLOBS_Z: Z_HALF, fsimGlobsCount: blobCountForQuality, FerroGlobs }
+  const api = { FSIM_GLOBS_MAX: MAX_BLOBS, FSIM_GLOBS_SUPPORT: SUPPORT, FSIM_GLOBS_Z: Z_HALF, fsimGlobsCount: blobCountForQuality, FerroGlobs }
   if (typeof module !== 'undefined') module.exports = api
   if (root) Object.assign(root.VizCore = root.VizCore || {}, api)
 })(typeof window !== 'undefined' ? window : null)

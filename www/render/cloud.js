@@ -493,7 +493,7 @@ vec4 backlit(vec2 uv){
  c+=vec3(1.)*.28*exp(-pow((dw-1.02)*30.,2.));
  return vec4(c,1.);
 }
-void main(){vec2 uv=gl_FragCoord.xy/uRes;if(uBk.y>.5){vec3 c=texture(uAcc,uv).rgb;if(uEchoW>0.)c=mix(c,max(c,texture(uEcho,uv).rgb),uEchoW*.75);if(uBk.x<=.5){float sp=spotS();c+=texture(uBloom,uv).rgb*(uBloomAmt*.42+uBloomFx*sp*.5);c=pow(1.-exp(-max(c,0.)*1.25),vec3(.95));}o=vec4(c,1.);return;}if(uBk.x>0.){o=backlit(uv);return;}vec2 d=uv-.5;float sp=spotS();vec3 c=texture(uAcc,uv).rgb+texture(uBloom,uv).rgb*(uBloomAmt+uBloomFx*sp);if(uEchoW>0.)c+=texture(uEcho,uv).rgb*uEchoW*sp;c+=vec3(.005,.006,.014)*(1.-length(d));c=pow(1.-exp(-c*1.25),vec3(.92));o=vec4(c*(1.-dot(d,d)*.7),1.);}`
+void main(){vec2 uv=gl_FragCoord.xy/uRes;if(uBk.y>.5){vec3 c=texture(uAcc,uv).rgb;if(uEchoW>0.)c=mix(c,texture(uEcho,uv).rgb,min(.61,uEchoW*.75)*spotS());if(uBk.x<=.5){float sp=spotS();c+=texture(uBloom,uv).rgb*(uBloomAmt*.42+uBloomFx*sp*.5);c=pow(1.-exp(-max(c,0.)*1.25),vec3(.95));}o=vec4(c,1.);return;}if(uBk.x>0.){o=backlit(uv);return;}vec2 d=uv-.5;float sp=spotS();vec3 c=texture(uAcc,uv).rgb+texture(uBloom,uv).rgb*(uBloomAmt+uBloomFx*sp);if(uEchoW>0.)c+=texture(uEcho,uv).rgb*uEchoW*sp;c+=vec3(.005,.006,.014)*(1.-length(d));c=pow(1.-exp(-c*1.25),vec3(.92));o=vec4(c*(1.-dot(d,d)*.7),1.);}`
   // 2026-11-02 Bank 5 · Mirror (J-1102-21): one screen-space pass over the accumulated image,
   // run only while a mirror effect is alive (its cost does not depend on the particle count).
   // Folds (kaleidoscopes, mirrors, rotating plane, tiles) bend the lookup coordinate and are
@@ -503,10 +503,20 @@ void main(){vec2 uv=gl_FragCoord.xy/uRes;if(uBk.y>.5){vec3 c=texture(uAcc,uv).rg
   const MIRROR = `#version 300 es
 precision highp float;precision highp int;
 uniform sampler2D uSrc;uniform vec2 uRes;uniform vec4 uMir[16];uniform float uStrobeN;
+uniform bool uOil;
 out vec4 o;${SPOT_S}
 #define TAU 6.28318530718
 float A;
-vec3 S(vec2 q){vec2 uv=q/vec2(A,1.)+.5;if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.)return vec3(0.);return texture(uSrc,uv).rgb;}
+vec3 S(vec2 q){vec2 uv=q/vec2(A,1.)+.5;if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.)return vec3(0.);vec4 c=texture(uSrc,uv);
+ return uOil ? 1.-c.rgb : c.rgb;}
+// A reflected copy contributes only its ink, not another opaque light box.
+vec3 copyInk(vec2 q){
+ if(!uOil)return S(q);
+ vec2 uv=q/vec2(A,1.)+.5;
+ if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return vec3(0.);
+ vec4 c=texture(uSrc,uv);
+ return c.a*(1.-c.rgb);
+}
 mat2 rot(float a){return mat2(cos(a),-sin(a),sin(a),cos(a));}
 vec2 kal(vec2 q,float N,float ph){float a=atan(q.y,q.x)+ph,r=length(q),w=TAU/N;a=mod(a,w);a=min(a,w-a);return vec2(cos(a),sin(a))*r;}
 float wt(float v){return clamp(v*1.6,0.,1.);}
@@ -523,14 +533,15 @@ void main(){
  m=uMir[7];if(m.x>.002){vec2 nn=vec2(cos(m.z*.6),sin(m.z*.6));float dd=dot(q,nn);if(dd<0.)q-=2.*dd*nn;W=max(W,wt(m.x));}
  m=uMir[8];if(m.x>.002){float k=floor(1.5+m.y*1.5);vec2 c=vec2(A,1.);q=(fract(q*k/c+.5)-.5)*c;W=max(W,wt(m.x));}
  vec3 col=W>0.?mix(S(q0),S(q),W):S(q0),add=vec3(0.);float w;
- m=uMir[9];if(m.x>.002){w=wt(m.x);col*=1.-.45*w;float f=fract(m.z*.3);for(int i=1;i<6;i++){float k=float(i)-f,sc=pow(.55,k);add+=S(rot(k*.35)*q/sc)*w*1.1*pow(.88,k)*smoothstep(0.,.5,k);}}
- m=uMir[11];if(m.x>.002){w=wt(m.x);for(int i=0;i<6;i++){float a=float(i)/6.*TAU+m.z*.3;vec2 c=vec2(cos(a),sin(a))*.33*m.y;add+=S((q-c)/.42)*w*.75;}}
- m=uMir[13];if(m.x>.002){w=wt(m.x);for(int i=0;i<4;i++){float a=float(i)*1.5708+.7854+m.z*.25;vec2 c=vec2(cos(a),sin(a))*.36*m.y;add+=S(rot(m.z*.4)*(q-c)/.45)*w*.7;add+=S(rot(-m.z*.6)*(q-c*1.62)/.2)*w*.5;}}
- m=uMir[14];if(m.x>.002&&uStrobeN>0.){w=step(.12,m.x);for(int i=0;i<4;i++){if(float(i)>=uStrobeN)break;float a=float(i)*1.5708+.7854;vec2 c=vec2(cos(a)*A*.6,sin(a))*.3*m.y;add+=S((q-c)/.62)*w*.85;}}
+ m=uMir[9];if(m.x>.002){w=wt(m.x);col*=1.-.45*w;float f=fract(m.z*.3);for(int i=1;i<6;i++){float k=float(i)-f,sc=pow(.55,k);add+=copyInk(rot(k*.35)*q/sc)*w*1.1*pow(.88,k)*smoothstep(0.,.5,k);}}
+ m=uMir[11];if(m.x>.002){w=wt(m.x);for(int i=0;i<6;i++){float a=float(i)/6.*TAU+m.z*.3;vec2 c=vec2(cos(a),sin(a))*.33*m.y;add+=copyInk((q-c)/.42)*w*.75;}}
+ m=uMir[13];if(m.x>.002){w=wt(m.x);for(int i=0;i<4;i++){float a=float(i)*1.5708+.7854+m.z*.25;vec2 c=vec2(cos(a),sin(a))*.36*m.y;add+=copyInk(rot(m.z*.4)*(q-c)/.45)*w*.7;add+=copyInk(rot(-m.z*.6)*(q-c*1.62)/.2)*w*.5;}}
+ m=uMir[14];if(m.x>.002&&uStrobeN>0.){w=step(.12,m.x);for(int i=0;i<4;i++){if(float(i)>=uStrobeN)break;float a=float(i)*1.5708+.7854;vec2 c=vec2(cos(a)*A*.6,sin(a))*.3*m.y;add+=copyInk((q-c)/.62)*w*.85;}}
  m=uMir[12];if(m.x>.002){w=wt(m.x);vec2 dd=vec2(.3*A*min(m.x,1.2)*m.y,0.);col=mix(col,max(S(q-dd),S(q+dd)),w);}
  col+=add;
  m=uMir[15];if(m.x>.002){w=wt(m.x);float k=.07*min(m.x,1.3)*m.y;vec2 sh=vec2(cos(m.z*.5),sin(m.z*.5))*k*.4;col=mix(col,vec3(S(q*(1.-k)+sh).r+add.r,col.g,S(q*(1.+k)-sh).b+add.b),w);}
  if(uSpS.x>0.)col=mix(S(q0),col,spotS());
+ if(uOil)col=1.-clamp(col,0.,1.);
  o=vec4(col,1.);
 }`
   // Echo trails: a feedback buffer; each frame the last one is zoomed out a little, turned and
@@ -538,14 +549,15 @@ void main(){
   const ECHO = `#version 300 es
 precision highp float;precision highp int;uniform sampler2D uPrev,uCur;uniform vec2 uRes;uniform vec4 uE;out vec4 o;
 void main(){vec2 uv=gl_FragCoord.xy/uRes,c=(uv-.5)*vec2(uRes.x/uRes.y,1.);float a=.012*sin(uE.z*.7);c=mat2(cos(a),-sin(a),sin(a),cos(a))*c/(1.+.022*uE.y);
- vec2 pv=c/vec2(uRes.x/uRes.y,1.)+.5;vec3 p=(pv.x<0.||pv.y<0.||pv.x>1.||pv.y>1.)?vec3(0.):texture(uPrev,pv).rgb;o=vec4(p*.9+texture(uCur,uv).rgb*.35,1.);}`
+ vec2 pv=c/vec2(uRes.x/uRes.y,1.)+.5;vec3 p=(pv.x<0.||pv.y<0.||pv.x>1.||pv.y>1.)?vec3(0.):texture(uPrev,pv).rgb;vec3 now=texture(uCur,uv).rgb;
+ o=vec4(uE.w>.5 ? mix(now,p,uE.w>1.5?0.:.91) : p*.9+now*.35,1.);}`
   // 2026-11-03 Bank 6 · Glitch: one screen-space pass after Mirror, run only while a glitch is
   // alive. uGl[i] = (value, size, phase, 0). Freeze and Stutter read held copies of the picture
   // (uFrz / uStu); Datamosh reads this pass's own previous output (uPrev). uBeat = the lab's
   // beat position, so Beat strobe, Echo cut and the slice patterns step on the 1/16 grid.
   const GLITCH = `#version 300 es
 precision highp float;precision highp int;
-uniform sampler2D uSrc,uFrz,uStu,uPrev;uniform vec2 uRes;uniform vec4 uGl[16];uniform float uBeat,uTime;uniform vec3 uOk;
+uniform sampler2D uSrc,uFrz,uStu,uPrev;uniform vec2 uRes;uniform vec4 uGl[16];uniform float uBeat,uTime;uniform vec3 uOk;uniform bool uOil;
 out vec4 o;${SPOT_S}
 float h(float n){return fract(sin(n*127.1)*43758.5453);}
 float h2(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
@@ -567,7 +579,7 @@ void main(){
  g=uGl[5];if(g.x>.002&&uOk.x>0.)col=mix(col,T(uFrz,uv),W(g));
  g=uGl[1];if(g.x>.002&&uOk.y>0.)col=mix(col,T(uStu,uv),W(g));
  g=uGl[7];if(g.x>.002&&uOk.z>0.){w=W(g);vec2 cell=floor(uv*vec2(uRes.x/uRes.y,1.)*22.);vec2 mv=(vec2(h2(cell+floor(g.z*2.)),h2(cell+9.+floor(g.z*2.)))-.5)*.014*g.y;vec3 pv=T(uPrev,uv-mv);float fresh=step(h2(cell+floor(uTime*30.)),.06);col=mix(col,max(pv*.985,col*fresh),w*(1.-fresh*.6));}
- g=uGl[13];if(g.x>.002){w=W(g);for(int i=1;i<4;i++){float k=float(i);vec2 off=(vec2(h(bs*3.+k),h(bs*5.+k+3.))-.5)*.34*g.y;add+=T(uSrc,uv+off)*w*.6*pow(.65,k-1.);}}
+ g=uGl[13];if(g.x>.002){w=W(g);for(int i=1;i<4;i++){float k=float(i);vec2 off=(vec2(h(bs*3.+k),h(bs*5.+k+3.))-.5)*.34*g.y;vec3 ghost=T(uSrc,uv+off);add+=(uOil?min(vec3(0.),ghost-.84):ghost)*w*.6*pow(.65,k-1.);}}
  col+=add;
  g=uGl[9];if(g.x>.002){w=W(g);col=mix(col,itm(vec3(.96)-tm(col)),w);}
  g=uGl[15];if(g.x>.002){w=W(g);vec3 t=tm(col);float L=max(1.,floor(mix(7.,1.,w*min(g.y,1.5)/1.5)));t=floor(t*L+.5)/L;t=mix(t,abs(t-step(.5,h2(floor(gl_FragCoord.xy/6.)+bs))*.35),w*.6*step(.06,max(t.r,max(t.g,t.b))));col=mix(col,itm(t),w);}
@@ -611,7 +623,7 @@ void main(){
     geoRound.set([0, .5, .5, .5]); for (let i = 0; i < 8; i++) geoRound[4 + i * 8] = -1
     // 2026-11-28 (v0.18.0) Ferro Sim: the GPU particle simulation (render/ferro-sim.js), made on first use.
     // 2026-12-10 Liquid Globs 3D (core/ferro-globs.js, render/ferro-globs.js): selectable 3D raymarched fluid.
-    let fsim = null, fglobs = null, fglobsInst = null, fsimInfo = null, glInfoCache = null, simLast = false, globsLast = false
+    let globEffects = null, fsim = null, fglobs = null, fglobsInst = null, fsimInfo = null, glInfoCache = null, simLast = false, globsLast = false
     // A point on the screen (normalised device coordinates) → the world point on the plane through the
     // cloud's centre that faces the camera (fov .9: half the screen height = radius · tan .45 there).
     function screenToWorld(out, o, x, y, aspect, radius) {
@@ -748,7 +760,11 @@ void main(){
           if (useGlobs) {
             if (!fglobs) fglobs = root.VizFerroGlobsGL.create(gl, G)
             if (!fglobsInst) fglobsInst = new root.VizCore.FerroGlobs()
-            const k = fglobsInst.step(Number.isFinite(fs.simDt) ? fs.simDt : dt, spU, fs.mags || null, fs.kinds || null, { geo: ferroGeo, count: root.VizCore.fsimGlobsCount(fs.quality), fluid: fs.fluid, reset: fs.reset, lavaLamp: fs.lavaLamp, breakup: fs.globBreakup, audio: fs.audio || null })
+            if (!globEffects) globEffects = new root.VizCore.GlobEffects()
+            globEffects.prepare(fx, sizes, fxPhases, g, fs.reset)
+            const simTime = (Number.isFinite(fs.simDt) ? fs.simDt : dt) * (1 - globEffects.freeze)
+            const k = fglobsInst.step(simTime, spU, fs.mags || null, fs.kinds || null, { geo: ferroGeo, count: root.VizCore.fsimGlobsCount(fs.quality), fluid: fs.fluid, reset: fs.reset, lavaLamp: fs.lavaLamp, breakup: fs.globBreakup, audio: fs.audio || null })
+            globEffects.apply(fglobsInst, ferroGeo, spU)
             const winPx = ferroWinR * h / 2
             fsimInfo = { engine: 'globs', substeps: k, particles: fglobsInst.n, drawn: fglobsInst.n, pointsPerPixel: 1, floatState: true, winPx: Math.round(winPx), grid: [0, 0] }
           } else {
@@ -781,8 +797,14 @@ void main(){
           fglobs.draw(accF, w, h, {
             cy: ferroCy, winR: ferroWinR, geoPack: ferroGeo ? geoPack : geoRound,
             packA: fglobsInst.packA, packB: fglobsInst.packB, count: fglobsInst.n, bMin: fglobsInst.bMin, bMax: fglobsInst.bMax,
+            effects: globEffects, focus: spU,
+            tint: [tintRgb[0], tintRgb[1], tintRgb[2], tintAmt],
+            light: [fx[6] + fx[14] + fx[SB + 4] * .48 + gv(GV.flash) + gv(GV.white),
+              fx[8], fx[7] + Math.abs(gv(GV.hue)) + (back && state.hueOffset ? .48 : 0),
+              (1 - gv(GV.dim)) * (1 - (Math.sin(fxPhases[19] * 70) > 0 ? .93 : .1) * Math.min(1, fx[19]))],
+            band: [gv(GV.bandPos), gv(GV.bandStr), 0, 0],
             backlit: back, gloss: Number.isFinite(fs.globGloss) ? fs.globGloss : 1, spikes: spkAmt, time: spU[23],
-            ink: fs.ink, hue: state.look.hue + state.hueOffset + hueDrift, sat: state.look.saturation, bright: state.look.brightness,
+            ink: fs.ink, hue: state.look.hue + state.hueOffset + hueDrift + gv(GV.hue), sat: state.look.saturation, bright: state.look.brightness,
             look: root.VizCore.ferroPresetLook('I'), paletteIndex: palettes.indexOf(state.look.palette)
           })
         } else {
@@ -833,21 +855,23 @@ void main(){
         }
         // Bank 5 · Mirror: src = the accumulated picture, mirrored while a mirror effect is alive.
         let src = acc
-        const echoOn = fx[ECHO_I] > .002, tm = probe ? finish() : 0
+        const echoLevel = useGlobs ? Math.max(fx[ECHO_I], fx[22], fx[14] * .42, gv(GV.trails)) : fx[ECHO_I]
+        const echoOn = echoLevel > .002, tm = probe ? finish() : 0
         if (mirOn) {
           if (!mir) { mir = G.tex(gl, w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null, true); mirF = G.fbo(gl, mir) }
           gl.useProgram(mirP.p); gl.bindFramebuffer(gl.FRAMEBUFFER, mirF); gl.viewport(0, 0, w, h)
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, acc)
-          gl.uniform1i(mirP.u.uSrc, 0); gl.uniform2f(mirP.u.uRes, w, h); gl.uniform4fv(mirP.u.uMir, mirU); gl.uniform1f(mirP.u.uStrobeN, strobeN); setSpotS(mirP.u)
+          gl.uniform1i(mirP.u.uSrc, 0); gl.uniform2f(mirP.u.uRes, w, h); gl.uniform4fv(mirP.u.uMir, mirU); gl.uniform1f(mirP.u.uStrobeN, strobeN); gl.uniform1i(mirP.u.uOil, useGlobs && state.ferro.backlit ? 1 : 0); setSpotS(mirP.u)
           gl.drawArrays(gl.TRIANGLES, 0, 3); src = mir
         }
         // Echo trails keep their feedback buffer alive until the ghosts have faded.
-        echoW = root.VizCore.mirror.echoWeight(echoW, fx[ECHO_I], realDt)
+        echoW = root.VizCore.mirror.echoWeight(echoW, echoLevel, realDt)
         if (echoOn || echoW > .01) {
           if (!echo.length) echo = [0, 1].map(() => { const t = G.tex(gl, w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, null, true), f = G.fbo(gl, t); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return { t, f } })
           gl.useProgram(echoP.p); gl.bindFramebuffer(gl.FRAMEBUFFER, echo[1 - echoCur].f); gl.viewport(0, 0, w, h)
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, echo[echoCur].t); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src)
-          gl.uniform1i(echoP.u.uPrev, 0); gl.uniform1i(echoP.u.uCur, 1); gl.uniform2f(echoP.u.uRes, w, h); gl.uniform4f(echoP.u.uE, fx[ECHO_I], sizes[ECHO_I], fxPhases[ECHO_I] % 1000, 0)
+          gl.uniform1i(echoP.u.uPrev, 0); gl.uniform1i(echoP.u.uCur, 1); gl.uniform2f(echoP.u.uRes, w, h); gl.uniform4f(echoP.u.uE, echoLevel, sizes[ECHO_I], fxPhases[ECHO_I] % 1000,
+            useGlobs ? (!echoLive || gv(GV.wipe) > .5 ? 2 : 1) : 0)
           gl.drawArrays(gl.TRIANGLES, 0, 3); echoCur = 1 - echoCur; echoLive = true
         } else if (echoLive) { for (const e of echo) { gl.deleteTexture(e.t); gl.deleteFramebuffer(e.f) } echo = []; echoLive = false; echoW = 0 }
         // Bank 6 · Glitch: after Mirror / Echo; bloom and the composite read the glitched picture.
@@ -869,7 +893,7 @@ void main(){
           gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, glB[glCur].t)
           const U = glP.u
           gl.uniform1i(U.uSrc, 0); gl.uniform1i(U.uFrz, 1); gl.uniform1i(U.uStu, 2); gl.uniform1i(U.uPrev, 3); gl.uniform2f(U.uRes, w, h)
-          gl.uniform4fv(U.uGl, glU); gl.uniform1f(U.uBeat, beat); gl.uniform1f(U.uTime, clock); gl.uniform3f(U.uOk, frz ? 1 : 0, stu ? 1 : 0, glPrevOk ? 1 : 0); setSpotS(U)
+          gl.uniform4fv(U.uGl, glU); gl.uniform1f(U.uBeat, beat); gl.uniform1f(U.uTime, clock); gl.uniform1i(U.uOil, useGlobs && state.ferro.backlit ? 1 : 0); gl.uniform3f(U.uOk, frz ? 1 : 0, stu ? 1 : 0, glPrevOk ? 1 : 0); setSpotS(U)
           gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0)
           glCur = 1 - glCur; glPrevOk = true; src = glB[glCur].t; srcF = glB[glCur].f
         } else if (glB.length) { glPrevOk = false; frz = drop(frz); stu = drop(stu); if ((glIdle += realDt) > 2) freeGlitch() }

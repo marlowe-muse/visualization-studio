@@ -1,0 +1,15 @@
+{
+  "name": "Liquid Globs 3D — drift, split, gather, wall impact, chrome",
+  "seconds": 12, "fps": 30, "preRoll": 0.65,
+  "state": { "fsim.on": true, "fsim.engine": "globs", "fsim.quality": "high", "ferro.trigger": "hits", "fsim.rings": 0, "fsim.dots": 0 },
+  "events": [
+    { "t": 1.2, "touch": [[-0.14, -0.16], [-0.74, 0.24]], "dur": 1.1, "hold": 2.25 },
+    { "t": 1.2, "touch": [[0.14, -0.16], [0.67, -0.33]], "dur": 1.1, "hold": 2.25 },
+    { "t": 3.65, "touch": [0.02, 0.15], "hold": 1.5 },
+    { "t": 5.2, "touch": [0.98, 0.05], "hold": 1.25 },
+    { "t": 6.65, "touch": [[0.72, 0.05], [-0.58, 0.42]], "dur": 1.35, "hold": 1.44 },
+    { "t": 8.8, "set": { "ferro.backlit": false } },
+    { "t": 9.0, "touch": [[-0.31, 0.2], [0.62, -0.12]], "dur": 1.3, "hold": 1.55 },
+    { "t": 10.6, "touch": [-0.45, -0.32], "hold": 0.62 }
+  ]
+}

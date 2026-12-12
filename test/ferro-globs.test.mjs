@@ -121,6 +121,130 @@ test('Liquid Globs 3D: slamming fluid into the wall squishes & spreads along the
   assert.ok(maxSpanY > 0.35, 'fluid squishes/spreads vertically along the right wall on impact (spanY=' + maxSpanY.toFixed(2) + ')')
 })
 
+test('Liquid Globs 3D: normal speed drives flattening and a lone drop keeps its direction along the glass', () => {
+  function strike(vx, vy) {
+    const drops = new C.FerroGlobs().reset(38)
+    const i = drops.n - 1
+    drops.x[i] = 1 - (drops.r[i] * .54 + .002) - .0005
+    drops.y[i] = .5
+    drops.z[i] = 0
+    drops.vx[i] = vx
+    drops.vy[i] = vy
+    drops.vz[i] = 0
+    const u = new Float32Array(C.FSIM_UNIFORM_FLOATS)
+    let thinnest = 1
+    for (let frame = 0; frame < 60; frame++) {
+      drops.step(.005, u, null, null, { lavaLamp: 0, breakup: 1 })
+      const speed = Math.hypot(drops.vx[i], drops.vy[i], drops.vz[i])
+      assert.ok(speed <= Math.hypot(vx, vy) + 1e-4, 'no energy gain at the wall')
+      if (!frame) assert.ok(drops.impact[i] > 0)
+      const scale = drops.packB[4 * i + 3]
+      if (scale < thinnest) {
+        thinnest = scale
+        const [nx, ny] = C.fsimSdfGrad(null, drops.x[i], drops.y[i])
+        assert.ok(nx * drops.packB[4 * i] + ny * drops.packB[4 * i + 1] > .999)
+      }
+    }
+    return { thinnest, recovered: drops.st[i], y: drops.y[i] }
+  }
+  const direct = strike(1, 0)
+  assert.ok(direct.thinnest < .65 && direct.recovered > .9, 'compresses and rounds back out')
+  assert.ok(Math.abs(direct.y - .5) < .001, 'no arbitrary left/right kick on a symmetric hit')
+  assert.ok(strike(.15, 0).thinnest > .8, 'a gentle press barely flattens')
+  const skim = strike(.15, 1)
+  assert.ok(skim.thinnest > .8 && skim.y > .65, 'fast tangential motion slides without splatting')
+  assert.ok(strike(1, -.45).y < .42, 'a diagonal hit continues down the wall')
+})
+
+test('Liquid Globs 3D: finger velocity follows the touch through magnet reordering and clears on release', () => {
+  const f = Object.assign(C.fsimDefaults(), { engine: 'globs' })
+  const ctl = new C.FerroSim(), K = new Float32Array(C.FSIM_MAX_POINTS)
+  function step() {
+    ctl.step(1 / 60, f)
+    ctl.magnets(f, null, K)
+  }
+  ctl.press('finger', -.5, 0, 1, { kind: 'touch' })
+  step()
+  ctl.move('finger', -.35, 0)
+  step()
+  assert.ok(K.motion[0].vx > 1)
+  ctl.press('pad', 0, .8, 1.5, { kind: 'pad', gain: 3 })
+  ctl.move('finger', -.2, 0)
+  step()
+  assert.ok(!K.motion[0] && K.motion[1].vx > 1)
+  ctl.lift('finger')
+  step()
+  assert.ok(K.motion.every(v => !v))
+  f.engine = 'classic'
+  step()
+  assert.equal(K.motion.length, 0)
+})
+
+test('Liquid Globs 3D: a released flick compresses the whole lobe into a sheet, then it thickens', () => {
+  for (const [fps, count] of [[30, 20], [60, 38], [120, 28]]) {
+    const f = Object.assign(C.fsimDefaults(), { engine: 'globs' })
+    const ctl = new C.FerroSim(), g = new C.FerroGlobs()
+    const M = new Float32Array(C.FSIM_MAG_FLOATS), K = new Float32Array(C.FSIM_MAX_POINTS)
+    const opts = { count, fluid: f.fluid, lavaLamp: f.lavaLamp, breakup: f.globBreakup }
+    const dt = 1 / fps
+    function advance() {
+      ctl.step(dt, f)
+      ctl.magnets(f, M, K)
+      g.step(ctl.simDt, ctl.uniforms(f), M, K, opts)
+    }
+    // Use the mass distribution so one stray droplet cannot pass the spread test.
+    function width(axis) {
+      let a = 0, b = 0, mass = 0
+      for (let i = 0; i < count; i++) {
+        mass += g.mass[i]
+        a += g.mass[i] * axis[i]
+        b += g.mass[i] * axis[i] ** 2
+      }
+      return Math.sqrt(b / mass - (a / mass) ** 2)
+    }
+    ctl.press('finger', -.35, .04, 1, { kind: 'touch' })
+    for (let i = 0; i < fps; i++) advance()
+    for (let i = 1; i * dt < .18; i++) {
+      const u = i * dt / .18
+      ctl.move('finger', -.35 + .76 * u, .04 + .05 * u)
+      advance()
+    }
+    ctl.lift('finger')
+    let aspect = 0, minWidth = 1
+    for (let i = 0; i < fps * 2.5; i++) {
+      advance()
+      if (g.stats().centroid[0] < .85) continue
+      const thickness = width(g.x)
+      aspect = Math.max(aspect, width(g.y) / thickness)
+      minWidth = Math.min(minWidth, thickness)
+    }
+    assert.ok(aspect > 2.5, 'sheet forms at ' + fps + ' fps, aspect ' + aspect)
+    assert.ok(width(g.x) > 1.2 * minWidth, 'recovers thickness at ' + fps + ' fps')
+    assert.equal(g.stats().outside, 0)
+  }
+})
+
+test('Liquid Globs 3D: default convection reheats settled fluid and cools it on the way back down', () => {
+  const f = C.fsimDefaults()
+  const ctl = new C.FerroSim()
+  const drops = new C.FerroGlobs()
+  const opts = { count: C.fsimGlobsCount('high'), lavaLamp: f.lavaLamp, breakup: f.globBreakup, fluid: f.fluid }
+  let phase = 0
+  for (let frame = 0; frame < 30 * 60; frame++) {
+    ctl.step(1 / 60, f)
+    drops.step(ctl.simDt, ctl.uniforms(f), null, null, opts)
+    if (frame % 30) continue
+    const s = drops.stats()
+    assert.ok(s.finite && s.outside === 0)
+    const y = s.centroid[1]
+    if (phase === 0 && y < .32) phase = 1
+    if (phase === 1 && y > .5) phase = 2
+    if (phase === 2 && y < .4) phase = 3
+  }
+  assert.equal(phase, 3, 'settles, rises past centre, then descends without a magnet')
+})
+
+
 test('Liquid Globs 3D: lava-lamp thermal buoyancy lifts warmed fluid compared to pure heavy ferrofluid', () => {
   const fe = { magnetX: 0, magnetY: 0 }
   const run = lavaLamp => {
