@@ -1,0 +1,901 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gas Giant · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Gas Giant — Eco original, 2026-12-10, MIT.
+   A banded giant planet seen from an approaching probe, with real weather: the cloud deck is a live simulation.
+
+   Physical model:
+   - The vorticity equation of a thin weather layer on the sphere, written in Mercator coordinates (x = longitude,
+     periodic; y = Mercator latitude, about 74 S .. 74 N, walls with a sponge at the two ends). Mercator is
+     conformal, so the equation keeps its flat form with one metric factor m = cosh^2(y):
+         q = m * laplacian(psi) - (psi - psiJets) / Ld^2,     d(q + f)/dt + m * J(psi, q + f) = forcing,
+     with f = 2 Omega sin(lat). With Ld = infinity this is the plain barotropic vorticity equation; the finite
+     deformation radius Ld (the "equivalent-barotropic" form used for Jupiter's Great Red Spot, with deep jets
+     below the weather layer) is what lets compact ovals live for a long time (?sim=ld:0 gives the plain form).
+   - The stream function psi is solved from q every step: one warm-started multigrid V-cycle, periodic in x, the
+     first guess extrapolated in time. q + f is carried with a MacCormack scheme with a limiter, the planetary
+     part f evaluated exactly along each trajectory, the velocity extrapolated to the middle of the step. So the
+     beta effect (Rossby waves, vortex drift, eddies stretched east-west) is built in, not added as a force.
+   - Jets: only the ZONAL MEAN of q is relaxed, toward Jupiter's measured alternating east-west jets, drawn as a
+     potential-vorticity staircase (parabolic westward jets, sharp eastward ones). The eddies are free.
+   - Stirring: weak random forcing every step, stronger in the cyclonic belts and again in the polar regions, plus
+     random small vortex pairs of many sizes and shapes, mostly in the belts (the planet's thunderstorms). The
+     energy cascades to larger scales, a linear eddy drag takes it out, and a grid-scale biharmonic damping keeps
+     q sharp but stable.
+   - Anticyclones in shear of their own sign survive, drift and swallow smaller vortices: the great oval, the
+     white ovals, the string of pearls, the equatorial plumes that festoons trail from. New small storms keep
+     forming; a slow keeper feeds the great oval only when it weakens, moves a little of its vorticity back toward
+     its home latitude when it drifts (the real one holds its latitude), and starts a new one if it is ever lost.
+   - Clouds: four tracers on a grid twice as fine as the flow, carried with the same low-dissipation scheme:
+     the latitude an air parcel came from (stored as its small displacement from where it is now, looked up in a
+     latitude palette and relaxed home in about 25 s, so the bands persist while their edges curl and mix), cloud
+     height (high white cloud forms over anticyclones, clearings over cyclones), a reddening that builds up only
+     inside big long-lived anticyclones and fades fast outside them, and fine random cloud texture that the shear
+     draws into streaks. They live in 32-bit floats where the GPU can filter them (16-bit filtered reads round away
+     the slow drift of a band edge and freeze it), otherwise in 16-bit floats with every write rounded up or down
+     at random in proportion.
+   - Texture below the flow's resolution: value noise in material coordinates (x carried by each row's mean wind,
+     y = the advected home latitude), so it folds and streaks with every filament; two copies restarted half a
+     period apart and cross-faded keep the shear from stretching it without end.
+   - Colour: the tracers look up a measured-looking latitude palette (bands fading to mottled blue-grey haze past
+     50 degrees); the great oval gets a deeper red annulus round a paler core and tints the band cloud wound into it;
+     clearings on the NEB's southern edge open onto the deeper blue-grey deck (the hot spots, from which the shear
+     pulls festoons); on the blue planet, high methane cirrus condenses where the sheared fine texture peaks in the
+     20-50 degree bands, so it forms thin streaks.
+   - Picture: ray-cast oblate spheroid, longitude-latitude lookup (Catmull-Rom when magnified, mip-mapped at the limb),
+     sunlight with limb darkening, limb haze, a soft reddened terminator, relief from the cloud-height gradient,
+     a thin bright atmosphere rim, an Io-like moon at Io's distance (5.9 radii, 4.3 planet days per orbit) with its
+     sharp shadow, Saturn's rings with the planet's shadow on them and theirs on the disc. Stars only as a trace: a
+     real exposure of a sunlit planet does not show them. Or a close-up of the cloud deck under a low sun.
+
+   Pads: A white storm · S great storm · D thunderstorm outbreak · F string of pearls · G kick the jets ·
+   H shake everything · J K L ; planet (Jupiter / Saturn / Neptune / hot giant with a glowing night side) ·
+   Q W spin slower / faster (spin also sets the beta effect) · E globe / close-up · R sun angle · T moon ·
+   Y new weather.
+   Pointer: drag turns the globe (or pans the close-up); press and hold winds up a vortex where you touch.
+   Start-up: the first 130 quick steps are spread over the first frames, then the picture fades in.
+   Music: bass adds stirring, gently. ?music=0 on the URL silences the music response (?music=0.5 halves it). */
+const info = { try: 'A giant planet whose cloud bands are a real vorticity simulation: jets, curling festoons, a great oval that swallows smaller storms. A white storm, S great storm, D thunderstorms, F string of pearls, G kick the jets, H shake, J K L ; planet, Q W spin, E globe / close-up, R sun angle, T moon, Y new weather. Drag to turn the globe, press and hold to wind up a vortex.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+const padQueue = []
+let sunTarget = -46
+const kit = VizKit.create({ slug: 'fluid-gas-giant', title: 'Gas Giant', info, onHit(i, v) { padQueue.push([i, v]) } })
+const pTurb = kit.param({ id: 'turb', label: 'Turbulence (random stirring)', min: 0, max: 3, step: 0.01, value: 1 })
+const pJets = kit.param({ id: 'jets', label: 'Jet stream strength', min: 0.4, max: 1.8, step: 0.01, value: 1 })
+const pSpeed = kit.param({ id: 'speed', label: 'Weather speed (time lapse)', min: 0.2, max: 3, step: 0.01, value: 1 })
+const pSpin = kit.param({ id: 'spin', label: 'Planet spin', min: 0, max: 4, step: 0.01, value: 1 })
+const pSun = kit.param({ id: 'sun', label: 'Sun angle (degrees)', min: -170, max: 170, step: 1, value: -46, onChange(v) { sunTarget = v } })
+const pMusic = kit.param({ id: 'music', label: 'Music response', min: 0, max: 2, step: 0.01, value: 1 })
+// ?music=0 on the URL silences the music response (the slider still works on top of it): ?music=0.5 halves it
+const MUSIC_URL = FluidKit.query.has('music') ? Math.max(0, Math.min(2, +FluidKit.query.get('music') || 0)) : 1
+const music = () => pMusic.value * MUSIC_URL
+sunTarget = pSun.value
+
+// Latitude palettes: [planetographic latitude in degrees, colour]. white = high cloud, dark = clearings,
+// red = what big long-lived anticyclones turn into, haze / rim = the limb.
+const PLANETS = [
+  { name: 'Jupiter', white: 'efe9dc', wAmt: .5, dark: [.5, .52, .62], dAmt: .7, red: 'ae5d40', rAmt: .85, ovs: 1, hot: '4e5156', hotA: 1, noise: .13, jit: 0, fine: 1, haze: 'b3a698', hazeTau: .06, rim: 'e6dccb', ob: .935, emis: 0, moon: 'd9c98c',
+    stops: [[-90, '606166'], [-72, '6c6e73'], [-62, '76777c'], [-56, '7f8085'], [-52, '878582'], [-47, 'aa9d8a'], [-44, '94867a'], [-41.5, 'bfb4a0'], [-39, '9c8d7e'], [-36.5, 'cbc1ad'], [-33.5, 'd5ccb9'], [-31, 'ad9784'], [-28.5, '977e6d'], [-27, 'cbbfaa'], [-24, 'ded5c3'], [-21, 'dbd1bd'], [-19.5, 'bfa890'], [-18, '8c6650'], [-15.5, '9d7860'], [-13, 'b89a7f'], [-11, 'a07c62'], [-8.5, '855e4a'], [-7, 'b3987c'], [-5.5, 'd8cdb7'], [-2.5, 'dfd6c3'], [-0.8, 'c9b695'], [0.8, 'ccba9a'], [2.5, 'ddd3bf'], [3.4, 'd3c6ae'], [4.8, 'b3a48f'], [6.1, '8f7a68'], [7.3, '80594a'], [10.5, '835844'], [13, '8e664f'], [15.5, '815643'], [17, '946f58'], [18.2, 'd0c4ae'], [20.5, 'ddd4c1'], [22.8, 'd5cab5'], [24, 'a88163'], [26, '976a4f'], [27.5, 'b69d83'], [29, 'cbc1ae'], [32, 'c2b8a5'], [34.5, 'a59584'], [37, '908176'], [39.5, 'b2a695'], [42, '9a8f82'], [45, 'aa9f90'], [48, '90877f'], [52, '8a8885'], [56, '7f8085'], [62, '77787d'], [72, '6c6e73'], [90, '606166']] },
+  { name: 'Saturn', rings: 1, tex: .55, white: 'f6eed6', wAmt: .28, dark: [.8, .76, .7], dAmt: .5, red: 'ecdfba', rAmt: .6, noise: .1, jit: .0008, fine: .5, haze: 'd8c9a0', hazeTau: .12, rim: 'f6ebc8', ob: .9, emis: 0, moon: 'cfc8b8',
+    stops: [[-90, '8f8a78'], [-70, 'a39a7e'], [-60, 'b5a67f'], [-52, 'c2b087'], [-46, 'b09d78'], [-40, 'cdb98c'], [-34, 'bca77d'], [-28, 'd6c292'], [-22, 'c6b083'], [-16, 'dcc898'], [-10, 'd2bb8a'], [-4, 'e6d4a4'], [0, 'dfc998'], [4, 'e8d6a6'], [10, 'd6c08e'], [16, 'dfcb9b'], [22, 'c9b386'], [28, 'd8c494'], [34, 'bfaa7f'], [40, 'cfbb8d'], [46, 'b3a17b'], [52, 'c3b188'], [60, 'a99d80'], [70, '8e927f'], [78, '7d8a84'], [90, '6f7f80']] },
+  // Neptune as the 2024 recalibration of the Voyager and Hubble images shows it: a pale greenish blue close to Uranus
+  { name: 'Neptune', tex: .5, white: 'eef4ff', wAmt: .16, cirrus: 1, dark: [.72, .78, .86], dAmt: .5, red: '35577a', rAmt: .75, noise: .1, jit: .0008, fine: .4, haze: 'a3c3dc', hazeTau: .09, rim: 'c2dcf2', ob: .975, emis: 0, moon: 'c9bfb4',
+    stops: [[-90, '6a8fb0'], [-70, '7a9ebe'], [-55, '7397b8'], [-45, '82a6c5'], [-35, '7b9fc0'], [-25, '8badca'], [-12, '83a7c6'], [0, '8fb2ce'], [12, '84a8c7'], [25, '8cafcc'], [35, '7da1c1'], [45, '86a9c7'], [55, '7599ba'], [70, '7b9fbf'], [90, '6a8fb0']] },
+  { name: 'Hot giant', white: '2c2226', wAmt: .8, dark: [.45, .4, .46], dAmt: .8, red: '2a0c0c', rAmt: .6, noise: .25, jit: .001, fine: 1.2, haze: '5a3a40', hazeTau: .08, rim: 'ff9a5a', ob: .95, emis: 1, moon: '8a8480',
+    stops: [[-90, '1b1420'], [-60, '2a1a24'], [-45, '3d2228'], [-35, '24161f'], [-25, '55302c'], [-15, '2e1a22'], [-6, '6a3a2c'], [0, '8a4a30'], [6, '663628'], [15, '2a1820'], [25, '50302c'], [35, '22151e'], [45, '3a2028'], [60, '281822'], [90, '1a1320']] }
+]
+// Jet streams: [latitude, eastward speed in m/s at the cloud tops], the extrema of Jupiter's measured wind profile
+const JET = [[-74, 0], [-67, 12], [-64, -2], [-61.5, 36], [-57, 0], [-53, 32], [-48.5, -3], [-43.5, 38], [-39.5, -8], [-36.5, 34], [-32.5, -22], [-26.5, 46], [-19.5, -56], [-7, 138], [0, 92], [7, 116], [17.5, -28], [23.8, 130], [31.5, -30], [35.5, 34], [39.2, -16], [43, 26], [47.5, -6], [52, 14], [56, -2], [61, 18], [66, 0], [74, 0]]
+const ANTI = [-41.5, -34.4, -22.4, 20.6, 33.5, 41.1, -50.6]     // anticyclonic shear zones: storms live here
+const BELTS = [12, -13.5, 27.5, -29.5, 37.4, -38, 45.5, -46]     // cyclonic belts: thunderstorms break out here
+
+const cv = document.getElementById('c'), F = FluidKit.create(cv)
+if (F) (function () {
+  const gl = F.gl, G = FluidKit.glsl, ptr = F.pointers(), Q = FluidKit.query
+  // every constant can be overridden for experiments: ?sim=beta:5,tauj:20
+  const SIM = {}; (Q.get('sim') || '').split(',').forEach(s => { const [k, v] = s.split(':'); if (k && v !== undefined) SIM[k] = +v })
+  const S = (k, d) => (k in SIM ? SIM[k] : d)
+  const TAU = Math.PI * 2, RAD = Math.PI / 180
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v, mod = (a, n) => ((a % n) + n) % n, mix = (a, b, t) => a + (b - a) * t
+  let seed = (+(Q.get('seed') || 20261210)) >>> 0
+  const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+
+  // ---------- grid ----------
+  const small = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900
+  const NX = S('nx', small ? 512 : 1024), NY = Math.round(NX * 0.625), TS = S('ts', 2), TW = NX * TS, TH = NY * TS
+  const Hc = TAU / NX, YM = Math.PI * NY / NX               // cell size and half height of the strip, in Mercator radians
+  const gd = y => Math.atan(Math.sinh(y)), mercY = lat => Math.asinh(Math.tan(lat * RAD))
+  const f32 = F.float32 && F.linear32 && !S('f16', 0), ZF = f32 ? 'r32f' : 'r16f'
+  // times in seconds of screen time at weather speed 1, angles in radians, speeds in radians per second
+  const DT = 1 / 30, U0 = S('u0', 0.03), BETA = S('beta', 4.5), JETP = S('jetp', 2), JETS = S('jets', 0.7), TAUJ = S('tauj', 12), DRAGE = S('drag', 0.01), HYP = S('hyp', 0.004)
+  const STIR = S('stir', 3), FN = S('fn', 0.09), STIRA = S('stira', 1.6), TAUL = S('taul', 25), TAUH = S('tauh', 14), TAUCU = S('taucu', 15), TAUCD = S('taucd', 9), TAUN = S('taun', 60), SIGN = S('sign', 0.15)
+  const OVAL = S('oval', 2.6), OVALR = S('ovalr', 0.088), GLAT = -22.4, RELIEF = S('relief', 1.0), PERIOD = S('period', 200), LD = S('ld', 0.04), FQ = LD > 0 ? 1 / (LD * LD) : 0, EXPO = S('expo', 1.12), VCYC = S('mg', 1)
+  const SHARP = S('sharp', 0.2), TDIFF = S('tdiff', 0.006), LIMB = S('limb', 0.22), VAMP = S('vamp', 2), HA0 = S('ha0', 0.5), HA1 = S('ha1', 1.1), CA0 = S('ca0', 0.3), CA1 = S('ca1', 0.7)
+  const QZ = f32 ? 0 : S('q', 1), FLATZ = S('flatz', 1.8), TEXA = S('texa', 0.35), TEXP = S('texp', 10)
+  // the moon: an Io-like moon, 0.025 planet radii across, orbiting at 5.9 radii in 4.3 planet days (Io: 42.5 h vs 9.9 h)
+  const MOONR = S('moonr', 0.025), MOONO = S('moono', 5.9), MOONP = S('moonp', 4.3), STARS = S('stars', 0.03)
+  const MAXS = 16, MAXT = 8, MAXV = 72
+
+  const wrapT = t => { gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t }
+  const mk = (w, h, o) => wrapT(F.target(w, h, Object.assign({ wrap: 'repeat' }, o)))          // periodic in x, clamped in y
+  const mk2 = (w, h, o) => { const d = F.double(w, h, Object.assign({ wrap: 'repeat' }, o)); wrapT(d.read); wrapT(d.write); return d }
+  function dataTex(w, h, internal, format, data, filter) {
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, gl.FLOAT, data)
+    return { tex, w, h, format, set(d) { gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, format, gl.FLOAT, d) } }
+  }
+
+  const zeta = mk2(NX, NY, { format: ZF }), zHat = mk(NX, NY, { format: ZF })
+  const vel = mk2(NX, NY, { format: 'rg16f' }), velX = mk(NX, NY, { format: 'rg16f' })        // velX: velocity extrapolated or averaged to the middle of a step
+  const psiPrev = F.target(NX, NY, { format: 'r32f', filter: 'nearest' })
+  const zbar = F.target(1, NY, { format: 'r16f' })
+  const eddy = mk2(NX / 4, NY / 4, { format: 'r16f' })
+  // the cloud tracers in 32-bit floats where the GPU can filter them: in 16 bits the home latitude has steps of
+  // 2.4e-4..4.9e-4, and the random rounding of every write walks it by about 1e-3 over a few thousand steps,
+  // enough for the shear to comb every sharp band edge into diagonal hairs
+  const TF32 = f32 && !S('tf16', 0), TQ = S('tq', TF32 ? 0 : 1)
+  const tracer = mk2(TW, TH, { format: TF32 ? 'rgba32f' : 'rgba16f' }), trHat = mk(TW, TH, { format: TF32 ? 'rgba32f' : 'rgba16f' })
+  const ubar = F.target(1, NY, { format: 'r32f', filter: 'nearest' })      // zonal-mean eastward speed per row, in cells per second
+  const disp = mk(TW, TH, { format: 'rgba16f' })
+  gl.bindTexture(gl.TEXTURE_2D, disp.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.generateMipmap(gl.TEXTURE_2D)
+  const levels = []
+  for (let w = NX, h = NY; ; w >>= 1, h >>= 1) {
+    levels.push({ w, h, p: F.double(w, h, { format: 'r32f', filter: 'nearest' }), b: F.target(w, h, { format: 'r32f', filter: 'nearest' }) })
+    if (Math.min(w, h) <= 4 || (w & 1) || (h & 1)) break
+  }
+  const probeZ = F.target(64, 40, { format: 'rgba32f', filter: 'nearest' }), probeT = F.target(64, 40, { format: 'rgba32f', filter: 'nearest' })
+
+  // ---------- jets ----------
+  // Between an eastward jet and the westward jet next to it the wind follows a parabola with its vertex at the
+  // westward jet, and the eastward jets are sharp: the "staircase" a well-mixed atmosphere settles into, where
+  // beta - d2U/dy2 (the gradient of potential vorticity) is small inside each zone and steep at the eastward jets.
+  // Vortices do not drift in such zones; that is why the ovals can live for a long time.
+  const jetTab = (function () {
+    const raw = new Float64Array(1801), out = new Float64Array(1801)
+    for (let i = 0; i <= 1800; i++) {
+      const lat = -90 + i * 0.1; let u = 0
+      if (lat > JET[0][0] && lat < JET[JET.length - 1][0]) {
+        let k = 1; while (JET[k][0] < lat) k++
+        const a = JET[k - 1], b = JET[k], lo = a[1] <= b[1] ? a : b, hi = lo === a ? b : a, t = Math.abs(lat - lo[0]) / Math.abs(hi[0] - lo[0])
+        u = lo[1] + (hi[1] - lo[1]) * Math.pow(t, JETP)
+      }
+      raw[i] = u
+    }
+    for (let i = 0; i <= 1800; i++) { let s = 0, w = 0; for (let d = -24; d <= 24; d++) { const g = Math.exp(-d * d / (2 * JETS * JETS * 100)), j = clamp(i + d, 0, 1800); s += g * raw[j]; w += g } out[i] = s / w }
+    return out
+  })()
+  function jetMs(lat) { const x = clamp((lat + 90) * 10, 0, 1799.999), i = Math.floor(x); return jetTab[i] + (jetTab[i + 1] - jetTab[i]) * (x - i) }
+  // The target zonal vorticity for each row, from u = -cosh(y) dpsi/dy. A rigid rotation is taken out first so the
+  // stream function can be zero on both walls; the picture adds that rotation back (omegaFrame).
+  let omegaFrame = 0
+  const jetData = (function () {
+    const g = new Float64Array(NY + 1); let a = 0, b = 0
+    for (let j = 0; j <= NY; j++) { const y = -YM + j * Hc, se = 1 / Math.cosh(y); g[j] = U0 * jetMs(gd(y) / RAD) / 150 * se; const w = j === 0 || j === NY ? 0.5 : 1; a += w * g[j]; b += w * se * se }
+    omegaFrame = a / b
+    const out = new Float32Array(NY), psi = new Float32Array(NY); let acc = 0
+    for (let j = 0; j < NY; j++) {
+      const y0 = -YM + j * Hc, y1 = y0 + Hc, c = Math.cosh(y0 + 0.5 * Hc), g0 = g[j] - omegaFrame / Math.cosh(y0) ** 2, g1 = g[j + 1] - omegaFrame / Math.cosh(y1) ** 2
+      out[j] = -c * c * (g1 - g0) / Hc
+      psi[j] = acc - 0.25 * Hc * (3 * g0 + g1) / 2; acc -= 0.5 * Hc * (g0 + g1)       // the jets' own stream function at the row centre
+    }
+    return { zeta: out, psi }
+  })()
+  const jetTex = dataTex(1, NY, gl.R32F, gl.RED, jetData.zeta, gl.NEAREST), psiJTex = dataTex(1, NY, gl.R32F, gl.RED, jetData.psi, gl.NEAREST)
+
+  // ---------- palettes ----------
+  const LUTN = 1024
+  const lin = hex => [0, 2, 4].map(i => Math.pow(parseInt(hex.substr(i, 2), 16) / 255, 2.2))
+  const frand = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) }
+  const fine = x => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return (frand(i) * (1 - u) + frand(i + 1) * u) * 2 - 1 }
+  function buildLook(P) {
+    const lut = new Float32Array(LUTN * 4), st = P.stops.map(s => [s[0], lin(s[1])])
+    for (let i = 0; i < LUTN; i++) {
+      const lat = gd(-YM + 2 * YM * (i + 0.5) / LUTN) / RAD
+      let k = 1; while (k < st.length - 1 && st[k][0] < lat) k++
+      const a = st[k - 1], b = st[k]; let t = clamp((lat - a[0]) / (b[0] - a[0]), 0, 1); t = t * t * (3 - 2 * t)
+      // fine banding inside the broad bands (so that stirring shows as streaks): smooth pseudo-random steps in latitude
+      const f1 = fine(lat / 1.3 + 40), f2 = fine(lat / 2.9 + 90), f3 = fine(lat / 2.3 + 7)
+      // (fading out past 50 degrees, where the real planet's bands give way to mottled, folded haze)
+      const pf = P.fine * (1 - 0.8 * clamp((Math.abs(lat) - 46) / 10, 0, 1))
+      const br = 1 + pf * (0.075 * f1 + 0.05 * f2), warm = pf * 0.06 * f3
+      for (let c = 0; c < 3; c++) lut[i * 4 + c] = mix(a[1][c], b[1][c], t) * br * (1 + warm * (1 - c))
+      lut[i * 4 + 3] = 1
+    }
+    const polar = lin(P.stops[0][1]).map((v, i) => 0.5 * (v + lin(P.stops[P.stops.length - 1][1])[i]))
+    return { lut, v: [].concat(lin(P.white), P.dark, lin(P.red), lin(P.haze), lin(P.rim), lin(P.moon), polar, [P.wAmt, P.dAmt, P.rAmt, P.noise * S('noisek', 1), P.jit, P.hazeTau, P.ob, P.emis, P.cirrus || 0, P.tex === undefined ? 1 : P.tex, P.ovs || 0, P.hotA || 0], lin(P.hot || '000000'), [P.rings || 0]) }
+  }
+  const looks = PLANETS.map(buildLook)
+  let planetI = clamp(S('planet', 0) | 0, 0, PLANETS.length - 1)
+  const look = { lut: looks[planetI].lut.slice(), v: looks[planetI].v.slice() }
+  const lutTex = dataTex(LUTN, 1, gl.RGBA16F, gl.RGBA, look.lut, gl.LINEAR)
+  let lookMoving = false
+
+  // ---------- shaders: the flow ----------
+  const COMMON = `uniform vec2 uN; uniform float uH, uY;
+float ymr(float py){ return -uY + py * uH; }
+float q16(float v, float r){ float u = exp2(floor(log2(max(abs(v), 1e-5))) - 10.); return floor(v / u + r) * u; }
+vec4 q16(vec4 v, vec4 r){ vec4 u = exp2(floor(log2(max(abs(v), vec4(1e-5)))) - 10.); return floor(v / u + r) * u; }
+`
+  // noise that is periodic in x over W (the strip closes on itself around the planet)
+  const PNOISE = G.hash + G.noise + `float pnoise(vec2 q, float W){ float a = mod(q.x, W); return mix(vnoise(vec2(a, q.y)), vnoise(vec2(a - W, q.y)), a / W); }
+`
+  const VORT = `uniform int uNv; uniform vec4 uVA[${MAXV}], uVB[${MAXV}];
+vec3 vortices(vec2 P){ vec3 s = vec3(0.);
+  for (int k = 0; k < ${MAXV}; k++) { if (k >= uNv) break; vec4 a = uVA[k]; vec2 d = P - a.xy; d.x = mod(d.x + .5 * uN.x, uN.x) - .5 * uN.x;
+    float r2 = (d.x * d.x + d.y * d.y / (a.w * a.w)) / (a.z * a.z); if (r2 < 7.) s += uVB[k].xyz * exp(-r2 * r2); }
+  return s; }
+`
+  const pInitZ = F.program(COMMON + PNOISE + VORT + `uniform sampler2D uJet; uniform float uSeed, uJetAmp;
+void main(){ vec2 P = gl_FragCoord.xy; float z = texelFetch(uJet, ivec2(0, int(P.y)), 0).r * uJetAmp + vortices(P).x;
+  z += .10 * (pnoise(P / 5. + uSeed, uN.x / 5.) + pnoise(P / 11. + uSeed * 1.7, uN.x / 11.) - 1.) * smoothstep(0., 30., min(P.y, uN.y - P.y));
+  o = vec4(z, 0., 0., 1.); }`)
+  const pInitT = F.program(COMMON + PNOISE + VORT + `uniform float uSeed;
+void main(){ vec2 p = vUv * uN; vec3 v = vortices(p);
+  float L = .003 * (pnoise(vec2(p.x / 60., p.y / 12.) + uSeed, uN.x / 60.) - .5);
+  float n = (pnoise(p / 2.5 + uSeed, uN.x / 2.5) + pnoise(p / 6. + 3.1, uN.x / 6.) - 1.) * .5;
+  o = vec4(L, clamp(v.y, -1., 1.), clamp(v.z, 0., 1.), n); }`)
+  // velocity in cells per second from the stream function: (dlon/dt, dy/dt) = cosh^2(y) * (-dpsi/dy, dpsi/dx)
+  const PSI = `float Pv(sampler2D t, ivec2 c, ivec2 n){ c.x = (c.x + n.x) % n.x; float s = 1.; if (c.y < 0) { c.y = 0; s = -1.; } else if (c.y >= n.y) { c.y = n.y - 1; s = -1.; } return s * texelFetch(t, c, 0).r; }
+`
+  const pVel = F.program(COMMON + PSI + `uniform sampler2D uPsi; uniform float uMaxV;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), n = textureSize(uPsi, 0); float ch = cosh(ymr(gl_FragCoord.y)), m = ch * ch / (2. * uH * uH);
+  vec2 v = m * vec2(Pv(uPsi, ij - ivec2(0, 1), n) - Pv(uPsi, ij + ivec2(0, 1), n), Pv(uPsi, ij + ivec2(1, 0), n) - Pv(uPsi, ij - ivec2(1, 0), n));
+  o = vec4(clamp(v, -uMaxV, uMaxV), 0., 1.); }`)
+  const pMix = F.program(`uniform sampler2D uA, uB; uniform vec2 uW;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); o = uW.x * texelFetch(uA, ij, 0) + uW.y * texelFetch(uB, ij, 0); }`)
+  // potential vorticity q = zeta + f(y) is conserved along a trajectory: MacCormack on q with f taken exactly
+  // (when the vorticity has to live in 16-bit floats every write is rounded up or down at random, in proportion,
+  // so that rounding cannot add up to a drift: outQ)
+  const ADV = G.hash + `uniform sampler2D uVel; uniform float uDt, uF, uQ, uSeed;
+float outQ(float z){ return uQ > .5 ? q16(z, hash12(gl_FragCoord.xy + uSeed)) : z; }
+vec2 V(vec2 p){ return texture(uVel, p / uN).xy; }
+float fC(float py){ return uF * tanh(ymr(py)); }
+float cy(float y){ return clamp(y, .5, uN.y - .5); }
+`
+  const pAdvA = F.program(COMMON + ADV + `uniform sampler2D uZ;
+void main(){ vec2 P = gl_FragCoord.xy, v1 = V(P); vec2 pb = P - uDt * V(P - .5 * uDt * v1); pb.y = cy(pb.y);
+  o = vec4(outQ(texture(uZ, pb / uN).r + fC(pb.y) - fC(P.y)), 0., 0., 1.); }`)
+  const pAdvB = F.program(COMMON + ADV + `uniform sampler2D uZ, uHat;
+float qz(vec2 c){ c.y = cy(c.y); return texture(uZ, c / uN).r + fC(c.y); }
+void main(){ vec2 P = gl_FragCoord.xy, v1 = V(P);
+  vec2 pb = P - uDt * V(P - .5 * uDt * v1), pf = P + uDt * V(P + .5 * uDt * v1); pb.y = cy(pb.y); pf.y = cy(pf.y);
+  float fP = fC(P.y);
+  float back = texture(uHat, pf / uN).r + fC(pf.y) - fP;
+  float zn = texture(uHat, P / uN).r + .5 * (texture(uZ, P / uN).r - back);
+  vec2 c0 = floor(pb - .5) + .5;
+  float a = qz(c0), b = qz(c0 + vec2(1., 0.)), c = qz(c0 + vec2(0., 1.)), d = qz(c0 + vec2(1.));
+  o = vec4(outQ(clamp(zn + fP, min(min(a, b), min(c, d)), max(max(a, b), max(c, d))) - fP), 0., 0., 1.); }`)
+  const pZonal = F.program(`uniform sampler2D uZ;
+void main(){ int j = int(gl_FragCoord.y), n = textureSize(uZ, 0).x; float s = 0.; for (int i = 0; i < n; i++) s += texelFetch(uZ, ivec2(i, j), 0).r; o = vec4(s / float(n), 0., 0., 1.); }`)
+  // forcing: jets (zonal mean only), eddy drag, grid-scale biharmonic damping, vortex sources, sponge at the walls
+  const pForce = F.program(COMMON + PNOISE + `uniform sampler2D uZ, uZbar, uJet; uniform vec2 uSeedV; uniform float uDt, uTauJ, uJetAmp, uDragE, uHyp, uSeed, uQ, uFn; uniform int uNs; uniform vec4 uSA[${MAXS}], uSB[${MAXS}];
+float Z(vec2 p){ return texture(uZ, p / uN).r; }
+void main(){ vec2 P = gl_FragCoord.xy; int j = int(P.y); float z = Z(P);
+  float zb = texelFetch(uZbar, ivec2(0, j), 0).r, zj = texelFetch(uJet, ivec2(0, j), 0).r * uJetAmp;
+  float l1 = Z(P + vec2(1., 0.)) + Z(P - vec2(1., 0.)) + Z(P + vec2(0., 1.)) + Z(P - vec2(0., 1.));
+  float l2 = Z(P + vec2(1., 1.)) + Z(P + vec2(-1., 1.)) + Z(P + vec2(1., -1.)) + Z(P - vec2(1., 1.));
+  float l3 = Z(P + vec2(2., 0.)) + Z(P - vec2(2., 0.)) + Z(P + vec2(0., 2.)) + Z(P - vec2(0., 2.));
+  float zn = z - uHyp * (20. * z - 8. * l1 + 2. * l2 + l3) - uDt * (zb - zj) / uTauJ - uDt * uDragE * (z - zb);
+  for (int k = 0; k < ${MAXS}; k++) { if (k >= uNs) break; vec4 a = uSA[k], b = uSB[k]; vec2 d = P - a.xy; d.x = mod(d.x + .5 * uN.x, uN.x) - .5 * uN.x;
+    float r2 = (d.x * d.x + d.y * d.y / (b.z * b.z)) / (a.z * a.z); if (r2 > 9.) continue;
+    zn += b.x * exp(-r2 * r2) + b.y * 2.33 * dot(d, vec2(cos(a.w), sin(a.w))) / a.z * exp(-r2); }
+  // random small-scale stirring, new every step (white in time), stronger in the cyclonic belts where the real
+  // planet's convection is
+  float belt = smoothstep(0., .12, zj * tanh(ymr(P.y) / .1));
+  // (and again past about 50 degrees: the polar regions are full of small storms)
+  float yy = abs(ymr(P.y));
+  zn += uFn * (.55 + belt) * (pow(1. / cosh(yy), 1.5) + .45 * smoothstep(.95, 1.3, yy)) * (pnoise(P / 4.5 + uSeedV, uN.x / 4.5) + pnoise(P / 8. + uSeedV.yx, uN.x / 8.) - 1.);
+  float w = smoothstep(uN.y * .03, 0., min(P.y, uN.y - P.y));
+  zn = clamp(mix(zn, zj, w * .25), -8., 8.);
+  if (uQ > .5) zn = q16(zn, hash12(P + uSeed));
+  o = vec4(zn, 0., 0., 1.); }`)
+  // Poisson equation for the stream function: laplacian(psi) = zeta / cosh^2(y), periodic in x, psi = 0 on the walls
+  const pRhs = F.program(COMMON + `uniform sampler2D uZ, uPsiJ; uniform float uFq, uJetAmp;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); float c = cosh(ymr(gl_FragCoord.y));
+  o = vec4((texelFetch(uZ, ij, 0).r - uFq * uJetAmp * texelFetch(uPsiJ, ivec2(0, ij.y), 0).r) * uH * uH / (c * c), 0., 0., 1.); }`)
+  // every multigrid level solves sum(neighbours) - (4 + k) psi = b, with k = h^2 / (Ld^2 cosh^2 y) for that level's h
+  const MG = PSI + `uniform sampler2D uP, uB; uniform float uFq, uY;
+float kk(ivec2 c, ivec2 n){ float hl = 6.28318530718 / float(n.x), ch = cosh(-uY + (float(c.y) + .5) * hl); return uFq * hl * hl / (ch * ch); }
+float lap(ivec2 c, ivec2 n){ return Pv(uP, c + ivec2(1, 0), n) + Pv(uP, c - ivec2(1, 0), n) + Pv(uP, c + ivec2(0, 1), n) + Pv(uP, c - ivec2(0, 1), n) - (4. + kk(c, n)) * texelFetch(uP, c, 0).r; }
+`
+  const pSmooth = F.program(MG + `uniform float uZero;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), n = textureSize(uP, 0); float b = texelFetch(uB, ij, 0).r;
+  float w = .8 / (4. + kk(ij, n));
+  if (uZero > .5) { o = vec4(-w * b, 0., 0., 1.); return; }
+  o = vec4(texelFetch(uP, ij, 0).r + w * (lap(ij, n) - b), 0., 0., 1.); }`)
+  const pRestrict = F.program(MG + `float res(ivec2 c, ivec2 n){ return texelFetch(uB, c, 0).r - lap(c, n); }
+void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2, n = textureSize(uP, 0);
+  o = vec4(res(c, n) + res(c + ivec2(1, 0), n) + res(c + ivec2(0, 1), n) + res(c + ivec2(1, 1), n), 0., 0., 1.); }`)
+  const pProlong = F.program(PSI + `uniform sampler2D uP, uC;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), n = textureSize(uC, 0), c = ij >> 1;
+  ivec2 s = ivec2((ij.x & 1) == 1 ? 1 : -1, (ij.y & 1) == 1 ? 1 : -1);
+  float e = .5625 * Pv(uC, c, n) + .1875 * (Pv(uC, c + ivec2(s.x, 0), n) + Pv(uC, c + ivec2(0, s.y), n)) + .0625 * Pv(uC, c + s, n);
+  o = vec4(texelFetch(uP, ij, 0).r + e, 0., 0., 1.); }`)
+  // how anticyclonic the eddies are, at quarter resolution and blurred: tells large long-lived ovals from small ones
+  const pEddy = F.program(COMMON + `uniform sampler2D uZ, uZbar;
+void main(){ vec2 t = 1. / uN; float z = .25 * (texture(uZ, vUv + t).r + texture(uZ, vUv - t).r + texture(uZ, vUv + vec2(t.x, -t.y)).r + texture(uZ, vUv + vec2(-t.x, t.y)).r);
+  o = vec4((z - texture(uZbar, vec2(.5, vUv.y)).r) * -tanh(ymr(vUv.y * uN.y) / .1), 0., 0., 1.); }`)
+  const pBlur = F.program(`uniform sampler2D uSrc; uniform vec2 uDir;
+void main(){ vec4 s = texture(uSrc, vUv) * .2270270; s += (texture(uSrc, vUv + uDir * 1.3846154) + texture(uSrc, vUv - uDir * 1.3846154)) * .3162162; s += (texture(uSrc, vUv + uDir * 3.2307692) + texture(uSrc, vUv - uDir * 3.2307692)) * .0702703; o = s; }`)
+
+  // ---------- shaders: the clouds ----------
+  // tracers: r = how far an air parcel is from its home latitude (home latitude minus present position, both 0..1
+  // across the strip; stored as the displacement, which is small, so that even 16-bit floats resolve the slow drift
+  // of a band edge), g = cloud height (-1 clearing .. +1 high white cloud), b = reddening, a = fine cloud texture
+  const TADV = `uniform sampler2D uVel, uTr; uniform float uDt;
+vec2 V(vec2 p){ return texture(uVel, p / uN).xy; }
+float cy(float y){ return clamp(y, .25, uN.y - .25); }
+`
+  const pTrA = F.program(COMMON + G.hash + TADV + `uniform vec2 uSeedV; uniform float uQT;
+void main(){ vec2 p = vUv * uN, v1 = V(p); vec2 pb = p - uDt * V(p - .5 * uDt * v1); pb.y = cy(pb.y);
+  float h = hash12(gl_FragCoord.xy + uSeedV); vec4 c = texture(uTr, pb / uN); c.r += (pb.y - p.y) / uN.y; o = uQT > .5 ? q16(c, fract(vec4(h, h + .37, h + .71, h + .13))) : c; }`)
+  const pTrB = F.program(COMMON + PNOISE + TADV + `uniform sampler2D uHat, uZ, uZbar, uEddy; uniform vec2 uTN, uSeedV, uHa, uCa; uniform float uQT, uTauL, uTauH, uTauCu, uTauCd, uTauN, uSigN, uDiff;
+uniform int uNs; uniform vec4 uSA[${MAXT}], uSB[${MAXT}];
+void main(){ vec2 p = vUv * uN, v1 = V(p);
+  vec2 pb = p - uDt * V(p - .5 * uDt * v1), pf = p + uDt * V(p + .5 * uDt * v1); pb.y = cy(pb.y); pf.y = cy(pf.y);
+  // (MacCormack on the home latitude itself = displacement + position; written back as a displacement)
+  vec4 c = texture(uHat, vUv) + .5 * (texture(uTr, vUv) - texture(uHat, pf / uN)); c.r += .5 * (p.y - pf.y) / uN.y;
+  vec2 e = 1. / uTN, q = (floor(pb / uN * uTN - .5) + .5) * e;
+  vec4 a = texture(uTr, q), b = texture(uTr, q + vec2(e.x, 0.)), cc = texture(uTr, q + vec2(0., e.y)), d = texture(uTr, q + e);
+  vec4 dy = vec4(q.y - vUv.y, q.y - vUv.y, q.y + e.y - vUv.y, q.y + e.y - vUv.y);
+  vec4 hr = vec4(a.r, b.r, cc.r, d.r) + dy;
+  float cr0 = c.r;
+  c = clamp(c, min(min(a, b), min(cc, d)), max(max(a, b), max(cc, d)));
+  c.r = clamp(cr0, min(min(hr.x, hr.y), min(hr.z, hr.w)), max(max(hr.x, hr.y), max(hr.z, hr.w)));
+  // a trace of diffusion: without it a sharp front tilted by the shear turns into one-texel stair steps (comb teeth)
+  c += uDiff * (texture(uHat, vUv + vec2(e.x, 0.)) + texture(uHat, vUv - vec2(e.x, 0.)) + texture(uHat, vUv + vec2(0., e.y)) + texture(uHat, vUv - vec2(0., e.y)) - 4. * texture(uHat, vUv));
+  // home latitude relaxes back slowly
+  c.r *= exp(-uDt / uTauL);
+  // high white cloud over anticyclonic eddies, clearings over cyclonic ones
+  float an = (texture(uZ, vUv).r - texture(uZbar, vec2(.5, vUv.y)).r) * -tanh(ymr(p.y) / .1);
+  float heq = sign(an) * smoothstep(uHa.x, uHa.y, abs(an));
+  c.g += (heq - c.g) * (1. - exp(-uDt / uTauH));
+  // big, long-lived anticyclones redden slowly
+  // (only inside the anticyclone itself: chromophore carried out of it into the surrounding shear fades fast)
+  float ceq = smoothstep(uCa.x, uCa.y, texture(uEddy, vUv).r) * smoothstep(.1, .6, an);
+  c.b += (ceq - c.b) * (1. - exp(-uDt / (ceq > c.b ? uTauCu : uTauCd)));
+  // fine cloud texture: random puffs keep appearing and fading; the shear draws them into streaks
+  vec2 fc = gl_FragCoord.xy;
+  float nz = pnoise(fc / 12. + uSeedV, uTN.x / 12.) + pnoise(fc / 32. + uSeedV.yx, uTN.x / 32.) - 1.;
+  c.a = c.a * exp(-uDt / uTauN) + uSigN * sqrt(uDt) * nz;
+  for (int k = 0; k < ${MAXT}; k++) { if (k >= uNs) break; vec4 sa = uSA[k]; vec2 dd = p - sa.xy; dd.x = mod(dd.x + .5 * uN.x, uN.x) - .5 * uN.x;
+    float r2 = (dd.x * dd.x + dd.y * dd.y / (sa.w * sa.w)) / (sa.z * sa.z); if (r2 > 7.) continue; float g = exp(-r2 * r2); c.g += uSB[k].x * g; c.b += uSB[k].y * g; }
+  float w = smoothstep(.035, 0., min(vUv.y, 1. - vUv.y));
+  c *= 1. - .2 * w;
+  c = clamp(c, vec4(-vUv.y, -1.3, 0., -2.), vec4(1. - vUv.y, 1.3, 1.2, 2.));
+  float h = hash12(fc + uSeedV * 7.);
+  o = uQT > .5 ? q16(c, fract(vec4(h, h + .37, h + .71, h + .13))) : c; }`)
+  // tracers → albedo (rgb) and cloud-top height (a), at tracer resolution; mip-mapped afterwards
+  // Fine texture below the resolution of the flow: value noise in MATERIAL coordinates, x carried by the zonal-mean
+  // wind of each row and y = the advected home latitude t.r. Because t.r is folded by every eddy, the texture folds
+  // and streaks with the filaments; because x moves with the wind, it drifts with the bands instead of sitting on the
+  // planet. Two copies restarted half a period apart and cross-faded keep the shear from stretching it without end
+  // (the usual trick for advected textures).
+  const pDisp = F.program(`uniform sampler2D uTr, uLut, uUbar, uEddy; uniform vec3 uWhite, uDark, uRed; uniform vec4 uAmt, uPh, uOff; uniform float uJit, uCirrus, uY, uTS, uTexA, uOvalS, uOvS, uHotA; uniform vec3 uHot;
+float hP(vec2 i, float per){ i.x = mod(i.x, per); vec3 a = fract(vec3(i.xyx) * .1031); a += dot(a, a.yzx + 33.33); return fract((a.x + a.y) * a.z); }
+float vnP(vec2 p, float per){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hP(i, per), hP(i + vec2(1., 0.), per), f.x), mix(hP(i + vec2(0., 1.), per), hP(i + vec2(1.), per), f.x), f.y) * 2. - 1.; }
+// four octaves, cells 16x8 down to 2x1 texels (stretched east-west like the real cloud texture), periodic around the
+// planet; y = a second, independent one for the colour
+vec2 octs(vec2 p){ float per = float(textureSize(uTr, 0).x) / 16.; p /= vec2(16., 8.);
+  float a = vnP(p, per), b = vnP(p * 2. + 5.3, per * 2.), c = vnP(p * 4. + 11.1, per * 4.), e = vnP(p * 8. + 3.7, per * 8.), d = vnP(p * 1.5 + 23.7, per * 1.5);
+  return vec2(.5 * a + .34 * b + .24 * c + .17 * e, d); }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy); vec4 t = texelFetch(uTr, ij, 0);
+  t.r += vUv.y;      // the home latitude
+  vec3 c = texture(uLut, vec2(clamp(t.r + uJit * t.a, 0., 1.), .5)).rgb;
+  c *= 1. + uAmt.w * t.a;
+  // material coordinates: x in tracer texels moved back by the row's mean wind, y = home latitude in texels
+  vec2 ts = vec2(textureSize(uTr, 0));
+  float ub = texture(uUbar, vec2(.5, vUv.y)).r * uTS;
+  vec2 X = vec2(gl_FragCoord.x, t.r * ts.y);
+  vec2 mt = (uPh.z * octs(X - vec2(ub * uPh.x, 0.) + uOff.xy) + uPh.w * octs(X - vec2(ub * uPh.y, 0.) + uOff.zw)) * (.7071 / max(length(uPh.zw), .5));
+  // stronger where the flow has folded the bands (a large gradient of the home latitude): filamentary regions
+  float gr = abs(texelFetch(uTr, ij + ivec2(1, 0), 0).r + vUv.y - t.r) + abs(texelFetch(uTr, ij + ivec2(0, 1), 0).r + vUv.y + 1. / ts.y - t.r) - 1. / ts.y;
+  float fold = smoothstep(0., 6. / ts.y, gr);
+  float tA = uTexA * (1. + 1.2 * fold);
+  c *= exp(tA * mt.x + .15 * tA * mt.y * vec3(1., -.1, -1.));
+  vec3 c0 = c;      // the band cloud alone, before the high white cloud and the clearings
+  // (the white cloud of an oval is broad, not a bright dot in its middle; only real clearings, not the thin
+  // cyclonic collar round every oval, show as dark)
+  float cr = smoothstep(.12, .7, t.b), hw = smoothstep(.0, .6, t.g) * (1. - .8 * cr), hd = smoothstep(.15, .95, -t.g);
+  // Neptune-like high methane cirrus: it condenses where the sheared fine texture and the uplift over anticyclones
+  // add up, so it comes out as thin bright streaks along the latitude circles, not as round blobs
+  // (in the mid-latitude bands where the real planet shows it, 20-50 degrees)
+  float alat = abs(atan(sinh(-uY + 2. * uY * vUv.y))) * 57.29578, band = smoothstep(17., 27., alat) * (1. - smoothstep(44., 56., alat));
+  float ci = uCirrus * band * smoothstep(.22, .6, t.a + .15 * max(t.g, 0.)) * (1. - .7 * cr);
+  hw = max(hw, ci);
+  c = mix(c, uWhite * (1. + .5 * uAmt.w * t.a), hw * mix(uAmt.x, .9, ci));
+  // hot spots: on the NEB's southern edge the clearings over cyclonic eddies open down to a deeper, blue-grey deck
+  float lat = atan(sinh(-uY + 2. * uY * vUv.y)) * 57.29578, hs = smoothstep(3., 5.5, lat) * (1. - smoothstep(9.5, 12., lat)) * uHotA;
+  float ed = texture(uEddy, vUv).r;
+  hd = max(hd, hs * smoothstep(.03, .2, -ed - .5 * max(t.g, 0.)));
+  c = mix(c, mix(c * uDark, uHot * (1. + .5 * uAmt.w * t.a) * (.8 + .4 * smoothstep(.9, .3, hd)), hs), hd * mix(uAmt.y, .92, hs));
+  // the red chromophore tints the cloud that is already there instead of painting a flat disc over it: the band
+  // cloud wound into the oval shows through as spiral streaks, brighter and darker than the oval's mean colour
+  float home = dot(texture(uLut, vec2(vUv.y, .5)).rgb, vec3(.3, .5, .2)), rel = dot(c0, vec3(.3, .5, .2)) / max(home, .02);
+  // the great oval's own structure, from its blurred vorticity relative to its peak (a radius proxy): a deeper
+  // brick-red annulus round a paler, more orange core
+  float k = ed / max(uOvalS, .05);
+  float ring = smoothstep(.25, .5, k) * (1. - smoothstep(.62, .85, k)), core = smoothstep(.72, .97, k);
+  vec3 red = uRed * mix(vec3(1.), vec3(.74, .52, .42), ring * uOvS);
+  red = mix(red, uRed * vec3(1.2, 1.55, 1.6), core * .6 * uOvS);
+  vec3 rc = red * clamp(.2 + .8 * rel * rel, .2, 1.3) * (1. + 1.4 * uAmt.w * t.a);
+  c = mix(c, rc, cr * uAmt.z);
+  float lum = dot(c, vec3(.3, .5, .2));
+  o = vec4(max(c, 0.), .25 * hw - .3 * hd + .2 * cr + .25 * t.a + .6 * lum); }`)
+
+  // ---------- shaders: the picture ----------
+  const pShow = F.program(G.hash + G.noise + G.tonemap + G.blackbody + `uniform sampler2D uDisp;
+uniform vec2 uRes, uTRes, uCtr; uniform mat3 uCam;
+uniform vec3 uSun, uMoon, uHazeCol, uRimCol, uPolar, uMoonCol;
+uniform float uRings, uStars, uDist, uPix, uSpin, uY, uOb, uRelief, uT, uView, uMoonR, uMoonOn, uEmis, uHazeTau, uExpo, uLimb, uSharp;
+uniform vec4 uFlat;
+const float TAU = 6.28318530718;
+// sharp (Catmull-Rom) lookup at mip level 0 for magnified views: interpolating, so filaments stay crisp instead of
+// being smoothed like a B-spline would; 9 bilinear taps
+vec4 bicubic0(vec2 uv){ vec2 res = uTRes, sp = uv * res, tp = floor(sp - .5) + .5, f = sp - tp;
+  vec2 w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f);
+  vec2 w12 = w1 + w2, t0 = (tp - 1.) / res, t3 = (tp + 2.) / res, t12 = (tp + w2 / w12) / res;
+  vec4 s = (textureLod(uDisp, vec2(t0.x, t0.y), 0.) * w0.x + textureLod(uDisp, vec2(t12.x, t0.y), 0.) * w12.x + textureLod(uDisp, vec2(t3.x, t0.y), 0.) * w3.x) * w0.y
+         + (textureLod(uDisp, vec2(t0.x, t12.y), 0.) * w0.x + textureLod(uDisp, vec2(t12.x, t12.y), 0.) * w12.x + textureLod(uDisp, vec2(t3.x, t12.y), 0.) * w3.x) * w12.y
+         + (textureLod(uDisp, vec2(t0.x, t3.y), 0.) * w0.x + textureLod(uDisp, vec2(t12.x, t3.y), 0.) * w12.x + textureLod(uDisp, vec2(t3.x, t3.y), 0.) * w3.x) * w3.y;
+  return max(s, vec4(0., 0., 0., -4.)); }
+// the cloud deck at a given footprint: bicubic when magnified, plain at 1:1, mip-mapped when minified (the limb)
+vec4 cloudTex(vec2 uv, float lod){
+  uv.y = clamp(uv.y, .5 / uTRes.y, 1. - .5 / uTRes.y);
+  if (lod >= .5) return textureLod(uDisp, uv, lod);
+  if (lod > 0.) return mix(textureLod(uDisp, uv, 0.), textureLod(uDisp, uv, lod), lod * 2.);
+  if (lod > -.3) return textureLod(uDisp, uv, 0.);
+  return mix(textureLod(uDisp, uv, 0.), bicubic0(uv), clamp((-lod - .3) / .7, 0., 1.)); }
+vec3 surface(vec2 uv, float lod, float cphi, vec3 n, vec3 e, vec3 nr, vec3 S, float mu, float shadow, float pw, vec3 pc){
+  vec4 c0 = cloudTex(uv, lod);
+  // a little unsharp masking against the next-coarser mip levels, as a camera's processing would do
+  // (luminance only, and the overshoot clamped: a strong unsharp mask draws a dark ink line along every band edge)
+  float l0 = dot(c0.rgb, vec3(.3, .5, .2)), dl = l0 - dot(textureLod(uDisp, vec2(uv.x, clamp(uv.y, .002, .998)), max(lod, 0.) + 1.6).rgb, vec3(.3, .5, .2));
+  c0.rgb *= 1. + clamp(uSharp * dl, -.03, .03) / max(l0, .03);
+  float fp = max(1., exp2(lod));
+  float hE = cloudTex(uv + vec2(fp / uTRes.x, 0.), lod).a, hN = cloudTex(uv + vec2(0., fp / uTRes.y), lod).a;
+  vec2 g = vec2(hE - c0.a, hN - c0.a) / fp * (uTRes.x / 2048.) * uRelief * (1. - pw) / max(cphi, .25);
+  vec3 alb = mix(c0.rgb, pc, pw);
+  vec3 n2 = normalize(n - g.x * e - g.y * nr);
+  float mu0 = dot(n2, S), mg = dot(n, S);
+  // sunlight: a Minnaert law (limb darkening), a soft terminator with a little twilight past it
+  float dif = pow(max(mu0, 0.), .9) * smoothstep(-.05, .12, mg) * pow(max(mu, .03), uLimb);
+  dif += .03 * smoothstep(-.16, 0., mg) * (1. - smoothstep(0., .2, mg));
+  // the slant path through the haze grows toward the limb: detail fades into the haze colour
+  float hz = 1. - exp(-uHazeTau * (1. / max(mu, .05) - 1.));
+  vec3 c = mix(alb, uHazeCol, hz * .6);
+  vec3 sunC = mix(vec3(1., .66, .42), vec3(1.), smoothstep(-.05, .4, mg));
+  vec3 lit = c * dif * sunC * shadow;
+  lit += uRimCol * pow(1. - mu, 7.) * .07 * smoothstep(0., .3, mg) * shadow;
+  if (uEmis > 0.) { float T = 620. + 4200. * dot(alb, vec3(.5, .4, .1)) + 500. * clamp(.2 - c0.a, 0., 1.); lit += blackbody(T) * pow(T / 1400., 7.) * uEmis * (.35 + .65 * mu) * .6; }   // thermal glow of the hot bands and the clearings
+  return lit * uExpo; }
+// Saturn's main rings by radius in planet radii: the faint C ring, the dense B ring, the Cassini division, the A ring
+// with the Encke gap; opacity (a) and colour, with fine ringlet structure
+float bandR(float r, float a, float b){ return smoothstep(a - .004, a + .004, r) * (1. - smoothstep(b - .004, b + .004, r)); }
+vec4 ringAt(float r){
+  if (r < 1.2 || r > 2.3) return vec4(0.);
+  float a = .1 * bandR(r, 1.24, 1.53) + (.6 + .3 * smoothstep(1.53, 1.75, r)) * bandR(r, 1.53, 1.95) + .06 * bandR(r, 1.95, 2.03)
+          + .5 * bandR(r, 2.03, 2.27) * (1. - .9 * smoothstep(.006, .002, abs(r - 2.214)));
+  a *= .78 + .44 * vnoise(vec2(r * 310., .5)) * (.6 + .4 * vnoise(vec2(r * 41., 3.)));
+  vec3 c = mix(vec3(.24, .21, .17), vec3(.66, .58, .45), smoothstep(1.5, 1.6, r));
+  c = mix(c, vec3(.56, .52, .45), smoothstep(2., 2.06, r));
+  return vec4(c, clamp(a, 0., .97)); }
+vec3 stars(vec3 d){
+  vec3 a = abs(d); vec2 uv; float face;
+  if (a.x >= a.y && a.x >= a.z) { uv = d.yz / a.x; face = d.x > 0. ? 1. : 2.; }
+  else if (a.y >= a.z) { uv = d.xz / a.y; face = d.y > 0. ? 3. : 4.; }
+  else { uv = d.xy / a.z; face = d.z > 0. ? 5. : 6.; }
+  vec3 c = vec3(0.); float pr = uPix * 1.1;
+  for (int L = 0; L < 3; L++) {
+    float sc = L == 0 ? 13. : L == 1 ? 44. : 115.;
+    vec2 g = uv * sc, id = floor(g) + face * 37.7 + float(L) * 101.3;
+    vec2 h = hash22(id); float m = hash12(id * 1.31 + 7.7);
+    vec2 dd = (fract(g) - (.12 + .76 * h)) / sc; float r2 = dot(dd, dd) / (pr * pr);
+    float b = L == 0 ? (m > .55 ? .15 + 1.6 * m * m * m * m : 0.) : L == 1 ? .02 + .3 * pow(m, 6.) : (m > .3 ? .004 + .07 * pow(m, 7.) : 0.);
+    vec3 tint = mix(vec3(1., .8, .62), vec3(.7, .83, 1.), hash12(id + 3.3));
+    c += tint * b * (exp(-r2) + .05 * exp(-r2 / 14.)); }
+  // a trace of unresolved starlight
+  c += vec3(.0035, .004, .006) * pow(.5 * vnoise(d.xy * 2.3 + d.z * 1.7 + 4.) + .5 * vnoise(d.yz * 5.1 + d.x * 3.3), 2.) * 4.;
+  return c; }
+void main(){
+  vec2 fc = gl_FragCoord.xy; vec3 col = vec3(0.);
+  if (uView < 1.) {
+    vec3 rd = uCam * normalize(vec3((fc - uCtr) * uPix, -1.)), ro = uCam[2] * uDist;
+    vec3 sc = vec3(1., 1. / uOb, 1.), ro2 = ro * sc, rd2 = rd * sc;
+    float A = dot(rd2, rd2), B = dot(ro2, rd2), C = dot(ro2, ro2) - 1.;
+    float dmin = sqrt(max(dot(ro2, ro2) - B * B / A, 0.)), px = uPix * uDist;
+    float cov = clamp((1. - dmin) / px + .5, 0., 1.), tP = 1e9;
+    if (cov < 1.) col = stars(rd) * uStars;
+    // the atmosphere seen edge-on just outside the limb
+    vec3 nt = normalize((ro + (-B / A) * rd) * sc * sc); float hgt = max(dmin - 1., 0.);
+    col += uRimCol * smoothstep(-.15, .3, dot(nt, uSun)) * (.11 * exp(-hgt / .005) + .012 * exp(-hgt / .03)) * uExpo;
+    if (cov > 0.) {
+      tP = (-B - sqrt(max(B * B - A * C, 0.))) / A;
+      vec3 P = ro + tP * rd, n = normalize(P * sc * sc);
+      float sphi = clamp(n.y, -.9999, .9999), cphi = sqrt(1. - sphi * sphi), ym = atanh(sphi);
+      float lon = atan(P.x, P.z) - uSpin;
+      vec2 uv = vec2(lon / TAU, (ym + uY) / (2. * uY));
+      float mu = max(dot(n, -rd), 0.);
+      float lod = log2(uTRes.x / TAU * uPix * tP / (max(mu, .04) * max(cphi, .08))) - .7;
+      vec3 e = normalize(vec3(n.z, 0., -n.x)), nr = cross(n, e);
+      // polar caps (beyond the simulated strip): mottled haze
+      float pw = smoothstep(.90 * uY, .99 * uY, abs(ym));
+      vec3 pc = uPolar;
+      if (pw > 0.) pc *= .82 + .36 * fbm(vec2(cos(lon), sin(lon)) * cphi * 9. + sign(sphi) * 5.);
+      // the moon's shadow
+      float sh = 1.;
+      // the rings' shadow on the disc
+      if (uRings > 0. && uSun.y * P.y < 0.) { vec3 Q = P - P.y / uSun.y * uSun; sh *= 1. - .92 * ringAt(length(Q.xz)).a * uRings; }
+      if (uMoonOn > 0.) { vec3 w = uMoon - P; float tt = dot(w, uSun); if (tt > 0.) { float pen = .00087 * tt + .08 * uMoonR; sh = mix(1., .02 + .98 * smoothstep(uMoonR - pen, uMoonR + pen, length(w - tt * uSun)), uMoonOn); } }
+      col = mix(col, surface(uv, lod, cphi, n, e, nr, uSun, mu, sh, pw, pc), cov);
+    }
+    if (uRings > 0. && abs(rd.y) > 1e-5) {
+      float t = -ro.y / rd.y;
+      if (t > 0.) {
+        vec3 Q = ro + t * rd; vec4 rg = ringAt(length(Q.xz));
+        if (rg.a > 0.) {
+          // sunlit (the planet's shadow falls across them behind the planet), seen from the lit side or through
+          vec3 Qs = Q * sc, Ss = uSun * sc; float a2 = dot(Ss, Ss), b2 = dot(Qs, Ss), c2 = dot(Qs, Qs) - 1.;
+          float psh = (b2 < 0. && b2 * b2 - a2 * c2 > 0.) ? .03 : 1.;
+          float lit = (sign(uSun.y) == sign(ro.y) ? 1. : .35) * psh;
+          float w = rg.a * uRings * (t < tP ? 1. : 1. - cov);
+          col = mix(col, rg.rgb * lit * .95 * uExpo, w);
+        }
+      }
+    }
+    if (uMoonOn > 0.) {
+      vec3 om = ro - uMoon; float bm = dot(om, rd), dm2 = dot(om, om) - bm * bm, tm = -bm;
+      float cm = clamp((uMoonR - sqrt(max(dm2, 0.))) / (uPix * max(tm, 1.)) + .5, 0., 1.) * uMoonOn;
+      if (cm > 0. && tm > 0. && (cov < .5 || tm < tP)) {
+        vec3 nm = normalize(ro + (tm - sqrt(max(uMoonR * uMoonR - dm2, 0.))) * rd - uMoon);
+        float bs = dot(uMoon, uSun), ecl = bs < 0. ? smoothstep(.97, 1.03, sqrt(max(dot(uMoon, uMoon) - bs * bs, 0.))) : 1.;
+        // an Io-like surface: sulphur-yellow plains, white frost patches, dark orange-brown volcanic spots, darker poles
+        vec2 mp = vec2(atan(nm.x, nm.z), nm.y * 1.6);
+        vec3 alb = uMoonCol * (.85 + .3 * fbm(mp * 2.3 + 3.1));
+        alb = mix(alb, vec3(.86, .84, .78), .5 * smoothstep(.55, .75, fbm(mp * 3.1 + 11.)));
+        alb = mix(alb, vec3(.45, .25, .12), .7 * smoothstep(.66, .74, fbm(mp * 3.3 + 5.)));
+        alb *= 1. - .35 * smoothstep(.55, .9, abs(nm.y));
+        float mL = max(dot(nm, uSun), 0.);
+        vec3 mc = alb * (mL * (.75 + .25 * mL) * ecl + .03 * max(dot(nm, -normalize(uMoon)), 0.)) * uExpo;   // sunlight (a little limb-darkened), plus a little light from the planet
+        col = mix(col, mc, cm); }
+    }
+    vec2 vq = (fc - .5 * uRes) / max(uRes.x, uRes.y); col *= 1. - .5 * dot(vq, vq);
+  }
+  if (uView > 0.) {
+    // the flat close-up: a Mercator window on the cloud deck, an oblique sun (25 degrees up, from the west) so the
+    // relief of the cloud tops shows, and a gently curved deck so the light falls off a few degrees across the frame
+    vec2 d = (fc - .5 * uRes) * uFlat.z; float ym = clamp(uFlat.y + d.y, -uY, uY);
+    vec2 uv = vec2((uFlat.x + d.x) / TAU, (ym + uY) / (2. * uY));
+    vec2 sq = (fc - .5 * uRes) / max(uRes.x, uRes.y);
+    vec3 nf = normalize(vec3(sq * .14, 1.)), ef = normalize(vec3(1., 0., -nf.x)), nrf = cross(nf, ef);
+    vec3 fl = surface(uv, uFlat.w, 1., nf, ef, nrf, normalize(vec3(-.86, .25, .44)), dot(nf, vec3(0., 0., 1.)), 1., 0., vec3(0.)) * 1.8;
+    vec2 vq = (fc - .5 * uRes) / max(uRes.x, uRes.y); fl *= 1. - .9 * dot(vq, vq);
+    col = mix(col, fl, uView);
+  }
+  col *= 1. + .02 * (hash12(fc + fract(uT * 7.31) * 113.) - .5);
+  o = vec4(dither(toSrgb(aces(col)), fc), 1.); }`)
+  // statistics for tuning: block means of the vorticity and of the tracers
+  const pProbeZ = F.program(COMMON + `uniform sampler2D uZ, uZbar, uVel;
+void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * (ivec2(uN) / ivec2(64, 40)); int bs = int(uN.x) / 64; float s = 0., s2 = 0., mx = 0., ke = 0.;
+  for (int j = 0; j < bs; j++) for (int i = 0; i < bs; i++) { ivec2 q = c + ivec2(i, j); float z = texelFetch(uZ, q, 0).r - texelFetch(uZbar, ivec2(0, q.y), 0).r; s += z; s2 += z * z; mx = max(mx, abs(z)); ke = max(ke, length(texelFetch(uVel, q, 0).xy)); }
+  float nn = float(bs * bs); o = vec4(s / nn, s2 / nn, mx, ke); }`)
+  const pProbeT = F.program(`uniform sampler2D uTr;
+void main(){ ivec2 ts = textureSize(uTr, 0), bs = ts / ivec2(64, 40), c = ivec2(gl_FragCoord.xy) * bs; vec4 s = vec4(0.);
+  for (int j = 0; j < bs.y; j += 2) for (int i = 0; i < bs.x; i += 2) { ivec2 q = c + ivec2(i, j); vec4 t = texelFetch(uTr, q, 0); float y = (float(q.y) + .5) / float(ts.y); s += vec4(abs(t.r), abs(t.g), t.b, t.a * t.a); }
+  o = s / float((bs.x / 2) * (bs.y / 2)); }`)
+  const pResid = F.program(MG + `
+void main(){ ivec2 n = textureSize(uP, 0), bs = n / ivec2(64, 40), c = ivec2(gl_FragCoord.xy) * bs; float r2 = 0., b2 = 0.;
+  for (int j = 0; j < bs.y; j++) for (int i = 0; i < bs.x; i++) { ivec2 q = c + ivec2(i, j); float b = texelFetch(uB, q, 0).r, r = b - lap(q, n); r2 += r * r; b2 += b * b; }
+  o = vec4(r2, b2, 0., 1.); }`)
+
+  // ---------- state ----------
+  const N = [NX, NY]
+  let jetAmp = 1, stirN = 0, caScale = 1
+  let simT = 0, stepN = 0, emit = [], stirAcc = 0, nextPlume = 30, nextHot = 3, nextStorm = 20, nextOutbreak = 12, jetKick = 0, shake = 0, bassEnv = 0
+  let oval = { x: 0, y: 0, s: 0, s0: 0, lost: 0 }, keepT = 0
+  let yaw = 0, pitch = S('pitch', 5) * RAD, spinA = 0, spinMult = 1, sunAz = (sunTarget = S('sun', sunTarget))
+  let view = S('view', 0) ? 1 : 0, viewTarget = view, flatLon = 0, flatYm = mercY(S('flat', -17)), follow = true
+  let moonOn = S('moon', 1) ? 1 : 0, moonTarget = moonOn, moonA = S('moona', sunTarget - 11) * RAD
+  const zA = new Float32Array(MAXS * 4), zB = new Float32Array(MAXS * 4), tA = new Float32Array(MAXT * 4), tB = new Float32Array(MAXT * 4)
+  const cellX = lon => mod(lon / TAU * NX, NX), cellY = lat => (mercY(lat) + YM) / Hc
+  const viewLon = () => (view > 0.5 ? flatLon : yaw - spinA)      // the simulation longitude in the middle of the screen
+
+  // a vortex that grows over dur seconds: an anticyclone by default (it gathers high white cloud by itself)
+  function storm(lon, lat, r, amp, dur, o) {
+    o = o || {}
+    const ym = mercY(lat), sgn = (lat < 0 ? 1 : -1) * (o.cyclone ? -1 : 1)
+    emit.push({ x: cellX(lon), y: (ym + YM) / Hc, r: r * Math.cosh(ym) / Hc, asp: o.asp || 0.85, ang: 0, mono: sgn * amp * VAMP / dur, dip: 0, dH: (o.h === undefined ? 0.9 : o.h) / dur, dC: (o.c || 0) / dur, life: dur })
+  }
+  // a small vortex pair: one kick of stirring
+  function pair(lon, lat, r, amp, h, asp) {
+    const ym = mercY(clamp(lat, -70, 70))
+    emit.push({ x: cellX(lon), y: (ym + YM) / Hc, r: Math.max(2.2, r * Math.cosh(ym) / Hc), asp: asp || 1, ang: rnd() * TAU, mono: 0, dip: amp, dH: h || 0, dC: 0, life: 0 })
+  }
+  function randomPair(k) {
+    let lat
+    const u = rnd()
+    if (u < 0.2) { const j = JET[6 + Math.floor(rnd() * (JET.length - 12))]; lat = j[0] + (rnd() + rnd() - 1) * 2.2 }     // on the jets, where the bands meet
+    else if (u < 0.75) lat = BELTS[Math.floor(rnd() * BELTS.length)] + (rnd() + rnd() - 1) * 4.5      // convection in the cyclonic belts
+    else if (u < 0.88) lat = (rnd() < 0.5 ? -1 : 1) * (52 + rnd() * 16)                             // the turbulent polar regions
+    else lat = (rnd() + rnd() - 1) * 55
+    let lon = rnd() * TAU
+    // the wake of the great oval is where the real planet's thunderstorms cluster
+    if (oval.s > 0 && rnd() < 0.1) { lon = oval.x / NX * TAU - 0.12 - rnd() * 0.7; lat = GLAT + 5 + rnd() * 5 }
+    // sizes spread evenly in log between 0.012 and 0.045 rad, so there is no one "curl size"; most kicks bend an edge
+    // without rolling it up
+    pair(lon, lat, 0.012 * Math.pow(3.75, rnd()), STIRA * k * (0.5 + rnd()) * (rnd() < 0.5 ? -1 : 1), 0, 0.5 + 0.5 * rnd())
+  }
+  function outbreak(lon, lat, n) {
+    for (let i = 0; i < n; i++) emit.push({ wait: i * 0.22 + rnd() * 0.2, make() { pair(lon + (rnd() - 0.5) * 0.3 + i * 0.012, lat + (rnd() - 0.5) * 4.5, 0.016 + rnd() * 0.012, STIRA * (rnd() < 0.5 ? -1 : 1), 0.4) } })
+  }
+  function pearls(lat, lon0, n) { for (let i = 0; i < n; i++) storm(lon0 + i * 0.2 + (rnd() - 0.5) * 0.03, lat + (rnd() - 0.5), 0.024 + rnd() * 0.006, 0.8, 3 + rnd() * 2) }
+
+  function init() {
+    simT = 0; stepN = 0; emit = []; nextStorm = 15 + rnd() * 15; nextOutbreak = 8 + rnd() * 10; jetKick = 0; shake = 0
+    const va = new Float32Array(MAXV * 4), vb = new Float32Array(MAXV * 4); let n = 0
+    const add = (lon, lat, r, asp, amp, c) => { if (n >= MAXV) return; const ym = mercY(lat), anti = lat < 0 ? 1 : -1; va.set([cellX(lon), (ym + YM) / Hc, r * Math.cosh(ym) / Hc, asp], n * 4); vb.set([amp * anti * VAMP, amp > 0 ? 0.9 : -0.8, c || 0, 0], n * 4); n++ }
+    const L0 = rnd() * TAU
+    add(L0, GLAT, OVALR, 0.74, OVAL / VAMP, 1)                                            // the great oval
+    add(L0 + 1.0 + rnd() * 0.5, -34.2, 0.042, 0.85, 0.7, 0.3)                      // a medium white oval, reddening
+    for (let i = 0, l = L0 - 1.6; i < 8; i++, l += 0.42 + rnd() * 0.3) add(l, -41.3, 0.025 + rnd() * 0.005, 0.9, 0.85)   // string of pearls
+    for (let i = 0, l = rnd() * TAU; i < 5; i++, l += 0.8 + rnd() * 0.8) add(l, 41.1, 0.026 + rnd() * 0.006, 0.9, 0.8)
+    for (let i = 0, l = rnd() * TAU; i < 3; i++, l += 1.2 + rnd() * 1.4) add(l, 20.6, 0.03 + rnd() * 0.008, 0.85, 0.75)
+    for (let i = 0, l = rnd() * TAU; i < 3; i++, l += 1.5 + rnd() * 1.2) add(l, -50.6, 0.026, 0.9, 0.8)
+    for (let i = 0, l = rnd() * TAU; i < 4; i++, l += 1 + rnd() * 1.2) add(l, 15.3, 0.034, 0.5, -0.6)   // barges: dark cyclones in the north belt
+    for (let i = 0, l = rnd() * TAU; i < 2; i++, l += 2 + rnd() * 2) add(l, 33.5, 0.028, 0.9, 0.8)
+    for (let i = 0, l = rnd() * TAU; i < 11; i++, l += TAU / 11 + (rnd() - 0.5) * 0.3) {
+      add(l, 4.6 + (rnd() - 0.5) * 1.2, 0.03 + rnd() * 0.02, 0.7 + rnd() * 0.25, 0.5 + rnd() * 0.5)   // equatorial plumes, uneven like the real ones
+      add(l + 0.2 + rnd() * 0.12, 7.6 + (rnd() - 0.5) * 0.8, 0.045 + rnd() * 0.015, 0.45, -(0.45 + rnd() * 0.3))   // a hot spot (a cyclonic clearing) beside each: the festoons are pulled out of these
+    }
+    for (let i = 0; i < 12; i++) add(rnd() * TAU, (i & 1 ? 1 : -1) * (54 + rnd() * 14), 0.014 + rnd() * 0.01, 0.9, (rnd() < 0.65 ? -1 : 1) * (0.5 + rnd() * 0.4))   // small polar storms, mostly cyclones
+    const sd = rnd() * 50
+    jetAmp = pJets.value
+    F.draw(pInitZ, { uN: N, uH: Hc, uY: YM, uJetAmp: jetAmp, uJet: jetTex.tex, uSeed: sd, uNv: n, uVA: va, uVB: vb }, zeta); zeta.swap()
+    F.draw(pInitT, { uN: N, uH: Hc, uY: YM, uSeed: sd + 9, uNv: n, uVA: va, uVB: vb }, tracer); tracer.swap()
+    for (const l of levels) { F.clear(l.p.read); F.clear(l.p.write) }
+    solve(14)
+    for (let i = 0; i < 2; i++) { F.draw(pVel, { uPsi: levels[0].p, uN: N, uH: Hc, uY: YM, uMaxV: NX * 0.05 }, vel); vel.swap() }
+    F.draw(pMix, { uA: levels[0].p, uB: levels[0].p, uW: [1, 0] }, psiPrev)
+    F.draw(pZonal, { uZ: zeta }, zbar); F.draw(pZonal, { uZ: vel.read }, ubar)
+    oval = { x: cellX(L0), y: cellY(GLAT), s: 0, s0: 0, lost: 0 }
+  }
+
+  // one multigrid V-cycle per call, started from the last stream function
+  function solve(cycles) {
+    F.draw(pRhs, { uZ: zeta, uPsiJ: psiJTex.tex, uFq: FQ, uJetAmp: jetAmp, uN: N, uH: Hc, uY: YM }, levels[0].b)
+    const last = levels.length - 1
+    const smooth = (l, n, zero) => { for (let i = 0; i < n; i++) { F.draw(pSmooth, { uP: l.p, uB: l.b, uFq: FQ, uY: YM, uZero: zero && i === 0 ? 1 : 0 }, l.p); l.p.swap() } }
+    for (let c = 0; c < cycles; c++) {
+      for (let l = 0; l < last; l++) { smooth(levels[l], 2, l > 0); F.draw(pRestrict, { uP: levels[l].p, uB: levels[l].b, uFq: FQ, uY: YM }, levels[l + 1].b) }
+      smooth(levels[last], 30, true)
+      for (let l = last - 1; l >= 0; l--) { F.draw(pProlong, { uP: levels[l].p, uC: levels[l + 1].p }, levels[l].p); levels[l].p.swap(); smooth(levels[l], 2, false) }
+    }
+  }
+
+  function step(dt) {
+    simT += dt; stepN++
+    // --- weather events that keep the planet alive ---
+    const turb = pTurb.value
+    stirAcc += dt * STIR * turb * (1 + 0.8 * bassEnv * music()) + shake * dt * 50
+    shake = Math.max(0, shake - dt / 2.5)
+    while (stirAcc >= 1) { stirAcc -= 1; randomPair(shake > 0 ? 1.5 : 1) }
+    if (simT >= nextStorm) { nextStorm = simT + 8 + rnd() * 12; const lat = ANTI[Math.floor(rnd() * ANTI.length)]; storm(rnd() * TAU, lat + (rnd() - 0.5) * 1.2, 0.026 + rnd() * 0.014, 0.85, 4 + rnd() * 3) }
+    if (simT >= nextOutbreak) { nextOutbreak = simT + (30 + rnd() * 40) / Math.max(0.3, turb); outbreak(rnd() * TAU, BELTS[Math.floor(rnd() * 4)] + (rnd() - 0.5) * 3, 9 + Math.floor(rnd() * 8)) }
+    if (simT >= nextPlume) { nextPlume = simT + 14 + rnd() * 16; const l = rnd() * TAU; storm(l, 4.6 + (rnd() - 0.5), 0.04, 0.8, 5, { h: 0.8 }); storm(l + 0.25, 7.6, 0.045, 0.5, 6, { cyclone: true, h: -1, asp: 0.45 }) }
+    // new hot spots keep opening on the NEB's southern edge (the shear pulls each into a dark festoon)
+    if (simT >= nextHot) { nextHot = simT + 4 + rnd() * 5; storm(rnd() * TAU, 7.6 + (rnd() - 0.5), 0.04 + rnd() * 0.015, 0.45, 5, { cyclone: true, h: -1, asp: 0.45 }) }
+    jetKick = Math.max(0, jetKick - dt / 7)
+    // --- gather this step's sources ---
+    zA.fill(0); zB.fill(0); tA.fill(0); tB.fill(0)
+    let k = 0, kt = 0
+    for (const e of emit.slice()) { if (e.make) { e.wait -= dt; if (e.wait <= 0) { e.gone = true; e.make() } } }
+    for (const e of emit) {
+      if (e.make || k >= MAXS) continue
+      zA.set([e.x, e.y, e.r, e.ang], k * 4); zB.set([e.mono * dt + (e.imp || 0), e.dip, e.asp, 0], k * 4); k++
+      if ((e.dH || e.dC) && kt < MAXT) { tA.set([e.x, e.y, e.r * (e.dip ? 1.6 : 1), e.asp], kt * 4); tB.set([e.dip ? e.dH : e.dH * dt, e.dC * dt, 0, 0], kt * 4); kt++ }
+      e.life -= dt; if (e.life <= 0) e.gone = true
+    }
+    emit = emit.filter(e => !e.gone)
+    jetAmp = pJets.value * (1 + 0.9 * jetKick)
+    const base = { uN: N, uH: Hc, uY: YM, uDt: dt }
+    const f2 = BETA * clamp(pSpin.value * spinMult, 0.5, 2)
+    // 1. carry the potential vorticity, with the velocity extrapolated to the middle of the step (1.5 v(n) - 0.5 v(n-1));
+    //    a plain forward step would slowly amplify the planet-sized Rossby waves
+    F.draw(pMix, { uA: vel.read, uB: vel.write, uW: [1.5, -0.5] }, velX)
+    F.draw(pAdvA, Object.assign({ uZ: zeta, uVel: velX, uF: f2, uQ: QZ, uSeed: rnd() * 64 }, base), zHat)
+    F.draw(pAdvB, Object.assign({ uZ: zeta, uHat: zHat, uVel: velX, uF: f2, uQ: QZ, uSeed: rnd() * 64 }, base), zeta); zeta.swap()
+    // 2. jets, drag, damping, sources
+    F.draw(pZonal, { uZ: zeta }, zbar)
+    F.draw(pForce, Object.assign({ uZ: zeta, uZbar: zbar, uJet: jetTex.tex, uTauJ: TAUJ / (1 + 2 * jetKick), uJetAmp: jetAmp, uDragE: DRAGE, uHyp: HYP, uFn: FN * turb * (1 + 0.5 * bassEnv * music()) * Math.sqrt(dt), uSeedV: [rnd() * 200, rnd() * 200], uSeed: rnd() * 64, uQ: QZ, uNs: k, uSA: zA, uSB: zB }, base), zeta); zeta.swap()
+    // 3. stream function, then the velocity
+    //    (the first guess is extrapolated in time, so the solver does not lag behind fast waves)
+    F.draw(pMix, { uA: levels[0].p.read, uB: psiPrev, uW: [2, -1] }, levels[0].p.write)
+    F.draw(pMix, { uA: levels[0].p.read, uB: levels[0].p.read, uW: [1, 0] }, psiPrev)
+    levels[0].p.swap()
+    solve(VCYC)
+    F.draw(pVel, { uPsi: levels[0].p, uN: N, uH: Hc, uY: YM, uMaxV: NX * 0.05 }, vel); vel.swap()
+    F.draw(pMix, { uA: vel.read, uB: vel.write, uW: [0.5, 0.5] }, velX)        // the velocity in the middle of the step just taken
+    // 4. the blurred eddy field that the clouds respond to
+    F.draw(pEddy, { uZ: zeta, uZbar: zbar, uN: N, uH: Hc, uY: YM }, eddy); eddy.swap()
+    for (let i = 0; i < 2; i++) { F.draw(pBlur, { uSrc: eddy, uDir: [eddy.texel[0], 0] }, eddy); eddy.swap(); F.draw(pBlur, { uSrc: eddy, uDir: [0, eddy.texel[1]] }, eddy); eddy.swap() }
+    // 5. carry the clouds
+    F.draw(pTrA, Object.assign({ uVel: velX, uTr: tracer, uQT: TQ, uSeedV: [rnd() * 300, rnd() * 300] }, base), trHat)
+    F.draw(pTrB, Object.assign({ uVel: velX, uTr: tracer, uHat: trHat, uQT: TQ, uZ: zeta, uZbar: zbar, uEddy: eddy, uTN: [TW, TH], uSeedV: [rnd() * 300, rnd() * 300], uHa: [HA0, HA1], uCa: [CA0 * caScale, CA1 * caScale], uTauL: TAUL, uTauH: TAUH, uTauCu: TAUCU, uTauCd: TAUCD, uTauN: TAUN, uSigN: SIGN, uDiff: TDIFF * dt * 30, uNs: kt, uSA: tA, uSB: tB }, base), tracer); tracer.swap()
+    F.draw(pZonal, { uZ: vel.read }, ubar)         // the zonal-mean wind, which carries the fine cloud texture
+    if (stepN % 30 === 0) track()
+  }
+
+  // find the great oval (the strongest large anticyclone in its band); feed it gently if it weakens, start a new
+  // one if it is gone
+  function track() {
+    const w = eddy.w, h = eddy.h, d = F.read(eddy)
+    const j0 = Math.floor(cellY(GLAT - 9) / 4), j1 = Math.ceil(cellY(GLAT + 7) / 4)
+    let best = -1, bi = 0, bj = 0
+    for (let j = j0; j <= j1; j++) for (let i = 0; i < w; i++) { const v = d[(j * w + i) * 4]; if (v > best) { best = v; bi = i; bj = j } }
+    if (!(best === best)) return
+    // centroid around the peak for a steady position
+    let sx = 0, sy = 0, sw = 0
+    for (let j = bj - 3; j <= bj + 3; j++) for (let i = bi - 4; i <= bi + 4; i++) { const v = Math.max(0, d[(clamp(j, 0, h - 1) * w + mod(i, w)) * 4]); sx += v * i; sy += v * j; sw += v }
+    if (sw > 0) { oval.x = mod((sx / sw + 0.5) * 4, NX); oval.y = (sy / sw + 0.5) * 4 }
+    oval.s = best
+    if (!oval.s0) { oval.s0 = best; caScale = clamp(best / (0.485 * OVAL), 0.2, 2) }      // the blur is in grid cells, so calibrate the reddening thresholds on the great oval itself
+    if (best < 0.3 * oval.s0) { oval.lost++; if (oval.lost > 12 && simT > keepT) { keepT = simT + 60; storm(rnd() * TAU, GLAT, OVALR * 0.9, OVAL * 0.9, 14, { asp: 0.74, c: 0.6 }) } }
+    else {
+      oval.lost = 0
+      // the oval drifts slowly north in this model; on the real planet it holds its latitude, so move a little of its
+      // vorticity from the side away from its home latitude to the side toward it
+      const dy = cellY(GLAT) - oval.y
+      if (Math.abs(dy) > 1.2 && simT > (oval.nudgeT || 0)) {
+        oval.nudgeT = simT + 3
+        const r = OVALR * 0.7 * Math.cosh(-YM + oval.y * Hc) / Hc, a = OVAL * 0.05 * (GLAT < 0 ? 1 : -1) / 3, off = Math.sign(dy) * r * 0.5
+        emit.push({ x: oval.x, y: oval.y + off, r, asp: 0.74, ang: 0, mono: a, dip: 0, dH: 0, dC: 0, life: 3 }, { x: oval.x, y: oval.y - off, r, asp: 0.74, ang: 0, mono: -a, dip: 0, dH: 0, dC: 0, life: 3 })
+      }
+      if (best < 0.9 * oval.s0 && simT > keepT) { keepT = simT + 5; emit.push({ x: oval.x, y: oval.y, r: OVALR * 0.85 * Math.cosh(-YM + oval.y * Hc) / Hc, asp: 0.74, ang: 0, mono: OVAL * 0.08 / 5, dip: 0, dH: 0, dC: 0, life: 5 }) }
+    }
+  }
+
+  window.__gas = () => {
+    F.draw(pProbeZ, { uZ: zeta, uZbar: zbar, uVel: vel, uN: N, uH: Hc, uY: YM }, probeZ); const a = F.read(probeZ)
+    F.draw(pProbeT, { uTr: tracer }, probeT); const b = F.read(probeT)
+    F.draw(pRhs, { uZ: zeta, uPsiJ: psiJTex.tex, uFq: FQ, uJetAmp: jetAmp, uN: N, uH: Hc, uY: YM }, levels[0].b); F.draw(pResid, { uP: levels[0].p, uB: levels[0].b, uFq: FQ, uY: YM }, probeZ); const r = F.read(probeZ)
+    let ens = 0, zmax = 0, vmax = 0, bad = 0, ld = 0, hm = 0, cm = 0, nm = 0, r2 = 0, b2 = 0
+    for (let i = 0; i < a.length; i += 4) { if (!(a[i] === a[i]) || !(b[i] === b[i])) bad++; ens += a[i + 1]; zmax = Math.max(zmax, a[i + 2]); vmax = Math.max(vmax, a[i + 3]); ld += b[i]; hm += b[i + 1]; cm += b[i + 2]; nm += b[i + 3]; r2 += r[i]; b2 += r[i + 1] }
+    const n = a.length / 4, zb = F.read(zbar), eq = Math.floor(NY / 2)
+    const f = v => +v.toFixed(4)
+    return { simT: f(simT), steps: stepN, f32, grid: [NX, NY, TW, TH], ens: f(ens / n), zmax: f(zmax), vmaxCells: f(vmax), resid: f(Math.sqrt(r2 / Math.max(b2, 1e-30))), Ldev: f(ld / n), H: f(hm / n), C: f(cm / n), Nrms: f(Math.sqrt(nm / n)), zbarEq: f(zb[eq * 4]), oval: [f(oval.x / NX), f(gd(-YM + oval.y * Hc) / RAD), f(oval.s), f(oval.s0)], emit: emit.length, stirN, nan: bad, omegaFrame: f(omegaFrame), canvas: [cv.width, cv.height] }
+  }
+
+  // ---------- pads ----------
+  const SUNS = [-46, 4, -82, -120, 140, 64]
+  let sunI2 = 0
+  function setPlanet(i) { planetI = i; lookMoving = true; kit.notice(PLANETS[i].name) }
+  function pad(i, v) {
+    const lon = viewLon() + (rnd() - 0.5) * 1.3, s = 0.8 + 0.4 * v
+    if (i === 0) { const lat = ANTI[Math.floor(rnd() * ANTI.length)]; storm(lon, lat + (rnd() - 0.5), (0.03 + rnd() * 0.012) * s, 0.85, 3.5) }
+    else if (i === 1) { const lat = rnd() < 0.5 ? 20.6 : rnd() < 0.5 ? -22.4 : -34.4; storm(lon, lat, 0.07 * s, 0.62, 7, { asp: 0.75, c: 0.35 }) }
+    else if (i === 2) outbreak(lon, BELTS[Math.floor(rnd() * 4)] + (rnd() - 0.5) * 3, 18)
+    else if (i === 3) pearls(rnd() < 0.5 ? -41.5 : 41.1, lon - 0.5, 6)
+    else if (i === 4) { jetKick = 1; for (let k = 0; k < 28; k++) emit.push({ wait: rnd() * 2.5, make() { const j = JET[2 + Math.floor(rnd() * (JET.length - 4))]; pair(rnd() * TAU, j[0] + (rnd() - 0.5) * 3, 0.03, STIRA * 1.3 * (rnd() < 0.5 ? -1 : 1), 0) } }); kit.notice('Jets kicked') }
+    else if (i === 5) { shake = 1; kit.notice('Shaken') }
+    else if (i >= 6 && i <= 9) setPlanet(i - 6)
+    else if (i === 10 || i === 11) { spinMult = clamp(spinMult * (i === 10 ? 1 / 1.6 : 1.6), 0.15, 7); kit.notice('Spin × ' + spinMult.toFixed(2)) }
+    else if (i === 12) { viewTarget = viewTarget ? 0 : 1; follow = true; kit.notice(viewTarget ? 'Close-up' : 'Globe') }
+    else if (i === 13) { sunI2 = (sunI2 + 1) % SUNS.length; sunTarget = SUNS[sunI2] }
+    else if (i === 14) { moonTarget = moonTarget ? 0 : 1; if (moonTarget) moonA = sunAz * RAD - 0.19 }
+    else if (i === 15) { init(); for (let k = 0; k < 120; k++) step(DT * 3); track(); spinA = mod(yaw - 0.45 - oval.x / NX * TAU, TAU); follow = true; kit.notice('New weather') }
+  }
+
+  // ---------- camera ----------
+  const DIST = 9
+  let Rpx = 100, pixAng = 0.001, ctr = [0, 0], cam = new Float32Array(9), flatPix = 0.001
+  function camera() {
+    const W = cv.width, H = cv.height, m = Math.min(W, H)
+    Rpx = (W >= H ? 0.43 : 0.475) * m * (1 - (W >= H ? 0.42 : 0.55) * look.v[36]); pixAng = 1 / Math.sqrt(DIST * DIST - 1) / Rpx; ctr = [W / 2, H / 2 - (W >= H ? 0.012 * H : 0)]
+    flatPix = FLATZ / m
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), cyw = Math.cos(yaw), syw = Math.sin(yaw)
+    const z = [syw * cp, sp, cyw * cp], x = [cyw, 0, -syw], y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+    cam.set([x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]])
+  }
+  // which point of the cloud deck is under a screen position (0..1, y up): { x, y } in flow cells, or null
+  function pick(px, py) {
+    const W = cv.width, H = cv.height
+    if (view > 0.5) { const ym = flatYm + (py - 0.5) * H * flatPix; if (Math.abs(ym) > YM * 0.97) return null; return { x: cellX(flatLon + (px - 0.5) * W * flatPix), y: (ym + YM) / Hc } }
+    let v = [(px * W - ctr[0]) * pixAng, (py * H - ctr[1]) * pixAng, -1]; const l = Math.hypot(v[0], v[1], v[2]); v = v.map(a => a / l)
+    const rd = [0, 1, 2].map(i => cam[i] * v[0] + cam[3 + i] * v[1] + cam[6 + i] * v[2]), ro = [cam[6] * DIST, cam[7] * DIST, cam[8] * DIST]
+    const ob = look.v[27], sc = [1, 1 / ob, 1], r2 = rd.map((a, i) => a * sc[i]), o2 = ro.map((a, i) => a * sc[i])
+    const A = r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2], B = o2[0] * r2[0] + o2[1] * r2[1] + o2[2] * r2[2], C = o2[0] * o2[0] + o2[1] * o2[1] + o2[2] * o2[2] - 1, D = B * B - A * C
+    if (D <= 0) return null
+    const t = (-B - Math.sqrt(D)) / A, P = ro.map((a, i) => a + t * rd[i]); let n = P.map((a, i) => a * sc[i] * sc[i]); const nl = Math.hypot(n[0], n[1], n[2]); n = n.map(a => a / nl)
+    const ym = Math.atanh(clamp(n[1], -0.999, 0.999)); if (Math.abs(ym) > YM * 0.97) return null
+    return { x: cellX(Math.atan2(P[0], P[2]) - spinA), y: (ym + YM) / Hc }
+  }
+
+  // ---------- frame loop ----------
+  const steps = FluidKit.stepper(30, 2)
+  let started = false, uploadedLook = false, dispReady = false, warmLeft = 0, tReady = -1
+  kit.loop(a => {
+    F.fit(1.5, 2.8e6)
+    // warm-up: ?warm=N runs N steps before the first frame (for screenshots); otherwise 130 quick steps are spread
+    // over the first few frames, so the page never stalls and pads pressed meanwhile are kept, then the picture fades in
+    const ready = () => { track(); spinA = S('lon0', -0.45) - oval.x / NX * TAU; flatLon = oval.x / NX * TAU - 0.1; tReady = a.t }    // great oval in view, left of centre
+    if (!started) {
+      started = true
+      init()
+      if (FluidKit.warm > 0) { const wdt = DT * S('wdt', 1); for (let i = 0; i < FluidKit.warm; i++) step(wdt); ready() }
+      else warmLeft = 130
+    }
+    if (warmLeft > 0) {
+      const k = Math.min(warmLeft, 14); for (let i = 0; i < k; i++) step(DT * S('wdt', 3)); warmLeft -= k
+      if (warmLeft > 0) { F.tick(); return }
+      ready()
+    }
+    const dt = a.dt
+    bassEnv += ((a.bass || 0) - bassEnv) * Math.min(1, dt * 6)
+    if (a.onset && a.bass > 0.55 && music() > 0) stirAcc += 0.7 * music()
+    for (const [i, v] of padQueue.splice(0)) pad(i, v)
+
+    // ease the look toward the chosen planet
+    if (lookMoving || !uploadedLook) {
+      const tg = looks[planetI], e = uploadedLook ? Math.min(1, dt * 1.6) : 1; let far = 0
+      for (let i = 0; i < look.lut.length; i++) { const d = tg.lut[i] - look.lut[i]; look.lut[i] += d * e; if (Math.abs(d) > far) far = Math.abs(d) }
+      for (let i = 0; i < look.v.length; i++) look.v[i] += (tg.v[i] - look.v[i]) * e
+      lutTex.set(look.lut); uploadedLook = true
+      if (far < 2e-4) { lookMoving = false; look.v = tg.v.slice() }
+    }
+    const L = look.v, col = i => [L[i], L[i + 1], L[i + 2]]
+
+    // pointers: a drag turns the globe (or pans the close-up); press and hold winds up a vortex
+    camera()
+    for (const p of ptr.update()) {
+      // (the kit clears justDown before a hovering mouse's press can be seen, so the press edge is tracked here)
+      if (p.down && !p.wasDown) { p.t0 = a.t; p.moved = 0; p.mode = ''; p.fed = 0 }
+      p.wasDown = p.down
+      if (!p.down) continue
+      p.moved = (p.moved || 0) + Math.hypot(p.dx * cv.width, p.dy * cv.height)
+      if (!p.mode) { if (p.moved > 0.012 * Math.min(cv.width, cv.height)) p.mode = 'drag'; else if (a.t - p.t0 > 0.2) p.mode = 'stir' }
+      if (p.mode === 'drag') {
+        if (view > 0.5) { flatLon -= p.dx * cv.width * flatPix; flatYm -= p.dy * cv.height * flatPix; follow = false }
+        else { yaw -= p.dx * cv.width / Rpx; pitch = clamp(pitch - p.dy * cv.height / Rpx, -1.0, 1.0) }
+      } else if (p.mode === 'stir') {
+        const h = pick(p.x, p.y)
+        p.fed = p.fed || 0      // an anticyclone grows under the finger, up to a limit
+        if (h && emit.length < 40 && p.fed < 3.2) { stirN++; const ym = -YM + h.y * Hc, anti = ym < 0 ? 1 : -1, amt = 0.9 * dt; p.fed += amt; emit.push({ x: h.x, y: h.y, r: 0.04 * Math.cosh(ym) / Hc, asp: 0.9, ang: 0, mono: 0, imp: anti * amt, dip: 0, dH: 0.6, dC: 0, life: 0 }) }
+      }
+    }
+
+    // advance the weather
+    const n = S('pause', 0) ? 0 : steps(dt), sdt = DT * pSpeed.value
+    for (let i = 0; i < n; i++) step(sdt)
+
+    // planet rotation (the simulation frame turns with the planet, plus the small rigid rotation taken out of the jets)
+    spinA = mod(spinA + dt * TAU / PERIOD * pSpin.value * spinMult + n * sdt * omegaFrame, TAU)
+    sunAz += (sunTarget - sunAz) * Math.min(1, dt * 1.5)
+    view += (viewTarget - view) * Math.min(1, dt * 4); if (Math.abs(viewTarget - view) < 0.003) view = viewTarget
+    moonOn += (moonTarget - moonOn) * Math.min(1, dt * 3)
+    moonA += dt * TAU / (PERIOD * MOONP) * pSpin.value * spinMult
+    if (follow) { let d = mod(oval.x / NX * TAU - 0.1 - flatLon + Math.PI, TAU) - Math.PI; flatLon += d * Math.min(1, dt * 0.6); flatYm += (mercY(S('flat', -17)) - flatYm) * Math.min(1, dt * 0.6) }
+    const halfH = 0.5 * cv.height * flatPix; flatYm = clamp(flatYm, Math.min(0, -YM + halfH), Math.max(0, YM - halfH))
+    camera()
+
+    // the cloud deck as colour + height, mip-mapped
+    if (n > 0 || lookMoving || !dispReady) { dispReady = true
+    const c1 = Math.floor(simT / TEXP), c2 = Math.floor(simT / TEXP + 0.5), ta1 = simT - c1 * TEXP, ta2 = simT - (c2 - 0.5) * TEXP, w1 = 1 - Math.abs(2 * ta1 / TEXP - 1)
+    F.draw(pDisp, { uTr: tracer, uLut: lutTex.tex, uUbar: ubar, uTS: TS, uTexA: TEXA * L[30], uEddy: eddy, uOvalS: oval.s, uOvS: L[31], uHotA: L[32], uHot: col(33), uPh: [ta1, ta2, w1, 1 - w1], uOff: [frand(c1 * 1.7) * 4096, frand(c1 * 2.3 + 0.5) * 999, frand(c2 * 1.3 + 0.2) * 4096, frand(c2 * 3.1 + 0.7) * 999],
+      uWhite: col(0), uDark: col(3), uRed: col(6), uAmt: [L[21], L[22], L[23], L[24]], uJit: L[25], uCirrus: L[29], uY: YM }, disp)
+    gl.bindTexture(gl.TEXTURE_2D, disp.tex); gl.generateMipmap(gl.TEXTURE_2D) }
+
+    const sa = sunAz * RAD, sel = 0.06, sun = [Math.sin(sa) * Math.cos(sel), Math.sin(sel), Math.cos(sa) * Math.cos(sel)]
+    const moon = [Math.sin(moonA) * MOONO, 0.25 * Math.sin(moonA + 0.9), Math.cos(moonA) * MOONO]
+    F.draw(pShow, { uDisp: disp, uRes: [cv.width, cv.height], uTRes: [TW, TH], uCtr: ctr, uCam: cam, uSun: sun, uMoon: moon, uMoonR: MOONR, uRings: L[36], uStars: STARS, uMoonOn: moonOn, uMoonCol: col(15),
+      uHazeCol: col(9), uRimCol: col(12), uPolar: col(18), uDist: DIST, uPix: pixAng, uSpin: spinA, uY: YM, uOb: L[27], uRelief: RELIEF, uT: a.t, uView: view, uEmis: L[28], uHazeTau: L[26], uExpo: EXPO * (FluidKit.warm > 0 ? 1 : Math.min(1, (a.t - tReady) / 0.8)), uLimb: LIMB, uSharp: SHARP,
+      uFlat: [flatLon, flatYm, flatPix, Math.log2(flatPix * TW / TAU) - 0.3] }, null)
+    F.tick()
+  })
+})()
+</script></body></html>

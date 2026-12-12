@@ -78,7 +78,8 @@ if (ready) {
   await shift(57); check('Shift + Solo: 8 → 7', (await ev('VizApp.state.bank')) === 7)
   const seen = []; await ev(`VizApp.setBank(1); true`); for (let i = 0; i < 8; i++) { await shift(58); seen.push(await ev('VizApp.state.bank')) }
   check('Shift + Mute cycles all eight banks', seen.join() === '2,3,4,5,6,7,8,1', seen.join())
-  await ev(`VizApp.setBank(7); document.getElementById('bank-chip').click(); true`); check('the HUD chip steps 7 → 8', (await ev('VizApp.state.bank')) === 8)
+  await ev(`VizApp.setBank(7); document.getElementById('bank-chip').click(); true`); check('HUD chooser keeps the current bank until selection', (await ev('VizApp.state.bank')) === 7)
+  await ev(`document.querySelector('#bank-choices [data-bank="8"]').click(); true`); check('HUD chooser selects Groove', (await ev('VizApp.state.bank')) === 8)
   await ev(`VizApp.toggleLegend(true); true`); await frames()
   check('the legend shows Bank 8 and its keys', await ev(`(() => { const t = document.getElementById('legend').textContent; return /Bank 8 · Groove/.test(t) && /Bounce/.test(t) && /Drop on the one/.test(t) && /Shift\\+Enter/.test(t) })()`))
   // Bank 7 morphed to the Water droplet on the way; start Bank 8 from the lab defaults (sphere, Spectrum).

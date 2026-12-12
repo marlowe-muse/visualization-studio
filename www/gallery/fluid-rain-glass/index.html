@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rain on Glass · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Rain on Glass — Eco original, 2026-12-10, MIT.
+   A window pane at night seen through a macro lens focused on the glass. The water is one height field h(x, y)
+   on a grid, moved by a thin-film / shallow-water solver, not by scripted drops:
+   - pressure p = -gamma * laplacian(h) + W'(h): surface tension (curvature) rounds every bead and snaps touching
+     beads together; W is a wetting energy (partial wetting), so a film thinner than h* is unstable, pulls back
+     from dry glass with a finite contact angle and breaks up into droplets by itself (that is the trail beading);
+   - face velocities (staggered grid) are driven by -grad p and gravity along the pane, carried by the flow
+     (mass-weighted semi-Lagrangian), with viscous drag ~ nu / h^2, so mobility rises steeply with thickness:
+     thin films hardly move, thick drops run fast, a bigger drop is a faster drop;
+   - contact-line pinning: where wet meets dry glass the contact line has dry (Coulomb) friction, applied to its
+     velocity as a vector, with a strength that varies smoothly over the glass plus round specks of dirt. A bead
+     whose weight cannot beat it does not creep at all; a heavy one lets go, slides as a round-headed teardrop,
+     eats the beads in its way and leaves a thin film that beads up into a chain of tiny droplets;
+   - the wettability varies in patches too (the contact angle 0.7x to 1.3x), so neighbouring beads sit flatter or rounder;
+   - h is carried by upwind fluxes (volume is conserved, never negative); rain adds caps of varied size, thin
+     residue evaporates, water leaves at the bottom edge. A gust tilts gravity.
+   A fog field (0..1) is wiped by water and by the finger and grows back over about a minute, so tracks show history.
+   Drawing: normals from h, Snell refraction at the water surface (n = 1.333; the steep rim bends the view down to the dark
+   street or reflects the dark room, which gives the dark rims) into a wide, sharp, procedural night scene, so every drop holds a small upside-down city; the 24
+   brightest lamps are drawn exactly inside each bead as tiny coloured points (fading toward the rim, where one pixel
+   sees a wide strip of the city); the same lights drawn as big aperture discs (bokeh) are the out-of-focus view
+   through the bare glass; fog mostly blurs that view and adds only a faint milky lift. Frost grows in from the frame.
+   Only strongly curved water focuses a sharp image (flat runs show the street as blurred as the bare pane); both
+   views carry the same light energy; a caustic crescent sits inside each bead's rim on the side away from the lamp.
+   ?music=0 silences the response to music (?music=0.5 halves it); ?sim=key:value overrides any constant below;
+   ?fog=0.6 (or rain, size, stick, blur, bright) sets a slider for one visit; ?view=h|scene|img|rf are debugging views.
+   Pads: A lighter rain · S heavier rain · D F gust left / right · G wipe the pane · H J K L scenes (city night,
+   passing traffic, neon, grey dawn) · ; lightning · Q freeze / thaw · W cloudburst · E one fat drop · R knock on
+   the glass (beads let go) · T breathe on the glass · Y new lights.
+   Touch: a finger wipes a sharp clear stripe through the fog, takes most of the water with it and pushes the rest
+   aside. Bass makes the rain heavier, an onset adds a few drops. */
+const info = { try: 'Real droplet physics on a window at night: beads merge, the heavy ones let go and run, and every drop holds a tiny upside-down city. A S lighter / heavier rain, D F gust, G wipe, H J K L scenes, ; lightning, Q freeze / thaw, W cloudburst, E fat drop, R knock, T breathe, Y new lights. Drag a finger to wipe a clear stripe through the fog.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+
+// ---------- constants (every one can be overridden: ?sim=key:value,key:value) ----------
+const SIM = {
+  res: 240,          // cells along the shorter side of the view
+  rate: 600,         // simulation steps per second
+  maxSteps: 12,
+  gamma: 0.045,      // surface tension (per step^2, cells)
+  hs: 0.7,           // thick water answers more slowly (inertia factor 1 / (1 + h / hs)): keeps capillary waves stable
+  theta: 0.3,        // equilibrium edge slope of a bead (h per cell)
+  hstar: 0.3,        // films thinner than this are unstable (wetting energy range)
+  wet: 0.3,          // how much the contact angle varies over the glass (0 = the same everywhere; 0.3 = edge slopes 0.7x to 1.3x)
+  g: 7e-4,           // gravity along the pane
+  kin: 0.92, u0: 0.05,   // water already moving behind a contact line unpins it: kinetic friction = (1 - kin) * static, above speed u0
+  tau: 0.026,        // contact-line dry friction (acceleration threshold)
+  speck: 0.9,        // sticky specks of dirt: the higher, the fewer
+  vf: 1,             // 1: contact-line friction acts on the velocity vector; 0: on each face component alone
+  nu: 1.5e-3,          // viscous drag = nu / h^2
+  lat: 0.4,          // sideways pull of the uneven glass on moving water, as a fraction of gravity
+  mu: 0.1,           // momentum mixing between neighbouring faces (damps the wobble)
+  cd: 0.0,           // quadratic drag
+  umax: 0.24,        // speed limit, cells per step (keeps the upwind flux positive)
+  hd0: 0.01, hd1: 0.06,   // below this a cell counts as dry glass
+  evapThin: 1.2e-5, evap: 4e-7,   // thin residue dries slowly, so a runner's track beads up into a chain that lasts
+  slope: 5.0,        // drawing: surface slope per unit of grad h (the edge of a bead then meets the glass at ~56 degrees,
+                     // past the 48.6-degree critical angle of water, so every bead gets its dark total-reflection ring)
+  dot: 1.5,          // drawing: how bright the lamps imaged inside each bead are
+  dotFoot: 1.2e-3,   // drawing: lamps fade where one pixel of a bead sees more of the city than this (scene units squared)
+  soft: .2,          // drawing: how much of the blurred street a sharply focusing bead still lets through
+  veil: .35,         // drawing: how milky the fog is (the light it scatters back), against how much it only blurs
+  ring: 1,           // drawing: how much of the dim room and the lit pane the total-reflection rim shows (0 = black)
+  fogSec: 50,        // seconds for the fog to come back
+  rain: 30, mist: 80, bigEvery: 5.5, seedDrops: 900
+}
+for (const kv of (FluidKit.query.get('sim') || '').split(',')) { const [k, v] = kv.split(':'); if (k in SIM && isFinite(+v)) SIM[k] = +v }
+const MX = 0.02, MB = 0.045, MT = 0.04     // simulated margin outside the picture: sides, bottom (drain), top (runs enter)
+const NL = 96, TS = 1.25                     // lights; half-size of the sharp scene in tan(angle)
+const LEVELS = [0.15, 0.45, 1, 1.9, 3.4]
+
+// ---------- harness ----------
+let level = 2, gust = 0, gustDir = 0, wipeT = -1, flashT = -1, frozen = false, frost = 0, knock = 0, breath = 0, sceneIx = 0, seed = 7, beatDrops = 0
+const queue = []
+const kit = VizKit.create({ slug: 'fluid-rain-glass', title: 'Rain on Glass', info,
+  onHit(i, v) {
+    if (i === 0) level = Math.max(0, level - 1)
+    else if (i === 1) level = Math.min(LEVELS.length - 1, level + 1)
+    else if (i === 2 || i === 3) { gustDir = i === 2 ? -1 : 1; gust = 3.2 }
+    else if (i === 4) wipeT = 0
+    else if (i >= 5 && i <= 8) setScene(i - 5)
+    else if (i === 9) flashT = 0
+    else if (i === 10) frozen = !frozen
+    else if (i === 11) for (let k = 0; k < 70; k++) queue.push(randDrop(0.25 + 0.75 * Math.random()))
+    else if (i === 12) queue.push(fatDrop())
+    else if (i === 13) knock = 0.7
+    else if (i === 14) breath = 1
+    else { seed = (Math.random() * 1e6) | 0; setScene(sceneIx) }
+  },
+  onBeat() {} })
+const pRain = kit.param({ id: 'rain', label: 'Rain', min: 0, max: 3, step: 0.05, value: 1 })
+const pSize = kit.param({ id: 'size', label: 'Drop size', min: 0.6, max: 1.6, step: 0.05, value: 1 })
+const pStick = kit.param({ id: 'stick', label: 'How sticky the glass is', min: 0.3, max: 2.5, step: 0.05, value: 1 })
+const pFog = kit.param({ id: 'fog', label: 'Fog on the pane', min: 0, max: 1, step: 0.02, value: 0.3 })
+const pBlur = kit.param({ id: 'blur', label: 'Background blur', min: 0.4, max: 2, step: 0.05, value: 1 })
+const pBright = kit.param({ id: 'bright', label: 'Brightness', min: 0.4, max: 2.5, step: 0.05, value: 1 })
+for (const p of [pRain, pSize, pStick, pFog, pBlur, pBright]) { const q = FluidKit.query.get(p.id); if (q != null && q !== '' && isFinite(+q)) p.value = +q }   // ?fog=0.6 etc. sets a slider for one visit
+
+const canvas = document.getElementById('c'), F = FluidKit.create(canvas), G = FluidKit.glsl
+const VIEW = FluidKit.query.get('view') || '', TEST = +(FluidKit.query.get('test') || 0), STOP = +(FluidKit.query.get('stop') || 0)
+const CROP = (FluidKit.query.get('crop') || '').split(',').map(Number)   // debugging: x0,y0,w,h of the simulated pane to look at
+const MUSIC = Math.max(0, +(FluidKit.query.get('music') || 1) || 0)      // ?music=0: the rain ignores the music entirely (0.5 = half as lively)
+
+// ---------- the night scene: lights ----------
+const PAL = { sodium: [1, 0.5, 0.13], warm: [1, 0.8, 0.55], cool: [0.7, 0.85, 1], red: [1, 0.09, 0.05], green: [0.12, 1, 0.42], blue: [0.14, 0.4, 1], mag: [1, 0.1, 0.7], cyan: [0.08, 0.9, 1], amber: [1, 0.66, 0.08], pink: [1, 0.28, 0.5], violet: [0.55, 0.22, 1], white: [1, 0.95, 0.88] }
+const SCENES = [
+  { name: 'city night', pal: [['sodium', 5], ['warm', 3], ['cool', 1.6], ['red', 1], ['green', 0.6], ['blue', 0.7], ['mag', 0.5], ['amber', 0.6]], nWin: 34, nWide: 30, bars: 0, cars: 3, carV: [0.03, 0.07],
+    zen: [0.022, 0.016, 0.014], hor: [0.042, 0.028, 0.019], gnd: [0.008, 0.007, 0.008], win: [0.5, 0.36, 0.16], key: [[-0.52, 0.44, 'sodium', 26], [0.66, 0.28, 'cool', 9]], gain: 1, expo: 1 },   // low rain cloud lit orange by the city
+  { name: 'passing traffic', pal: [['sodium', 3], ['warm', 2], ['red', 1.2], ['cool', 1], ['amber', 1], ['green', 0.5]], nWin: 15, nWide: 24, bars: 0, cars: 8, carV: [0.1, 0.3],
+    zen: [0.022, 0.016, 0.014], hor: [0.05, 0.036, 0.026], gnd: [0.012, 0.011, 0.012], win: [0.4, 0.3, 0.14], key: [[-0.6, 0.38, 'warm', 20], [0.5, 0.42, 'sodium', 14]], gain: 1, expo: 1 },
+  { name: 'neon', pal: [['mag', 3], ['cyan', 3], ['blue', 2], ['pink', 2], ['green', 1.2], ['violet', 2], ['amber', 1], ['red', 1]], nWin: 34, nWide: 30, bars: 0.4, cars: 2, carV: [0.03, 0.07],
+    zen: [0.012, 0.004, 0.022], hor: [0.06, 0.014, 0.07], gnd: [0.012, 0.006, 0.016], win: [0.2, 0.5, 0.6], key: [[-0.5, 0.4, 'mag', 22], [0.62, 0.3, 'cyan', 16]], gain: 1.15, expo: 1 },
+  { name: 'grey dawn', pal: [['warm', 3], ['sodium', 2], ['cool', 1], ['red', 0.5]], nWin: 12, nWide: 14, bars: 0, cars: 2, carV: [0.03, 0.08],
+    zen: [0.42, 0.5, 0.62], hor: [0.8, 0.74, 0.66], gnd: [0.05, 0.055, 0.062], win: [0.5, 0.4, 0.2], key: [[-0.45, 0.5, 'white', 5], [0.7, 0.3, 'warm', 4]], gain: 0.55, expo: 0.72 }
+]
+const HORIZON = -0.03
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 } }
+const lp = new Float32Array(NL * 4), lc = new Float32Array(NL * 4), tp = new Float32Array(NL * 4), tc = new Float32Array(NL * 4), tw = new Float32Array(NL * 2), outC = new Float32Array(NL * 4)
+const cars = []
+const sky = { zen: [0, 0, 0], hor: [0, 0, 0], gnd: [0, 0, 0], win: [0, 0, 0], haze: [0, 0, 0], expo: 1 }, skyT = { zen: [0, 0, 0], hor: [0, 0, 0], gnd: [0, 0, 0], win: [0, 0, 0], haze: [0, 0, 0], expo: 1 }
+const keyP = new Float32Array(8), keyC = new Float32Array(6)
+const ND = 24, dotP = new Float32Array(ND * 4), dotC = new Float32Array(ND * 3)
+let nStatic = 0, firstScene = true, tall = false, sceneTall = false
+function setScene(ix) {
+  sceneIx = ix; sceneTall = tall
+  const sc = SCENES[ix], R = mulberry(seed * 131 + ix * 977 + 5), tot = sc.pal.reduce((s, p) => s + p[1], 0)
+  const pick = () => { let r = R() * tot; for (const p of sc.pal) { r -= p[1]; if (r <= 0) return PAL[p[0]] } return PAL.warm }
+  const gauss = () => (R() + R() + R() + R() - 2) * 1.2
+  let n = 0
+  const put = (x, y, mult, el, col, I, kind) => { if (n >= NL - 16) return; tp.set([x, y, mult, el], n * 4); tc.set([col[0] * I, col[1] * I, col[2] * I, kind], n * 4); tw[n * 2] = R() * 6.28; tw[n * 2 + 1] = 0.6 + R() * 2.4; n++ }
+  sc.key.forEach((k, i) => { put(k[0], k[1], 1.3, 0, PAL[k[2]], k[3], 1); keyP.set([k[0], k[1], 0.011, 1], i * 4); const c = PAL[k[2]]; keyC.set([c[0] * k[3] * 3.5, c[1] * k[3] * 3.5, c[2] * k[3] * 3.5], i * 3) })
+  const hz = [0, 0, 0], refl = []
+  for (let i = 0; i < sc.nWin; i++) {       // lights behind the picture (they are the discs)
+    const x = (R() * 2 - 1) * (tall ? 0.27 : 0.44), y = Math.max(-0.42, Math.min(0.42, HORIZON + 0.045 + gauss() * (tall ? 0.2 : 0.105))), col = pick(), I = Math.exp(-1.05 + 1.95 * R()) * sc.gain
+    const bar = R() < sc.bars ? 0.02 + 0.05 * R() : 0
+    put(x, y, 0.72 + 0.62 * R(), bar, col, I, 0); for (let c = 0; c < 3; c++) hz[c] += col[c] * I
+    if (y > HORIZON + 0.02 && I > 0.7 && refl.length < 12) refl.push([x, y, col, I])
+  }
+  for (let i = 0; i < sc.nWide; i++) {      // lights outside the picture: only the drops see them
+    const side = R() < 0.5 ? -1 : 1, x = side * (0.4 + R() * 0.85), y = HORIZON + 0.02 + Math.abs(gauss()) * 0.16 + (R() < 0.2 ? R() * 0.5 : 0), col = pick()
+    put(x, y, 1, R() < sc.bars ? 0.03 + 0.05 * R() : 0, col, Math.exp(-1.3 + 1.9 * R()) * sc.gain, 0)
+  }
+  for (const r of refl) put(r[0] + (R() - 0.5) * 0.01, HORIZON - (r[1] - HORIZON) * 0.55 - 0.025 - R() * 0.03, 1.15, 0, r[2], r[3] * 0.2, 2)   // streaks on the wet road
+  for (let i = n; i < NL - 16; i++) { tc[i * 4] = tc[i * 4 + 1] = tc[i * 4 + 2] = 0; tp[i * 4 + 2] = tp[i * 4 + 2] || 1 }
+  nStatic = NL - 16
+  cars.length = 0
+  for (let i = 0; i < 8; i++) { const c = { on: i < sc.cars, i }; respawn(c, sc, R, true); cars.push(c) }
+  for (let c = 0; c < 3; c++) { skyT.zen[c] = sc.zen[c]; skyT.hor[c] = sc.hor[c]; skyT.gnd[c] = sc.gnd[c]; skyT.win[c] = sc.win[c]; skyT.haze[c] = hz[c] / Math.max(1, sc.nWin) * 0.05 + sc.hor[c] * 0.35 + sc.zen[c] * 0.1 }
+  skyT.expo = sc.expo
+  if (firstScene) { firstScene = false; lp.set(tp); lc.set(tc); for (const k of ['zen', 'hor', 'gnd', 'win', 'haze']) for (let c = 0; c < 3; c++) sky[k][c] = skyT[k][c]; sky.expo = skyT.expo }
+}
+function respawn(c, sc, R, anywhere) {
+  c.dir = R() < 0.5 ? -1 : 1; c.tail = c.dir < 0     // tail lights go one way, head lights the other
+  c.near = R(); c.y = HORIZON - 0.03 - 0.07 * c.near; c.v = (sc.carV[0] + (sc.carV[1] - sc.carV[0]) * R()) * (0.7 + 0.6 * c.near)
+  c.x = anywhere ? (R() * 2 - 1) * 1.3 : -c.dir * (1.35 + R() * 0.8); c.sep = 0.022 + 0.03 * c.near; c.mult = 1.05 + 0.5 * c.near
+}
+function updateLights(t, dt) {
+  const sc = SCENES[sceneIx], e = Math.min(1, dt * 2.2)
+  for (let i = 0; i < nStatic * 4; i++) { lp[i] += (tp[i] - lp[i]) * e; lc[i] = (i & 3) === 3 ? tc[i] : lc[i] + (tc[i] - lc[i]) * e }
+  for (const k of ['zen', 'hor', 'gnd', 'win', 'haze']) for (let c = 0; c < 3; c++) sky[k][c] += (skyT[k][c] - sky[k][c]) * e
+  sky.expo += (skyT.expo - sky.expo) * e
+  cars.forEach((c, k) => {
+    c.x += c.dir * c.v * dt
+    if (Math.abs(c.x) > 1.4 && c.x * c.dir > 0) { c.on = k < sc.cars; respawn(c, sc, Math.random, false) }
+    const col = c.tail ? [1, 0.07, 0.04] : [1, 0.93, 0.8], I = c.on ? (c.tail ? 1.5 : 3.6) * (0.75 + 0.5 * c.near) * sc.gain : 0
+    for (let s = 0; s < 2; s++) { const i = nStatic + k * 2 + s; lp.set([c.x + (s - 0.5) * c.sep, c.y, c.mult, 0], i * 4); lc.set([col[0] * I, col[1] * I, col[2] * I, 0], i * 4) }
+  })
+  for (let i = 0; i < NL; i++) {             // a little shimmer: rain in the air between the lens and each light
+    const f = i < nStatic ? 1 + 0.07 * Math.sin(t * tw[i * 2 + 1] + tw[i * 2]) + 0.04 * Math.sin(t * 7.3 * tw[i * 2 + 1] + i) : 1
+    outC[i * 4] = lc[i * 4] * f; outC[i * 4 + 1] = lc[i * 4 + 1] * f; outC[i * 4 + 2] = lc[i * 4 + 2] * f; outC[i * 4 + 3] = lc[i * 4 + 3]
+  }
+  // the brightest point lights are drawn exactly in each bead (see P.final) instead of through the sharp texture,
+  // whose texels are far bigger than a lamp's image in a drop: mark them so P.sharp leaves them out
+  const ord = []
+  for (let i = 0; i < NL; i++) if (outC[i * 4 + 3] < 0.5) { const L = outC[i * 4] * 0.3 + outC[i * 4 + 1] * 0.55 + outC[i * 4 + 2] * 0.15; if (L > 0.02) ord.push([L, i]) }
+  ord.sort((a, b) => b[0] - a[0]); dotP.fill(0); dotC.fill(0)
+  for (let k = 0; k < Math.min(ND, ord.length); k++) {
+    const i = ord[k][1]
+    dotP.set([lp[i * 4], lp[i * 4 + 1], 0.0125 * (0.7 + 0.4 * lp[i * 4 + 2]), lp[i * 4 + 3]], k * 4)
+    dotC.set([outC[i * 4], outC[i * 4 + 1], outC[i * 4 + 2]], k * 3); outC[i * 4 + 3] = 3
+  }
+}
+
+// ---------- shaders ----------
+const FETCH = '\n#define F(dx,dy) texelFetch(uS, clamp(P + ivec2(dx,dy), ivec2(0), M), 0)\n'
+const SEG = 'uniform vec4 uFa; uniform vec3 uFp;\nfloat seg(vec2 p){ vec2 a = uFa.xy, ab = uFa.zw - a; float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0., 1.); vec2 d = p - a - ab * t; return exp(-dot(d, d) / (uFp.x * uFp.x)); }\n'
+const LIGHTS = `#define NL ${NL}
+uniform vec4 uLp[NL], uLc[NL]; uniform int uN; uniform float uHorY, uFlash, uSeed; uniform vec3 uZen, uHor, uGnd, uWin;
+`
+let P = null
+function programs() {
+  P = {}
+  // velocities: pressure from h (surface tension + wetting energy), gravity, transport, viscous drag, contact-line friction
+  P.vel = F.program(`uniform sampler2D uS, uHet; uniform vec2 uG, uFv;
+uniform float uGamma, uWs, uWet, uVf, uHstar, uNu, uTau, uMu, uUmax, uCd, uMobile, uHd0, uHd1, uHs, uKin, uU0, uLat, uGust;
+${FETCH}${SEG}
+float Wp(float h, float w){ float f = 1. + uWet * (2. * w - 1.); return uWs * f * f * max(0., 1. - h / uHstar); }   // w: how well this spot of glass wets (0..1)
+float adv(vec2 d, float q[9], float m[9]){
+  int ix = d.x < 0. ? -1 : 1, iy = d.y < 0. ? -3 : 3; vec2 w = min(abs(d), 1.);
+  float w00 = (1. - w.x) * (1. - w.y) * (m[4] + 1e-6), w10 = w.x * (1. - w.y) * (m[4 + ix] + 1e-6), w01 = (1. - w.x) * w.y * (m[4 + iy] + 1e-6), w11 = w.x * w.y * (m[4 + ix + iy] + 1e-6);
+  return (w00 * q[4] + w10 * q[4 + ix] + w01 * q[4 + iy] + w11 * q[4 + ix + iy]) / (w00 + w10 + w01 + w11); }
+float drive(float u, float acc, float ub, float sm, float mc, float hf){
+  u += uMu * (ub - u) * min(1., sm / (4. * mc + 1e-6));
+  u += acc / (1. + hf / uHs);
+  return u / (1. + uNu / (hf * hf + 1e-4) + uCd * abs(u)); }
+float grip(float ub, float hmin, float het, float fm){ return uTau * het * (1. - smoothstep(uHd0, uHd1, hmin)) * (1. - fm) * (1. - uKin * smoothstep(0., uU0, abs(ub))); }
+// dry friction acts on the velocity of the contact line as a vector (its other component is the mean of the four
+// faces around): a line that is moving down also slides sideways freely, so no axis-aligned edges get frozen in
+float slide(float u, float other, float T, float hf){ float s = length(vec2(u, other)); u *= max(s - T, 0.) / max(s, 1e-7); return hf < 1e-5 ? 0. : clamp(u, -uUmax, uUmax) * uMobile; }
+void main(){
+  ivec2 P = ivec2(gl_FragCoord.xy), M = textureSize(uS, 0) - 1;
+  vec4 a00 = F(-1,-1), a10 = F(0,-1), a20 = F(1,-1), a30 = F(2,-1);
+  vec4 a01 = F(-1,0),  a11 = F(0,0),  a21 = F(1,0),  a31 = F(2,0);
+  vec4 a02 = F(-1,1),  a12 = F(0,1),  a22 = F(1,1),  a32 = F(2,1);
+  vec4 a03 = F(-1,2),  a13 = F(0,2),  a23 = F(1,2);
+  float hC = a11.x, hR = a21.x, hT = a12.x;
+  float lC = (4. * (a01.x + a21.x + a10.x + a12.x) + (a00.x + a20.x + a02.x + a22.x) - 20. * hC) / 6.;
+  float lR = (4. * (a11.x + a31.x + a20.x + a22.x) + (a10.x + a30.x + a12.x + a32.x) - 20. * hR) / 6.;
+  float lT = (4. * (a02.x + a22.x + a11.x + a13.x) + (a01.x + a21.x + a03.x + a23.x) - 20. * hT) / 6.;
+  vec2 pos = gl_FragCoord.xy;
+  float fC = seg(pos), fR = seg(pos + vec2(1., 0.)), fT = seg(pos + vec2(0., 1.));
+  float wC = texelFetch(uHet, P, 0).w, wR = texelFetch(uHet, min(P + ivec2(1, 0), M), 0).w, wT = texelFetch(uHet, min(P + ivec2(0, 1), M), 0).w;
+  float pC = -uGamma * lC + Wp(hC, wC) + uFp.y * fC, pR = -uGamma * lR + Wp(hR, wR) + uFp.y * fR, pT = -uGamma * lT + Wp(hT, wT) + uFp.y * fT;
+  float qu[9] = float[9](a00.y, a10.y, a20.y, a01.y, a11.y, a21.y, a02.y, a12.y, a22.y);
+  float mu[9] = float[9](max(a00.x, a10.x), max(a10.x, a20.x), max(a20.x, a30.x), max(a01.x, a11.x), max(a11.x, a21.x), max(a21.x, a31.x), max(a02.x, a12.x), max(a12.x, a22.x), max(a22.x, a32.x));
+  float qv[9] = float[9](a00.z, a10.z, a20.z, a01.z, a11.z, a21.z, a02.z, a12.z, a22.z);
+  float mv[9] = float[9](max(a00.x, a01.x), max(a10.x, a11.x), max(a20.x, a21.x), max(a01.x, a02.x), max(a11.x, a12.x), max(a21.x, a22.x), max(a02.x, a03.x), max(a12.x, a13.x), max(a22.x, a23.x));
+  vec3 hx = texelFetch(uHet, P, 0).xyz; vec2 het = hx.xy * 2.;
+  // uneven wettability pulls moving water a little to one side or the other, and so does a gust: running water slants, pinned beads stay
+  float lat = ((hx.z - .5) * 2. * uLat + uGust) * min(1., abs(a11.z) / uU0);
+  vec2 U = vec2(a11.y, .25 * (a11.z + a21.z + a10.z + a20.z)), V = vec2(.25 * (a11.y + a01.y + a12.y + a02.y), a11.z);
+  float u = adv(-U, qu, mu), v = adv(-V, qv, mv);
+  float su = mu[3] + mu[5] + mu[1] + mu[7], ub = (mu[3] * qu[3] + mu[5] * qu[5] + mu[1] * qu[1] + mu[7] * qu[7]) / (su + 1e-6);
+  float sv = mv[3] + mv[5] + mv[1] + mv[7], vb = (mv[3] * qv[3] + mv[5] * qv[5] + mv[1] * qv[1] + mv[7] * qv[7]) / (sv + 1e-6);
+  // a contact line moves with the water right behind it (kinematic condition): a wet|dry face takes the velocity of its wet neighbours
+  vec4 nu4 = vec4(min(a01.x, a11.x), min(a21.x, a31.x), min(a10.x, a20.x), min(a12.x, a22.x)), nv4 = vec4(min(a01.x, a02.x), min(a21.x, a22.x), min(a10.x, a11.x), min(a12.x, a13.x));
+  float nus = nu4.x + nu4.y + nu4.z + nu4.w, nvs = nv4.x + nv4.y + nv4.z + nv4.w;
+  float uI = dot(nu4, vec4(qu[3], qu[5], qu[1], qu[7])) / (nus + 1e-6), vI = dot(nv4, vec4(qv[3], qv[5], qv[1], qv[7])) / (nvs + 1e-6);
+  u = mix(u, uI, (1. - smoothstep(uHd0, uHd1, min(hC, hR))) * min(1., nus * 10.));
+  v = mix(v, vI, (1. - smoothstep(uHd0, uHd1, min(hC, hT))) * min(1., nvs * 10.));
+  float fmu = .5 * (fC + fR), fmv = .5 * (fC + fT);
+  u = drive(u, -(pR - pC) + uG.x + lat, ub, su, mu[4], max(hC, hR));
+  v = drive(v, -(pT - pC) + uG.y, vb, sv, mv[4], max(hC, hT));
+  float Tu = grip(ub, min(hC, hR), het.x, fmu), Tv = grip(vb, min(hC, hT), het.y, fmv);
+  float uo = U.y * uVf, vo = V.x * uVf;
+  u = slide(u, uo, Tu, max(hC, hR)); v = slide(v, vo, Tv, max(hC, hT));
+  u = mix(u, uFv.x, uFp.z * fmu) ; v = mix(v, uFv.y, uFp.z * fmv);
+  if (P.x >= M.x) u = 0.; if (P.y >= M.y) v = 0.;
+  o = vec4(hC, u, v, a11.w);
+}`)
+  // heights: upwind fluxes through the four faces (conservative), rain, evaporation, the drain, and the fog field
+  P.height = F.program(`uniform sampler2D uS; uniform vec4 uDrop[8]; uniform int uN;
+uniform float uEvapThin, uEvap, uFogUp, uBreath, uSeed; uniform vec4 uWipe;
+${FETCH}${SEG}${G.hash}
+void main(){
+  ivec2 P = ivec2(gl_FragCoord.xy), M = textureSize(uS, 0) - 1;
+  vec4 c = F(0,0), l = F(-1,0), r = F(1,0), b = F(0,-1), t = F(0,1);
+  float FR = c.y * (c.y > 0. ? c.x : r.x);
+  float FL = P.x > 0 ? l.y * (l.y > 0. ? l.x : c.x) : 0.;
+  float FT = c.z * (c.z > 0. ? c.x : t.x);
+  float FB = P.y > 0 ? b.z * (b.z > 0. ? b.x : c.x) : 0.;
+  float h = max(c.x - (FR - FL + FT - FB), 0.);
+  vec2 pos = gl_FragCoord.xy;
+  for (int i = 0; i < 8; i++) { if (i >= uN) break; vec4 d = uDrop[i]; vec2 q = (pos - d.xy) / d.z; h += d.w * max(0., 1. - dot(q, q)); }
+  h = max(h - uEvapThin * exp(-h * 12.) - uEvap, 0.);
+  if (P.y < 4) h *= .8;
+  // fog regrows by condensation (faster on some specks of the glass than on others, so a cleared track mists over
+  // patchily) and its edges soften as the vapour diffuses
+  float fog = c.w + uFogUp * (1.15 - c.w) * (.45 + 1.1 * hash12(floor(pos * .5) + 17.)) + .0008 * (l.w + r.w + b.w + t.w - 4. * c.w);
+  fog -= .1 * smoothstep(.06, .14, h);
+  fog = max(fog, uBreath * .96);
+  // a fingertip: inside its print the fog is wiped off with a sharp edge and most of the water is taken along
+  // (the velocity pass pushes the rest out to the sides, where it gathers into a line of beads)
+  float fs = seg(pos), fin = uFp.y * (1. - smoothstep(.6, .8, sqrt(-log(max(fs, 1e-8)))));
+  fog *= 1. - fin;
+  h *= 1. - .12 * fin;
+  float wd = (pos.x - uWipe.x - (pos.y - float(M.y) * .5) * uWipe.w) / uWipe.y;          // the squeegee: a slanted bar that takes the water with it
+  float wm = uWipe.z * exp(-wd * wd);
+  h *= 1. - wm * (.985 - .12 * hash12(vec2(floor(pos.y * .5), 3.)));
+  fog *= 1. - wm;
+  o = vec4(h, c.y, c.z, clamp(fog, 0., 1.));
+}`)
+  // how sticky each spot of the glass is: one field for both directions (a sticky spot holds a contact line whichever
+  // way it moves), smooth over a few cells, with round sticky specks of dirt a few cells across
+  P.het = F.program(`uniform float uSeed, uSpeck; ${G.hash}${G.noise}
+void main(){ vec2 p = gl_FragCoord.xy + uSeed; float a = fbm(p * .13);
+  float dirt = .8 + .5 * smoothstep(.36, .62, fbm(p * .035 + 5.));      // dirty and clean patches about as big as a running drop: they steer it
+  float s = smoothstep(uSpeck, uSpeck + .06, vnoise(p * .36 + 13.));
+  float k = clamp((.7 + .8 * a * a) * dirt + s, 0., 2.) * .5;
+  // and how well it wets: patches a few beads across where beads sit flatter or rounder (a different contact angle)
+  o = vec4(k, k, clamp(.5 + 1.7 * (fbm(p * .042 + 77.) - .5), 0., 1.), clamp(.5 + 1.6 * (fbm(p * .06 + 41.) - .5), 0., 1.)); }`)
+  // what the picture needs from the simulation: h, a smooth gradient (Sobel), fog
+  P.prep = F.program(`uniform sampler2D uS; ${FETCH}
+void main(){ ivec2 P = ivec2(gl_FragCoord.xy), M = textureSize(uS, 0) - 1;
+  float a00 = F(-1,-1).x, a10 = F(0,-1).x, a20 = F(1,-1).x, a01 = F(-1,0).x, a21 = F(1,0).x, a02 = F(-1,1).x, a12 = F(0,1).x, a22 = F(1,1).x; vec4 c = F(0,0);
+  o = vec4(c.x, ((a20 + 2. * a21 + a22) - (a00 + 2. * a01 + a02)) / 8., ((a02 + 2. * a12 + a22) - (a00 + 2. * a10 + a20)) / 8., c.w); }`)
+  P.stat = F.program(`uniform sampler2D uS;
+void main(){ vec2 res = vec2(textureSize(uS, 0)), b0 = floor(gl_FragCoord.xy) / 32.; float m = 0., wet = 0., mx = 0., mov = 0.;
+  for (int j = 0; j < 10; j++) for (int i = 0; i < 10; i++) { vec4 s = texelFetch(uS, ivec2((b0 + (vec2(i, j) + .5) / 320.) * res), 0); m += s.x; wet += step(.05, s.x); mx = max(mx, s.x); mov += s.x * step(.04, length(s.yz)); }
+  o = vec4(m / 100., wet / 100., mx, mov / 100.); }`)
+  // the scene the drops see: wide angle, sharp. Sky glow, a skyline with lit windows, the wet road, every light as a small point
+  P.sharp = F.program(`${LIGHTS}${G.hash}${G.noise}
+float skyline(float x){ float a = .05 + .24 * hash11(floor(x * 9.) + uSeed) * (.35 + .65 * hash11(floor(x * 2.7) + 7. + uSeed)); float b = .03 + .13 * hash11(floor(x * 23. + .5) * 1.7 + uSeed); return max(a, b); }
+void main(){
+  vec2 s = (vUv * 2. - 1.) * ${TS.toFixed(2)}; float y = s.y - uHorY;
+  vec3 sky = (uZen + (uHor - uZen) * exp(-max(y, 0.) * 4.5)) * (.8 + .4 * fbm(s * 2.2 + uSeed)) + uFlash * vec3(.6, .7, 1.) * 1.1 * (.3 + .7 * fbm(s * 2.5 + uSeed * 1.3));
+  float bh = skyline(s.x); vec3 col;
+  if (y > bh) col = sky;
+  else if (y > 0.) { vec2 wg = vec2(s.x * 120., y * 85.); vec2 wi = floor(wg), wf = fract(wg); float lit = step(.88, hash12(wi + uSeed)) * step(.3, wf.x) * step(.35, wf.y); col = uGnd * .5 + uWin * lit * (.3 + hash12(wi * 1.7)) + uFlash * vec3(.05, .06, .08); }
+  else col = uGnd * (1. + 1.5 * smoothstep(-.5, 0., y)) + mix(uHor, uZen, .3) * .25 * exp(y * 9.) + uFlash * vec3(.1, .12, .16) * exp(y * 4.);
+  for (int i = 0; i < NL; i++) { if (i >= uN) break;
+    vec4 lp = uLp[i], lc = uLc[i]; if (lc.a > 2.5) continue;     // drawn exactly in P.final
+    vec2 d = s - lp.xy; d.x = sign(d.x) * max(abs(d.x) - lp.w, 0.);
+    float sg = .0125 * (.7 + .4 * lp.z);
+    if (lc.a < .5 && dot(d, d) > 350. * sg * sg) continue;
+    if (lc.a > 1.5) { d.y /= 5.; float r2 = dot(d, d); col += lc.rgb * .6 * exp(-r2 / (2. * sg * sg)) * (.6 + .4 * sin(s.y * 260. + float(i))); }
+    else if (lc.a > .5) { float r2 = dot(d, d); col += lc.rgb * (.001 * exp(-r2 / .03) + .014 * exp(-r2 / .0025)); }
+    // a point light carries the same energy here as its out-of-focus disc does in the bokeh pass (disc area x disc
+    // brightness = pi (.036 z)^2 x .38 / z^2 = .0015): focused, it is tiny and very bright, not brighter overall
+    else { float r2 = dot(d, d); col += lc.rgb * (1.45 * exp(-r2 / (2. * sg * sg)) + .004 * exp(-r2 / (50. * sg * sg))); }
+  }
+  o = vec4(col, 1.);
+}`)
+  // the same lights far out of focus: every point becomes an aperture disc (bokeh)
+  P.bokeh = F.program(`${LIGHTS}${G.hash}${G.noise}
+uniform vec2 uExt; uniform float uR;
+void main(){
+  vec2 s = (vUv * 2. - 1.) * uExt; float y = s.y - uHorY, fl = length(uExt);
+  vec3 sky = mix(uHor, uZen, smoothstep(0., .8, y));
+  float sk = smoothstep(-.05, .1, y - .03);
+  vec3 col = mix(uGnd * 1.4 + uHor * .12, sky, sk) + uFlash * vec3(.6, .7, 1.) * (.008 + .4 * sk * (.4 + .6 * vnoise(s * 4. + uSeed)));
+  for (int i = 0; i < NL; i++) { if (i >= uN) break;
+    vec4 lp = uLp[i], lc = uLc[i]; vec2 d = s - lp.xy; float R = uR * lp.z;
+    d.x = sign(d.x) * max(abs(d.x) - lp.w, 0.);
+    if (abs(d.x) > R * 1.12 || abs(d.y) > R * 1.12) continue;
+    float r = length(d) / R; if (r > 1.12) continue;
+    float disc = (1. - smoothstep(.93, 1.05, r)) * (.86 + .34 * smoothstep(.5, .97, r));
+    disc *= 1. - smoothstep(1.22, 1.36, length(d / R + lp.xy * (.75 / fl)));            // cat's-eye clipping toward the corners
+    disc *= .93 + .14 * vnoise(d / R * 3.5 + float(i) * 7.1);
+    col += lc.rgb * disc * (.38 / (lp.z * lp.z)) / (1. + 1.27 * lp.w / R);
+  }
+  o = vec4(col, 1.);
+}`)
+  P.down = F.program(`uniform sampler2D uSrc; uniform vec2 uTx;
+void main(){ vec3 c = vec3(0.); for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) c += texture(uSrc, vUv + (vec2(i, j) - 1.5) * uTx).rgb; o = vec4(c / 16., 1.); }`)
+  P.blur = F.program(`uniform sampler2D uSrc; uniform vec2 uDir;
+void main(){ vec3 c = texture(uSrc, vUv).rgb * .227; c += (texture(uSrc, vUv + uDir * 1.385).rgb + texture(uSrc, vUv - uDir * 1.385).rgb) * .316; c += (texture(uSrc, vUv + uDir * 3.231).rgb + texture(uSrc, vUv - uDir * 3.231).rgb) * .0703; o = vec4(c, 1.); }`)
+  // the photograph
+  P.final = F.program(`uniform sampler2D uPrep, uBokeh, uBlur, uSharp;
+uniform vec2 uSimRes, uExt; uniform vec4 uView; uniform float uK, uFog, uTime, uFrost, uExpo, uFlash, uDebug;
+uniform vec4 uKeyP[2]; uniform vec3 uKeyC[2]; uniform vec3 uHaze;
+uniform vec4 uDotP[${ND}]; uniform vec3 uDotC[${ND}]; uniform float uDotGain, uDotFoot, uRing, uSoft, uVeil;
+${G.hash}${G.noise}${G.bicubic}${G.tonemap}
+vec3 scene(vec2 sc){ return texture(uSharp, sc / ${(2 * TS).toFixed(2)} + .5, -1.).rgb; }
+// frost: six-armed ice ferns growing out of scattered nuclei. x = how bright the crystal is here, y = how much of the glass is iced over
+vec2 frost(vec2 p, float grow){
+  vec2 ip = floor(p), fp = fract(p); float best = 0., cov = 0.;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(i, j), d = g + hash22(ip + g) - fp; float r = length(d), id = hash12(ip + g + 7.3);
+    float R = grow * (1.2 + .8 * id), a = atan(d.y, d.x) + id * 6.283 + .5 * (vnoise(p * 2.5 + id * 5.) - .5), c3 = abs(cos(3. * a));
+    float arm = pow(c3, 16.) + .55 * pow(abs(cos(6. * a + 2.5 * vnoise(p * 4.))), 5.) * vnoise(p * 16. + id * 3.) + .5 * pow(abs(cos(12. * a - r * 9.)), 12.) * c3;
+    float inside = smoothstep(R, R - .14 - .1 * vnoise(p * 9.), r);
+    best = max(best, arm * inside * (1.15 - .5 * r / max(R, .01))); cov = max(cov, inside);
+  }
+  return vec2(best, cov); }
+void main(){
+  vec2 suv = uView.xy + vUv * uView.zw;
+  vec4 q = texBicubic(uPrep, suv, uSimRes);
+  float h = max(q.x, 0.); vec2 g = q.yz * uK; float fog = clamp(q.w, 0., 1.);
+  if (uDebug > 1.5 && uDebug < 2.5) { o = vec4(toSrgb(aces(scene((vUv * 2. - 1.) * ${TS.toFixed(2)}) * uExpo * 1.25)), 1.); return; }   // debugging: the sharp scene the beads see
+  if (uDebug > .5 && uDebug < 1.5) { o = vec4(sqrt(h) * .7, length(q.yz) * 2., fog * .25, 1.); return; }
+  vec2 s0 = (vUv * 2. - 1.) * uExt; float sl = length(g);
+  // the bare (or fogged) pane: the out-of-focus view
+  vec2 buv = vUv - g * .01;
+  vec3 bg = texture(uBokeh, buv).rgb, bl = texture(uBlur, buv).rgb;
+  float gr = hash12(gl_FragCoord.xy);
+  float fa = fog * uFog * (.8 + .2 * vnoise(suv * uSimRes * .045));
+  vec3 veil = (uHaze * .6 + bl * .8) * (1. + .4 * uFlash);          // fog is lit by whatever shines through it
+  veil = mix(veil, vec3(dot(veil, vec3(.3, .55, .15))), .3);
+  // condensation mostly scatters forward: it blurs the street rather than tinting it, and only a little of the
+  // light it scatters comes back as a milky lift, so the dark between the lights stays dark
+  vec3 pane = mix(bg, bl, min(1., fa * 1.8)) * (1. - .15 * fa) + veil * uVeil * fa * (.85 + .3 * (gr - .5));
+  float fr = 0.;
+  if (uFrost > 0.) { vec2 fc = frost(suv * uSimRes * .04, uFrost * 1.25);
+    // ice grows inward from the frame and the corners first (the coldest glass), with a feathered, uneven front;
+    // the middle of the pane stays clear
+    vec2 eu = min(vUv, 1. - vUv) * vec2(uExt.x / uExt.y, 1.); float ed = min(eu.x, eu.y) * 1.6 + length(eu) * .5;
+    float front = uFrost * .62 - ed - .22 * (fbm(suv * uSimRes * .018 + 3.) - .5);
+    fr = fc.y * smoothstep(0., .07, front);
+    // ice is a translucent scatterer: the lights behind it become soft glows, the fern arms scatter a little more
+    // than the plain ice between them, and a few facets glint
+    vec3 ice = (bl + veil * .6) * (.7 + .65 * fc.x) + (bl + veil) * 1.6 * step(.997, hash12(floor(gl_FragCoord.xy * .8))) * fc.x;
+    pane = mix(pane, ice, fr * .85); }
+  // a bead: refraction at the curved water surface (the ray leaves water for air)
+  vec3 N = normalize(vec3(-g, 1.));
+  vec3 Tr = refract(vec3(0., 0., 1.), -N, 1.333);
+  float ok = step(.5, dot(Tr, Tr)), ci = N.z, ct = max(dot(Tr, N), 0.);
+  float rs = (1.333 * ci - ct) / (1.333 * ci + ct), rp = (1.333 * ct - ci) / (1.333 * ct + ci);
+  float Rf = mix(1., clamp(.5 * (rs * rs + rp * rp), 0., 1.), ok);
+  vec2 df = Tr.xy / max(Tr.z, .25) * ok, sc = s0 + df;
+  vec3 img = vec3(scene(s0 + df * .98).r, scene(sc).g, scene(s0 + df * 1.02).b);
+  // antialias the streetlight glint by the pixel footprint, but not without limit: at a steep rim the footprint
+  // spans half the sky and an unlimited spread smeared the lamp into a gold ring round every bead
+  vec2 fw = fwidth(sc); float px2 = min(dot(fw, fw) * .35, .0004);
+  for (int k = 0; k < 2; k++) { vec2 d = sc - uKeyP[k].xy; float s2 = uKeyP[k].z * uKeyP[k].z, e2 = s2 + px2; img += uKeyC[k] * exp(-dot(d, d) / (2. * e2)) * s2 / e2; }
+  // the city's brightest lights, each imaged by the bead as a tiny upside-down point: a lamp is far smaller than
+  // its texel in the sharp texture, so draw it here as a point widened to the pixel's footprint on the scene.
+  // A real lamp is thousands of times brighter than the sky around it, so where the bead images the city small
+  // and sharp (its middle) the point is a bright pixel; toward the rim, where one pixel sees a wide strip of
+  // the city, it fades faster than its footprint grows (that is also where the camera sees the room instead).
+  // Red and blue land a little apart (water disperses), so the brightest points get faint coloured edges
+  if (ok > .5 && h + sl > .02) {
+    float fp2 = dot(fw, fw) * .3 + 1e-7, e2 = 2.5e-5 + fp2, inv = -.5 / e2, a = min(1., uDotFoot / e2);
+    for (int k = 0; k < ${ND}; k++) {
+      vec4 L = uDotP[k]; vec3 C = uDotC[k] * uDotGain * a * a;
+      if (C.r + C.g + C.b < 1e-5) break;
+      vec2 dr = s0 + df * .985 - L.xy, dg = sc - L.xy, db = s0 + df * 1.015 - L.xy;
+      dr.x = sign(dr.x) * max(abs(dr.x) - L.w, 0.); dg.x = sign(dg.x) * max(abs(dg.x) - L.w, 0.); db.x = sign(db.x) * max(abs(db.x) - L.w, 0.);
+      img += C * vec3(exp(dot(dr, dr) * inv), exp(dot(dg, dg) * inv), exp(dot(db, db) * inv));
+    }
+  }
+  vec2 tuv = vUv + df / (2. * uExt);
+  vec2 te = smoothstep(vec2(0.), vec2(.08), tuv) * smoothstep(vec2(0.), vec2(.08), 1. - tuv);
+  vec3 soft = texture(uBokeh, abs(mod(tuv + 1., 2.) - 1.)).rgb * mix(.4, 1., te.x * te.y);   // past the edge of the picture the city goes on: mirror it, dimmer
+  // focus: only strongly curved water is a strong enough lens to put a sharp little image of the city on the glass,
+  // where the camera is focused. Its power is how fast the bend changes from pixel to pixel; flat-topped runs and
+  // thin films have almost none, so through them the street stays as out of focus as through the bare pane
+  float power = length(fwidth(df)) / length(fwidth(s0));
+  img = mix(soft, img + uSoft * soft, smoothstep(.5, 2.5, power));
+  // where the ray is reflected (fresnel, total internal reflection at the steep rim) the drop shows the dark room
+  // behind the camera: that is the dark ring every bead has at night
+  if (uDebug > 2.5) { o = vec4(uDebug > 3.5 ? vec3(Rf, power / 50., sl) : toSrgb(aces(img * uExpo * 1.25)), 1.); return; }
+  vec3 bead = img * (1. - Rf) + (uHaze * .05 + bl * .03 + uRing * (uHaze * .2 + bl * .09 + bg * .12)) * Rf;
+  // caustic: each bead focuses the streetlights onto the glass just inside its rim on the side away from the lamp,
+  // where the slightly dirty glass scatters some of it toward us: a bright crescent opposite the glint
+  vec2 gd = g / max(sl, 1e-4); float band = smoothstep(.3, .65, sl) * (1. - smoothstep(.85, 1.15, sl));
+  for (int k = 0; k < 2; k++) { float w = max(dot(gd, normalize(uKeyP[k].xy)), 0.); bead += uKeyC[k] * .0025 * band * w * w * w * w; }
+  bead = mix(bead, (bl + veil) * 1.25 + .02, .85 * fr);    // a frozen bead is a matte white dome
+  float lens = smoothstep(.03, .2, h + .3 * sl);
+  vec3 col = mix(pane, bead, lens);
+  vec2 vc = vUv - .5; col *= 1. - .55 * dot(vc, vc);
+  col = aces(col * uExpo * 1.25);
+  col = toSrgb(col); col = mix(vec3(dot(col, vec3(.3, .55, .15))), col, 1.14); col += (gr - .5) * .012;
+  o = vec4(dither(col, gl_FragCoord.xy), 1.);
+}`)
+}
+
+// ---------- simulation state ----------
+let S = null, prep = null, het = null, statT = null, sharp = null, bokeh = null, blurA = null, blurB = null, W = 0, H = 0, simAsp = 0, simT = 0, nextBig = 2.5, stepCount = 0
+const stats = { mass: 0, wet: 0, hmax: 0, moving: 0, steps: 0, W: 0, H: 0, queue: 0 }
+window.__rain = stats; window.__rainSim = SIM
+const dropU = new Float32Array(32)
+function randDrop(u) {
+  u = u == null ? Math.random() : u
+  const R = (1.25 + 5.2 * Math.pow(u, 2.8)) * pSize.value
+  return [Math.random() * W, Math.random() * H, R, 0.5 * SIM.theta * R * (0.85 + 0.5 * Math.random())]
+}
+function mistDrop() { const R = 0.6 + 0.6 * Math.random(); return [Math.random() * W, Math.random() * H, R, 0.5 * SIM.theta * R * (1 + 0.6 * Math.random())] }
+function fatDrop() { const R = (7.2 + 2.6 * Math.random()) * Math.sqrt(pSize.value); return [(0.06 + 0.88 * Math.random()) * W, (0.72 + 0.26 * Math.random()) * H, R, 0.5 * SIM.theta * R * 1.25] }
+function poisson(l) { if (l <= 0) return 0; if (l > 30) return Math.round(l + Math.sqrt(l) * (Math.random() + Math.random() + Math.random() - 1.5) * 2); const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *= Math.random() } while (p > L); return k - 1 }
+const finger = { on: false, ax: 0, ay: 0, bx: 0, by: 0, vx: 0, vy: 0, press: 0, drag: 0 }
+const fingerR = () => Math.max(6, 0.05 * Math.min(W, H))   // a fingertip is a big thing at this macro scale
+function uniV(gx) {
+  const th = SIM.theta, S0 = 0.5 * SIM.gamma * th * th
+  return { uS: S, uHet: het, uG: [gx * 0.2, -SIM.g], uGust: gx, uFv: [finger.vx, finger.vy], uFa: [finger.ax, finger.ay, finger.bx, finger.by], uFp: [fingerR(), finger.press, finger.drag],
+    uGamma: SIM.gamma, uWs: 2 * S0 / SIM.hstar, uWet: SIM.wet, uVf: SIM.vf, uHstar: SIM.hstar, uNu: SIM.nu, uTau: SIM.tau * pStick.value * (knock > 0 ? 0.12 : 1), uMu: SIM.mu, uUmax: SIM.umax, uCd: SIM.cd, uMobile: 1 - frost, uHd0: SIM.hd0, uHd1: SIM.hd1, uHs: SIM.hs, uKin: SIM.kin, uU0: SIM.u0, uLat: SIM.lat * SIM.g }
+}
+function step(gx, nDrops, wipe, breathNow) {
+  F.draw(P.vel, uniV(gx), S.write); S.swap()
+  F.draw(P.height, { uS: S, uDrop: dropU, uN: nDrops, uEvapThin: SIM.evapThin, uEvap: SIM.evap, uFogUp: frost > 0.5 ? 0 : 1 / (SIM.fogSec * SIM.rate), uBreath: breathNow, uSeed: seed % 100, uWipe: wipe,
+    uFa: [finger.ax, finger.ay, finger.bx, finger.by], uFp: [fingerR(), finger.on ? 1 : 0, 0] }, S.write); S.swap()
+  stepCount++
+}
+function loadDrops() { const n = Math.min(8, queue.length); for (let i = 0; i < n; i++) dropU.set(queue[i], i * 4); queue.splice(0, n); return n }
+const NOWIPE = [-1e4, 1, 0, 0]
+function makeSim() {
+  const asp = canvas.width / canvas.height
+  let w, h; if (asp >= 1) { h = SIM.res; w = Math.min(Math.round(h * asp), 900) } else { w = SIM.res; h = Math.min(Math.round(w / asp), 900) }
+  W = Math.round(w / (1 - 2 * MX)); H = Math.round(h / (1 - MB - MT)); simAsp = asp
+  for (const t of [S, prep, het]) F.dispose(t)
+  const fmt = F.float32 ? 'rgba32f' : 'rgba16f'
+  S = F.double(W, H, { format: fmt, filter: 'nearest' }); prep = F.target(W, H, { format: 'rgba16f' }); het = F.target(W, H, { format: 'rgba8', filter: 'nearest' })
+  if (!statT) statT = F.target(32, 32, { format: fmt, filter: 'nearest' })
+  F.draw(P.het, { uSeed: seed % 97, uSpeck: SIM.speck }, het)
+  F.clear(S.read, 0, 0, 0, 1); F.clear(S.write, 0, 0, 0, 1)
+  queue.length = 0
+  const n0 = TEST ? 0 : Math.round(SIM.seedDrops * W * H / 320000)
+  for (let i = 0; i < n0; i++) queue.push(randDrop(Math.pow(Math.random(), 0.8)))
+  if (TEST === 1) for (let i = 0; i < 10; i++) { const R = 3 + i * 1.1; queue.push([(0.07 + 0.095 * i) * W, 0.8 * H, R, 0.5 * SIM.theta * R * 1.2]) }
+  if (TEST === 2) { for (let i = 0; i < 260; i++) queue.push(randDrop(Math.pow(Math.random(), 0.7))); for (let i = 0; i < 5; i++) { const R = 8 + i; queue.push([(0.15 + 0.17 * i) * W, 0.85 * H, R, 0.5 * SIM.theta * R * 1.25]) } }
+  while (queue.length) step(0, loadDrops(), NOWIPE, 0)
+  stats.W = W; stats.H = H
+}
+function readStats() {
+  F.draw(P.stat, { uS: S }, statT)
+  let d; try { d = F.read(statT) } catch (_) { return }
+  let m = 0, wet = 0, mx = 0, mov = 0
+  for (let i = 0; i < d.length; i += 4) { m += d[i]; wet += d[i + 1]; if (d[i + 2] > mx) mx = d[i + 2]; mov += d[i + 3] }
+  stats.mass = +(m / 1024).toFixed(4); stats.wet = +(wet / 1024).toFixed(3); stats.hmax = +mx.toFixed(2); stats.moving = +(mov / 1024).toFixed(4); stats.steps = stepCount; stats.queue = queue.length
+}
+function targets() {
+  for (const t of [bokeh, blurA, blurB]) F.dispose(t)
+  const bw = Math.min(640, Math.max(160, Math.round(canvas.width / 2))), bh = Math.max(90, Math.round(bw * canvas.height / canvas.width))
+  bokeh = F.target(bw, bh, { format: 'rgba16f' }); blurA = F.target(bw / 4, bh / 4, { format: 'rgba16f' }); blurB = F.target(bw / 4, bh / 4, { format: 'rgba16f' })
+  if (!sharp) { sharp = F.target(384, 384, { format: 'rgba16f' }); const gl = F.gl; gl.bindTexture(gl.TEXTURE_2D, sharp.tex); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR) }
+}
+
+if (F) {
+  programs(); setScene(0)
+  const ptr = F.pointers(), steps = FluidKit.stepper(SIM.rate, SIM.maxSteps)
+  let warmLeft = FluidKit.warm, frame = 0, rainMul = 1, gx = 0, flash = 0, lastStat = -999, nextFlash = 50 + Math.random() * 60
+  kit.loop(a => {
+    const resized = F.fit(1.5)
+    tall = canvas.height > canvas.width * 1.15; if (tall !== sceneTall) setScene(sceneIx)
+    if (resized || !bokeh) targets()
+    if (!S || Math.abs(canvas.width / canvas.height / simAsp - 1) > 0.04) makeSim()
+    F.tick()
+    const dt = Math.min(a.dt, 0.1)
+    // ---- weather ----
+    rainMul += ((1 + 1.3 * a.bass * MUSIC) - rainMul) * Math.min(1, dt * 3)
+    if (MUSIC > 0 && a.onset && beatDrops < 3) { beatDrops += 2; queue.push(randDrop(0.3 + 0.6 * Math.random()), randDrop(0.2 + 0.5 * Math.random())) }
+    beatDrops = Math.max(0, beatDrops - dt * 6)
+    gust = Math.max(0, gust - dt); knock = Math.max(0, knock - dt)
+    const gustAmt = gust > 0 ? Math.sin(Math.PI * Math.min(1, gust / 3.2)) : 0
+    gx += (gustDir * gustAmt * SIM.g * 1.6 - gx) * Math.min(1, dt * 4)
+    frost += ((frozen ? 1 : 0) - frost) * Math.min(1, dt * 0.7); if (frost < 0.002) frost = 0
+    if (flashT >= 0) { flashT += dt; const t = flashT, pu = (c, w, k) => k * Math.exp(-((t - c) / w) * ((t - c) / w)); flash = pu(0.02, 0.03, 1) + pu(0.11, 0.025, 0.55) + pu(0.19, 0.04, 0.9) + pu(0.36, 0.05, 0.3) + 0.12 * Math.exp(-t * 4); if (t > 1.6) { flashT = -1; flash = 0 } }
+    // ---- simulation ----
+    let n = steps(dt)
+    if (warmLeft > 0) { const k = Math.min(warmLeft, 80); warmLeft -= k; n = k }
+    if (STOP && stepCount + n > STOP) n = Math.max(0, STOP - stepCount)
+    const sdt = n / SIM.rate, area = W * H / 320000, rate = LEVELS[level] * pRain.value * rainMul * (1 + 2 * gustAmt)
+    simT += sdt
+    if ((!frozen || frost < 0.6) && !TEST) {
+      for (let k = poisson(SIM.rain * rate * area * sdt); k > 0; k--) queue.push(randDrop())
+      for (let k = poisson(SIM.mist * rate * area * sdt); k > 0; k--) queue.push(mistDrop())
+      if (simT > nextBig) { nextBig = simT + SIM.bigEvery * (0.5 + Math.random()) / Math.max(0.35, Math.sqrt(rate)); if (rate > 0.02) queue.push(fatDrop()) }
+    }
+    if (queue.length > 400) queue.length = 400
+    if (simT > nextFlash && sceneIx !== 3) { nextFlash = simT + 60 + Math.random() * 90; if (flashT < 0) flashT = 0 }
+    // the finger: a capsule from where it was to where it is, in cells
+    finger.on = false; finger.press = 0; finger.drag = 0
+    for (const p of ptr.update()) if (p.down && n > 0) {
+      const bx = (MX + p.x * (1 - 2 * MX)) * W, by = (MB + p.y * (1 - MB - MT)) * H, ax = bx - p.dx * (1 - 2 * MX) * W, ay = by - p.dy * (1 - MB - MT) * H
+      const lim = v => Math.max(-SIM.umax, Math.min(SIM.umax, v))
+      finger.on = true; finger.ax = ax; finger.ay = ay; finger.bx = bx; finger.by = by; finger.vx = lim((bx - ax) / n); finger.vy = lim((by - ay) / n); finger.press = 0.6; finger.drag = 0.35; stats.touch = (stats.touch || 0) + 1; stats.last = [bx | 0, by | 0, +finger.vx.toFixed(3), +finger.vy.toFixed(3)]
+    }
+    let wipe = NOWIPE
+    if (wipeT >= 0) { wipeT += sdt; const x = (-0.15 + 1.3 * wipeT / 1.1) * W; wipe = [x, Math.max(4, W * 0.012), 0.5, 0.12]; if (wipeT > 1.1) wipeT = -1 }
+    for (let i = 0; i < n; i++) { step(gx, queue.length ? loadDrops() : 0, wipe, breath); breath = 0; if (wipe !== NOWIPE) wipe = [wipe[0] + 1.3 * W / 1.1 / SIM.rate, wipe[1], wipe[2], wipe[3]] }
+    if (stepCount - lastStat >= 240) { lastStat = stepCount; readStats() }
+    frame++
+    // ---- picture ----
+    updateLights(a.t, dt)
+    const asp = canvas.width / canvas.height, ext = asp >= 1 ? [0.16 * asp, 0.16] : [0.16, 0.16 / asp]
+    const LU = { uLp: lp, uLc: outC, uN: NL, uHorY: HORIZON, uFlash: flash, uSeed: seed % 89, uZen: sky.zen, uHor: sky.hor, uGnd: sky.gnd, uWin: sky.win }
+    F.draw(P.prep, { uS: S }, prep)
+    if (frame % 2 === 1 || flash > 0) { F.draw(P.sharp, LU, sharp); const gl = F.gl; gl.bindTexture(gl.TEXTURE_2D, sharp.tex); gl.generateMipmap(gl.TEXTURE_2D) }   // it changes slowly: every other frame
+    F.draw(P.bokeh, { ...LU, uExt: ext, uR: 0.036 * pBlur.value }, bokeh)
+    F.draw(P.down, { uSrc: bokeh, uTx: bokeh.texel }, blurA)
+    F.draw(P.blur, { uSrc: blurA, uDir: [blurA.texel[0], 0] }, blurB); F.draw(P.blur, { uSrc: blurB, uDir: [0, blurA.texel[1]] }, blurA)
+    F.draw(P.blur, { uSrc: blurA, uDir: [2 * blurA.texel[0], 0] }, blurB); F.draw(P.blur, { uSrc: blurB, uDir: [0, 2 * blurA.texel[1]] }, blurA)
+    F.draw(P.final, { uPrep: prep, uBokeh: bokeh, uBlur: blurA, uSharp: sharp, uSimRes: [W, H], uExt: ext, uView: CROP.length === 4 ? CROP : [MX, MB, 1 - 2 * MX, 1 - MB - MT], uK: SIM.slope, uFog: pFog.value, uTime: a.t, uFrost: frost,
+      uExpo: pBright.value * sky.expo, uFlash: flash, uDebug: VIEW === 'h' ? 1 : VIEW === 'scene' ? 2 : VIEW === 'img' ? 3 : VIEW === 'rf' ? 4 : 0, uKeyP: keyP, uKeyC: keyC, uHaze: sky.haze,
+      uDotP: dotP, uDotC: dotC, uDotGain: SIM.dot, uDotFoot: SIM.dotFoot, uRing: SIM.ring, uSoft: SIM.soft, uVeil: SIM.veil }, null)
+  })
+}
+</script></body></html>

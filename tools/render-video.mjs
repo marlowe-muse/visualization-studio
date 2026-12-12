@@ -134,14 +134,14 @@ async function main() {
     const setup = { particles, ferroPreset: track.ferroPreset, state: track.state }
     await ev(`(() => { const s = ${JSON.stringify(setup)}, A = VizApp, v = JSON.parse(JSON.stringify(A.state)); for (const k of Object.keys(v.motions)) v.motions[k].on = false; v.look.hueDrift = 0; v.particles = s.particles; A.applyState(v); A.toggleLegend(false)
       if (s.ferroPreset) { A.setFerro(true, 'load'); A.setFerroPreset(s.ferroPreset, 'load') }
-      const set = A.render ? A.render.set : (k, v) => { if (k === 'fsim.on') A.setFerroSim(!!v, 'load'); else if (k === 'fsim.count') A.setFsimCount(+v); else if (k === 'ferro.on') A.setFerro(!!v, 'load'); else if (k === 'ferro.preset') A.setFerroPreset(v, 'load'); else if (k.startsWith('ferro.') && ['trigger','source','backlit'].includes(k.slice(6))) A.setFerroOption(k.slice(6), v); else A.setParam(k, +v) }
+      const set = A.render ? A.render.set : (k, v) => { if (k === 'fsim.on') A.setFerroSim(!!v, 'load'); else if (k === 'fsim.engine') A.setFsimEngine(v, 'load'); else if (k === 'fsim.quality') A.setFsimQuality(v, 'load'); else if (k === 'fsim.count') A.setFsimCount(+v); else if (k === 'ferro.on') A.setFerro(!!v, 'load'); else if (k === 'ferro.preset') A.setFerroPreset(v, 'load'); else if (k.startsWith('ferro.') && ['trigger','source','backlit'].includes(k.slice(6))) A.setFerroOption(k.slice(6), v); else A.setParam(k, +v) }
       for (const [k, val] of Object.entries(s.state || {})) set(k, val); return true })()`)
     if (measure) {
       // Live mode: the real frame rate on this machine (and the point count drawn).
       await sleep(3000)
       const fpsNow = await ev('new Promise(r => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 5000) requestAnimationFrame(f); else r(n * 1000 / (performance.now() - t0)) }; requestAnimationFrame(f) })')
       const info = await ev('({ particles: VizApp.state.particles, ferro: VizApp.ferroInfo(), w: innerWidth, h: innerHeight })')
-      console.log(JSON.stringify({ measure: 'live frame rate', gpu: gpu ? 'd3d11 (the PC GPU)' : 'swiftshader (CPU)', fps: +fpsNow.toFixed(1), particles: info.particles, size: info.w + 'x' + info.h, ferro: info.ferro.on, preset: info.ferro.preset, fsim: info.ferro.fsim ? { particles: info.ferro.fsim.particles, drawn: info.ferro.fsim.drawn, substeps: info.ferro.fsim.substeps, floatState: info.ferro.fsim.floatState } : null }))
+      console.log(JSON.stringify({ measure: 'live frame rate', gpu: gpu ? 'd3d11 (the PC GPU)' : 'swiftshader (CPU)', fps: +fpsNow.toFixed(1), particles: info.particles, size: info.w + 'x' + info.h, ferro: info.ferro.on, preset: info.ferro.preset, fsim: info.ferro.fsim ? { engine: info.ferro.fsim.engine, particles: info.ferro.fsim.particles, drawn: info.ferro.fsim.drawn, substeps: info.ferro.fsim.substeps, floatState: info.ferro.fsim.floatState } : null }))
       return
     }
     // Audio: a file (from --audio-start) or the test signal (a kick at the lab BPM), decoded on this machine.

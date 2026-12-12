@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Liquid Globs 3D · Visualizer Lab</title>
+<style>
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {background:#101116; color:#fcfcff; margin:0; height:100vh;height:100dvh; display:flex; flex-direction:column; font:14px/1.45 "Segoe UI", sans-serif}
+iframe {width:100%;flex:1;min-height:0;border:0}
+footer, nav, section {display:flex;align-items:center;gap:10px}
+footer {justify-content:space-between;padding:16px 2.6vw;border-top:1px solid #ffffff14}
+h1 {margin:0;font-size:17px;letter-spacing:-.03em;font-weight:600}
+p {margin:0;color:#afb2bd;font-size:13px}
+section {gap:16px}
+nav {gap:6px;flex-wrap:wrap;justify-content:center}
+[data-mode=throw] {background:#c5b5ff;color:#150d29;border:1px solid #d4c9ff;font-weight:600}
+[data-mode=throw]:hover {background:#ded6ff}
+button {font:inherit;color:#e3e4eb;border-radius:8px;border:1px solid #383b45;background:#1c1d23;padding:9px 16px;cursor:pointer}
+button[aria-pressed=true] {color:#0f1219;background:#e7edf8;border-color:#fff}
+button:hover {border-color:#b7bbc4}
+button:focus-visible {outline:2px solid #ac99fc;outline-offset:2px}
+.mark {height:28px;width:28px;background:radial-gradient(ellipse at 28% 23%,#fff 0%,#c1e6ff 9%,#a889f7 25%,#5c36a1 52%,#261131 71%,#eea6fa 89%);border-radius:55% 45% 50% 44%}
+@media(max-width:1000px){footer{flex-direction:column;padding:12px}section{gap:10px}h1{font-size:15px}.mark{width:20px;height:20px}button{font-size:13px;padding:9px 11px}}
+@media(max-width:435px){button{padding:8px 7px;font-size:12px}.mark{display:none}nav{gap:4px}p{font-size:12px}}
+main {padding:0 max(12px,2.6vw) max(12px,env(safe-area-inset-bottom));max-height:46dvh;overflow:auto}
+header {display:flex;gap:8px;align-items:center;margin:0 0 9px}
+select,header button {font:inherit;font-size:13px;background:#20212a;padding:8px 10px;border:1px solid #393b48;border-radius:8px;color:#edeef7}
+select {font-weight:600;color:#d6c8ff;min-width:116px}
+#hint {margin-left:auto;color:#b5b6c3;font-size:12px}
+#collapse {margin-left:auto}
+#grid {display:grid;grid-template-columns:repeat(8,1fr);gap:6px;user-select:none;-webkit-user-select:none}
+#grid button {padding:6px 3px;font-size:13px;line-height:1.1;min-height:46px;touch-action:none;background:linear-gradient(#272932,#202128);border-color:#383a47;text-wrap:balance;overflow-wrap:anywhere}
+#grid button:hover {border-color:#9a97ba}
+#grid button.down {background:#c5b5ff;color:#151125;border-color:#f1eaff;box-shadow:0 0 18px #876bff55}
+@media(max-width:800px){#grid{grid-template-columns:repeat(4,1fr);gap:5px}#grid button{font-size:12px;min-height:42px}#hint{display:none}main{padding:0 10px 10px}footer{padding:10px;gap:8px}select,header button{padding:6px 9px}}
+@media(max-height:550px) and (orientation:landscape){body{flex-direction:row}aside{width:min(46vw,420px);overflow:auto}iframe{min-width:0;height:100%}main{max-height:none}#grid{grid-template-columns:repeat(4,1fr)}footer{flex-direction:column;padding:8px}#hint{display:none}nav button{padding:6px;font-size:11px}#grid button{min-height:38px;font-size:11px}}
+#top {display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px max(12px,2.6vw);border-bottom:1px solid #ffffff14}
+#top section{gap:10px}
+#bank {font-weight:600;min-width:112px;color:#d8caff;background:#2a2539;border-color:#574a7a;min-height:38px}
+#top #more{font-size:12px;padding:8px}
+footer{justify-content:center;border:0;padding:10px}
+main header{display:none}
+@media(max-width:670px){#top p{display:none}#top{padding:7px 10px}#top section{gap:5px}#collapse{font-size:12px;padding:8px 7px}#bank{min-width:92px}#top h1{font-size:14px}}
+@media(max-width:510px){#top section{display:none}#top{justify-content:flex-start}}
+@media(max-height:550px) and (orientation:landscape){#top{position:absolute;top:0;right:0;width:min(46vw,420px);padding:5px 10px}#top section{display:none}aside{padding-top:50px}body{position:relative}}
+
+#top #polarity{min-width:76px;margin-left:auto;font-weight:600;min-height:38px}
+#top #collapse{margin-left:0}
+@media(max-width:380px),(max-height:550px) and (orientation:landscape){
+ #top{gap:4px;flex-wrap:wrap;padding:6px}
+ #top button,#top #more{padding:7px 5px;font-size:12px}
+ #top #polarity{min-width:56px}
+ #top #bank{min-width:76px}
+}
+</style>
+<link rel="stylesheet" href="bank-picker.css"><script src="ui/bank-picker.js"></script></head>
+<body><div id="top"><section><span class="mark"></span><h1>Liquid Globs 3D</h1><p>Drag to pull. Flick to throw.</p></section><button id="bank">Spikes</button><button hidden id="more"></button><button id="polarity" aria-label="Repel liquid on touch" aria-pressed="false" title="Tap to repel" disabled>Attract</button><button id="collapse" aria-controls="grid" aria-expanded="true">Hide pads</button></div>
+<iframe title="Visualizer Lab interactive Liquid Globs 3D" src="globs-play.html" allowfullscreen></iframe>
+<aside>
+<footer>
+
+<nav aria-label="Liquid controls">
+<button data-mode="throw">Throw</button>
+<button data-mode="light" aria-pressed="true">Backlit</button>
+<button data-mode="dark" aria-pressed="false">Chrome</button>
+<button data-mode="pulse">Pulse</button>
+<button data-mode="reset">Reset</button>
+<button data-mode="lab">Full lab</button>
+</nav>
+</footer>
+<main>
+<header>
+
+
+<span id="hint"></span>
+
+</header>
+<div id="grid" aria-label="Effect pads"></div>
+</main>
+</aside>
+<script>
+const screenFrame = document.querySelector('iframe')
+const picker = document.querySelector('#bank')
+const grid = document.querySelector('#grid')
+const more = document.querySelector('#more')
+const hint = document.querySelector('#hint')
+const held = new Map()
+let page = 0
+const app = () => screenFrame.contentWindow.VizApp
+function end(key) {
+  const note = held.get(key)
+  if (!note) return
+  held.delete(key)
+  app().release(note.id, 'demo:' + key)
+  if (![...held.values()].some(n => n.pad === note.pad)) note.pad.classList.remove('down')
+}
+function releasePads() { for (const key of held.keys()) end(key) }
+function renderBank() {
+  releasePads()
+  const bank = Number(picker.value), C = screenFrame.contentWindow.VizCore
+  const ids = C.bankOrder(bank)
+  app().setBank(bank, 'demo')
+  picker.textContent = C.bankName(bank)
+  picker.setAttribute('aria-label','Choose effect bank, current ' + C.bankName(bank))
+  more.hidden = ids.length <= 16
+  more.textContent = page ? '1 – 16' : '17 – 26'
+  grid.replaceChildren()
+  for (const id of ids.slice(page * 16, page * 16 + 16)) {
+    const e = C.isFerroBank(bank) ? C.fsimFxInfo(id) : C.effects.find(x => x.id === id)
+    const pad = document.createElement('button')
+    pad.textContent = e.short || e.name
+    pad.title = e.description
+    pad.dataset.id = id
+    const start = key => {
+      if (held.has(key)) return
+      if (app().fire(id, app().state.globalIntensity, 'demo:' + key, true)) {
+        held.set(key, {id,pad})
+        pad.classList.add('down')
+      }
+    }
+    pad.onpointerdown = event => {
+      event.preventDefault()
+      pad.setPointerCapture(event.pointerId)
+      start(event.pointerId)
+    }
+    pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = e => end(e.pointerId)
+    pad.onclick = e => {
+      if (e.detail || e.pointerType) return
+      if (app().fire(id, app().state.globalIntensity, 'demo:key', false)) {
+        pad.animate([{background:'#a88aff'},{}],280)
+      }
+    }
+    grid.append(pad)
+  }
+  hint.textContent = bank === 9 ? 'Hold a spot to pull' : 'Tap or hold • Mix pads'
+}
+picker.onchange = () => { page = 0; renderBank() }
+more.onclick = () => { page = 1 - page; renderBank() }
+document.querySelector('#collapse').onclick = e => {
+  releasePads()
+  grid.hidden = !grid.hidden
+  e.currentTarget.textContent = grid.hidden ? 'Show pads' : 'Hide pads'
+  e.currentTarget.setAttribute('aria-expanded',String(!grid.hidden))
+}
+window.addEventListener('blur',releasePads)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)releasePads()})
+screenFrame.onload = () => {
+  const C = screenFrame.contentWindow.VizCore
+  const polarity = document.querySelector('#polarity')
+  polarity.disabled = false
+  polarity.onclick = () => {
+    const repel = !app().repelTouches
+    app().setTouchRepel(repel)
+    polarity.textContent = repel ? 'Repel' : 'Attract'
+    polarity.title = repel ? 'Tap to attract' : 'Tap to repel'
+    polarity.setAttribute('aria-pressed', String(repel))
+    document.querySelector('#top p').textContent = repel ? 'Touch to push liquid away.' : 'Drag to pull. Flick to throw.'
+  }
+  VizBankPicker.create(picker, {
+    ids: C.allBankIds, name: C.bankName, current: () => Number(picker.value),
+    beforeOpen: releasePads,
+    select: id => { picker.value = id; picker.onchange() }
+  })
+  picker.value = '2'
+  renderBank()
+}
+document.querySelector('nav').onclick = e => {
+ const mode=e.target.dataset.mode
+ if(!mode) return
+ if(mode==='dark'||mode==='light') for(const button of document.querySelectorAll('nav button[aria-pressed]')) button.setAttribute('aria-pressed',String(button.dataset.mode===mode))
+ if(mode==='lab'||mode==='reset') releasePads()
+ if(mode==='lab'){document.querySelector('aside').hidden=true;document.querySelector('#top').hidden=true}
+ screenFrame.contentWindow.postMessage(mode,location.origin)
+ screenFrame.focus()
+}
+</script>
+</body>
+</html>

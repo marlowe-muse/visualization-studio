@@ -23,11 +23,12 @@
 <body>
   <div id="bar"><a href="./">▦ Gallery</a><button id="prev" title="Previous (←)">‹</button><span id="name"></span><button id="next" title="Next (→)">›</button>
     <select id="every" title="Change every N bars"><option value="0">hold</option><option value="4">4 bars</option><option value="8" selected>8 bars</option><option value="16">16 bars</option><option value="32">32 bars</option></select>
-    <select id="set" title="Which visualizers"><option value="all">all</option><option value="original">Eco originals</option><option value="import">imports</option><option value="classic">classics</option><option value="sellable">sellable</option><option value="nocam">no camera</option></select>
+    <select id="set" title="Which visualizers"><option value="all">all</option><option value="fav">★ favourites</option><option value="original">Eco originals</option><option value="import">imports</option><option value="classic">classics</option><option value="sellable">sellable</option><option value="nocam">no camera</option></select>
     <button id="shuffle" title="Shuffle">⤮</button><button id="fs" title="Full screen (F)">⛶</button></div>
   <div id="start"><div><h1>VJ Play</h1><p>Full-screen visualizers that change by themselves every few bars, on the room's sound. Keys: ← → skip · Space hold · F full screen · A–Y pads go to the visualizer.</p>
     <button class="main" data-src="mic">🎤 Play on the microphone</button><button data-src="demo">◉ Play on the demo beat</button></div></div>
   <script src="entries.js"></script>
+  <script src="prefs.js"></script>
   <script>
   /* Visualizer Lab · Gallery VJ Play (2026-11-05). Hosts gallery entries in iframes (?embed=1&src=mic|demo) and
      crossfades to the next one every N bars at the lab BPM, for dancing. Keys are forwarded to the visualizer. */
@@ -38,13 +39,15 @@
   const bpm = () => { try { const s = JSON.parse(localStorage.getItem('vizlab.current') || 'null'); const b = s && +s.metronome.bpm; if (b >= 40 && b <= 200) return b } catch (_) {} return 120 }
   const CAMERA = /camera|pose|body|hand|cam|slit-scan|aura|ghost|shadow|mirror-kaleido|edge-neon|pixel-crowd/
   function build() {
-    const set = $('set').value, all = window.GALLERY_ENTRIES || []
-    list = all.filter(e => set === 'all' || (set === 'sellable' ? e.sellable === 'yes' : set === 'nocam' ? !((e.tags || []).includes('camera') || CAMERA.test(e.slug)) : e.category === set))
+    const set = $('set').value, P = window.GalleryPrefs, arch = P ? P.archived() : new Set(), favs = P ? P.favs() : new Set()
+    const all = (window.GALLERY_ENTRIES || []).filter(e => !arch.has(e.slug))   // archived in the gallery = never played
+    list = all.filter(e => set === 'all' || (set === 'fav' ? favs.has(e.slug) : set === 'sellable' ? e.sellable === 'yes' : set === 'nocam' ? !((e.tags || []).includes('camera') || CAMERA.test(e.slug)) : e.category === set))
+    if (!list.length) list = all   // e.g. no favourites yet: play everything rather than nothing
     if (shuffle) for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]] }
     if (qs.get('start')) { const k = list.findIndex(e => e.slug === qs.get('start')); if (k >= 0) idx = k }
   }
   function show(i) {
-    if (!list.length) return
+    if (!list.length) { $('name').textContent = 'Everything is archived: restore some in the gallery'; return }
     idx = (i + list.length) % list.length; const e = list[idx]
     const f = document.createElement('iframe'); f.allow = 'autoplay; microphone; camera; fullscreen; midi'; f.style.opacity = '0'
     f.src = e.slug + '/?embed=1&src=' + src; document.body.append(f)
@@ -63,7 +66,7 @@
   function key(e) {
     if (e.target.closest && e.target.closest('select')) return
     if (e.code === 'ArrowRight') show(idx + 1); else if (e.code === 'ArrowLeft') show(idx - 1)
-    else if (e.code === 'Space') { hold = !hold; schedule(); $('name').textContent = (hold ? '⏸ ' : '') + list[idx].name } else if (e.code === 'KeyF' && !e.repeat && e.shiftKey) fs()
+    else if (e.code === 'Space') { if (!list.length) return; hold = !hold; schedule(); $('name').textContent = (hold ? '⏸ ' : '') + list[idx].name } else if (e.code === 'KeyF' && !e.repeat && e.shiftKey) fs()
     else if (cur) try { cur.contentWindow.dispatchEvent(new KeyboardEvent(e.type, { code: e.code, key: e.key, shiftKey: e.shiftKey, repeat: e.repeat })) } catch (_) {}
   }
   addEventListener('keydown', key)

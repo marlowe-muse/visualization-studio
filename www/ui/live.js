@@ -74,6 +74,7 @@
         if (op.path === 'ferro.trigger' || op.path === 'ferro.source' || op.path === 'ferro.backlit') { app.setFerroOption(op.path.slice(6), op.value); continue }
         if (op.path === 'ferro.fire') { if (op.value) app.ferroPulse(1); continue }
         if (op.path === 'fsim.on') { app.setFerroSim(!!op.value, 'eco'); continue }
+        if (op.path === 'fsim.engine') { app.setFsimEngine(op.value, 'eco'); continue }
         if (op.path === 'fsim.count') { app.setFsimCount(+op.value); continue }
         if (op.path === 'fsim.pulse2') { if (op.value) app.fsimPulse2(1); continue }
         if (op.path === 'fsim.shakeNow') { if (op.value) app.fsimShake(1); continue }

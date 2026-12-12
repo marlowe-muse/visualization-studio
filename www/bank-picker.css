@@ -1,0 +1,11 @@
+.bank-trigger::after {content:" ▾";font-size:11px}
+@media(max-width:560px){.hud .bank-trigger::after{content:attr(data-short) " ▾"}}
+#bank-choices[hidden]{display:none}
+#bank-choices{position:fixed;z-index:10001;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;box-sizing:border-box;width:min(328px,calc(100vw - 16px));padding:8px;background:#11131bf7;border:1px solid #ffffff29;box-shadow:0 14px 42px #0006;border-radius:14px;overflow:auto;color-scheme:dark}
+#bank-choices button{display:flex;align-items:center;gap:9px;padding:8px 10px;min-height:44px;border:1px solid #ffffff12;border-radius:8px;background:#21232e;color:#f6f5ff;cursor:pointer;font:500 14px/1.2 system-ui;text-align:left}
+#bank-choices span{font:12px monospace;color:#9a9daf}
+#bank-choices button[aria-pressed=true]{background:#38304e;border-color:#ac92fc;color:#f1edff}
+#bank-choices button[aria-pressed=true] span{color:#cdbaff}
+#bank-choices button:is(:hover,:focus-visible){border-color:#d6caff;outline:none}
+#polarity,.hud-status #globs-polarity{background:#102e2b;color:#9ff5dd;border-color:#34796b}
+#polarity[aria-pressed=true],.hud-status #globs-polarity[aria-pressed=true]{background:#48202b;color:#ffb8bb;border-color:#ba5c70}

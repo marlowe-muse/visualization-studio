@@ -70,7 +70,11 @@
     'fsim.fingerPull': [0, 4, .05, 'Ferro Sim: finger / pull-pad strength (× magnet strength; every finger pulls the same)'],
     'fsim.fingerReach': [.05, .5, .01, 'Ferro Sim: finger reach (Wh; how slowly a finger\'s pull fades with distance: bigger = a far finger pulls harder)'],
     'fsim.fingerCore': [.01, .2, .005, 'Ferro Sim: finger grip size (Wh; the pull fades to nothing right under the finger inside this, so the fluid gathers round it instead of being crushed to a point)'],
-    'fsim.rings': [0, 1, 1, 'Ferro Sim: show a ring at every pull point (fingers, pads), sized by how hard it pulls (1 = on)']
+    'fsim.rings': [0, 1, 1, 'Ferro Sim: show a ring at every pull point (fingers, pads), sized by how hard it pulls (1 = on)'],
+    // 2026-12-10 Liquid Globs 3D engine (core/ferro-globs.js, render/ferro-globs.js)
+    'fsim.lavaLamp': [0, 1.5, .05, 'Ferro Sim (Globs 3D): lava-lamp buoyancy (0 = heavy suspended ferrofluid, higher = warm rising & cool sinking globs)'],
+    'fsim.globBreakup': [0, 1, .02, 'Ferro Sim (Globs 3D): droplet breakup (low = stays one cohesive mass, high = readily necks & pinches into droplets)'],
+    'fsim.globGloss': [.2, 1.5, .05, 'Ferro Sim (Globs 3D): liquid 3D gloss & studio sheen']
   }
   Object.assign(C.params, P)
   const PARAM_KEYS = Object.keys(P).map(k => k.slice(5))
@@ -91,6 +95,8 @@
   //   motion instead of piling up more substeps (0.20.1 ran 8 a frame at 1.3 fps: a spiral).
   const QUALITY_IDS = ['auto', 'high', 'medium', 'low']
   const QUALITY_LEVELS = ['high', 'medium', 'low']
+  const ENGINES = [{ id: 'classic', name: 'Classic (GPU particle fluid)' }, { id: 'globs', name: 'Liquid Globs 3D (lava-lamp droplets & necks)' }]
+  const ENGINE_IDS = ENGINES.map(e => e.id)
   const QUALITY = {
     high: { name: 'High', budget: 2.4e6, count: 65536, rate: 960, display: 16, sub: 0 },
     medium: { name: 'Medium', budget: 1.1e6, count: 16384, rate: 240, display: 2, sub: 2 },
@@ -146,7 +152,8 @@
       swirl: 0, stir: 0, wave: 0, gravityAngle: 0, shake: 18, pushPull: 0, forceRadius: .25, xsph: .1, display: 4, ink: 1, rate: 360, pressureBlur: 0, nearK: 0, nearAt: 1.8,
       speed: SPEED_DEFAULT, padHold: .5, dots: 1, bankBefore: 0,
       fingerPull: 1, fingerReach: .15, fingerCore: .025, rings: 1, container: 'round', obstacles: 'pegs',   // v0.20.0 (build doc §0.20.0)
-      quality: 'auto'   // v0.21.0 (task-1329): Auto / High / Medium / Low (QUALITY below)
+      quality: 'auto',   // v0.21.0 (task-1329): Auto / High / Medium / Low (QUALITY below)
+      engine: 'classic', lavaLamp: .45, globBreakup: .55, globGloss: 1   // 2026-12-10: selectable Liquid Globs 3D engine
     }
   }
   function normalizeFsim(src) {
@@ -159,6 +166,7 @@
     if (CONTAINER_IDS.includes(src.container)) s.container = src.container
     if (OBSTACLE_IDS.includes(src.obstacles)) s.obstacles = src.obstacles
     if (QUALITY_IDS.includes(src.quality)) s.quality = src.quality
+    if (ENGINE_IDS.includes(src.engine)) s.engine = src.engine
     // numbers are clamped by presets.js's C.params loop
     return s
   }
@@ -464,7 +472,16 @@
       const fin = p => p.kind === 'touch' || p.kind === 'pad'
       const list = Array.from(this.pts.values()).filter(p => p.s > .004).sort((a, b) => b.s * b.gain * (fin(b) ? fp : 1) - a.s * a.gain * (fin(a) ? fp : 1)).slice(0, MAX_POINTS)
       list.forEach((p, k) => { const q = toSim(p.x, p.y, this.geo); out.set([q[0], q[1], p.sign * f.strength * p.gain * p.s * (fin(p) ? fp : 1), p.s], k * 4); if (kinds) kinds[k] = fin(p) ? L : 0 })
-      if (kinds) kinds.core = Number.isFinite(f.fingerCore) ? f.fingerCore : FINGER_CORE
+      if (kinds) {
+        kinds.core = Number.isFinite(f.fingerCore) ? f.fingerCore : FINGER_CORE
+        // The CPU Globs solver needs touch velocities in the same order as the
+        // sorted magnets. Keep the packed floats for Classic and pads unchanged.
+        if (f.engine === 'globs') {
+          const motion = kinds.motion || (kinds.motion = [])
+          motion.length = list.length
+          for (let k = 0; k < list.length; k++) motion[k] = list[k].held ? list[k].stroke : null
+        } else if (kinds.motion) kinds.motion.length = 0
+      }
       return out
     }
     // The lab-unit half sizes of the container (Round: 1, 1).
@@ -546,6 +563,23 @@
         if (p.path) { const q = p.path(this.time); p.x = q[0]; p.y = q[1] }
         if (p.kicks && p.kicks.length && this.time - p.kicks[p.kicks.length - 1].t > 3) p.kicks = null
         p.s = this._ptEnv(p, f)
+        if (f.engine === 'globs' && p.kind === 'touch' && dt > 0) {
+          // Track the individual finger, never the magnet slot (which changes
+          // when another finger becomes stronger). Speeds are window widths/s.
+          const [x, y] = toSim(p.x, p.y, this.geo)
+          const m = p.stroke || (p.stroke = { x, y, vx: 0, vy: 0 })
+          if (p.held) {
+            const a = 1 - Math.exp(-dt / .042)
+            m.vx += ((x - m.x) / dt - m.vx) * a
+            m.vy += ((y - m.y) / dt - m.vy) * a
+            m.x = x; m.y = y
+          } else {
+            // A flick opens the grip quickly. A tap or paused hand still
+            // releases with the musician's normal decay setting.
+            const flick = clamp((Math.hypot(m.vx, m.vy) - .32) / .5, 0, 1)
+            p.s *= Math.exp(-45 * flick * (this.time - p.rel))
+          }
+        }
         if (!p.held && this.time > Math.max(p.rel, p.t0 + p.minHold) && p.s < .004) this.pts.delete(id)
       }
       let b = 0; for (const s of this.spk) b += kickEnv(this.time - s.t, s.a, FX_TUNE.spikes.decay); this.spikeBurst = Math.min(1.5, b)
@@ -677,7 +711,8 @@
     fsimFingerKernel: fingerKernel, FSIM_CONTAINERS: CONTAINERS, FSIM_CONTAINER_IDS: CONTAINER_IDS, FSIM_OBSTACLES: OBSTACLES, FSIM_OBSTACLE_IDS: OBSTACLE_IDS, FSIM_MAX_OBS: MAX_OBS, FSIM_GEO_FLOATS: GEO_FLOATS,
     fsimGeometry: geometry, fsimSdf: sdf, fsimSdfGrad: sdfGrad, fsimPushFree: pushFree, fsimGeoPack: geoPack, fsimSeedPositions: seedPositions,
     fsimGrid, fsimExt: extOf, fsimFluidArea: fluidArea, FSIM_MAX_TALL: MAX_TALL,
-    FSIM_QUALITY: QUALITY, FSIM_QUALITY_IDS: QUALITY_IDS, FSIM_QUALITY_LEVELS: QUALITY_LEVELS, FSIM_QUALITY_CHOICES: QUALITY_CHOICES, FSIM_AUTO: AUTO, FsimQuality, fsimQualityCaps: qualityCaps, fsimCanvasScale: canvasScale, fsimSoftwareGpu: isSoftwareGpu }
+    FSIM_QUALITY: QUALITY, FSIM_QUALITY_IDS: QUALITY_IDS, FSIM_QUALITY_LEVELS: QUALITY_LEVELS, FSIM_QUALITY_CHOICES: QUALITY_CHOICES, FSIM_AUTO: AUTO, FsimQuality, fsimQualityCaps: qualityCaps, fsimCanvasScale: canvasScale, fsimSoftwareGpu: isSoftwareGpu,
+    FSIM_ENGINES: ENGINES, FSIM_ENGINE_IDS: ENGINE_IDS }
   if (typeof module !== 'undefined') module.exports = Object.assign(api, { params: C.params })
   if (root) Object.assign(root.VizCore = root.VizCore || {}, api)
 })(typeof window !== 'undefined' ? window : null)

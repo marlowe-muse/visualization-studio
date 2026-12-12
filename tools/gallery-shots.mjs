@@ -33,7 +33,7 @@ ws.addEventListener('message', e => {
   if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); return }
   if (m.method === 'Runtime.exceptionThrown') logs.push('EXCEPTION: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text).split('\n')[0])
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') logs.push('console.error: ' + m.params.args.map(a => a.value ?? a.description).join(' ').slice(0, 200))
-  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon|ERR_FILE_NOT_FOUND.*thumb/.test(m.params.entry.text + m.params.entry.url)) logs.push('log: ' + m.params.entry.text.slice(0, 160) + ' ' + (m.params.entry.url || ''))
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon|ERR_FILE_NOT_FOUND.*thumb|api\/gallery-prefs/.test(m.params.entry.text + m.params.entry.url)) logs.push('log: ' + m.params.entry.text.slice(0, 160) + ' ' + (m.params.entry.url || ''))
 })
 const send = (method, params = {}) => new Promise(r => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })) })
 await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable')

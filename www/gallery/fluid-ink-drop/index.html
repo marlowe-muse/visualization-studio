@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ink in Water · Visualizer Lab Gallery</title></head>
+<body><canvas id="c"></canvas>
+<script src="../shared/viz-kit.js"></script>
+<script src="../shared/fluid-kit.js"></script>
+<script>
+/* Ink in Water — Eco original, 2026-12-10, MIT.
+   A macro photograph of ink dropped into a glass tank of still water in front of a light box, as a live simulation.
+
+   Physical model (2D side view of the tank):
+   - Incompressible flow on a staggered (MAC) grid: u on vertical cell faces, v on horizontal ones, so the pressure
+     projection is exact for the discrete divergence (no checkerboard modes). Pressure is solved every step with one
+     warm-started multigrid V-cycle (damped Jacobi smoothing); it leaves well under 1 % of the divergence and keeps
+     pooled ink in hydrostatic balance.
+   - Advection is MacCormack (forward + backward semi-Lagrangian pass, RK2 traces) with a min/max limiter, for the
+     velocity and for the ink, so filaments stay thin. Real (explicit) viscosity keeps the flow laminar, as it is at
+     the few-centimetre scale of an ink drop (Reynolds number of order 100), with no slip on the floor and walls and
+     a free-slip lid at the top; a little vorticity confinement returns what the grid still eats (less inside dense
+     ink). A weak linear drag stands in for the way a real three-dimensional vortex ring spends its momentum, with
+     extra friction near the floor so the settled layer spreads as a slow laminar gravity current. A faint,
+     slowly wandering divergence-free current (the light box warms the water) means no drop falls into perfectly
+     still water.
+   - Ink is slightly denser than water: Boussinesq buoyancy -g' * sum(density_k * c_k) on the vertical faces. Each
+     drop deposits its ink and downward momentum in 0.15 s from a small source just under the surface; the source is
+     a little tilted, squashed, uneven and off-centre, so the two halves of the vortex pair are never mirror images.
+     A faint source at the entry point leaves the thread a real drop pulls from the surface. A real ring later
+     buckles and sheds smaller secondary rings: a marker follows each cap (coarse velocity read back to the CPU) and
+     1.6–3.2 s in, 2–4 small dense blobs are seeded unevenly along its leading edge and sink away on threads. The
+     cap shapes, stems, secondary plumes, Rayleigh–Taylor fingers and the floor layer otherwise come out of the
+     equations.
+   - Three ink concentrations ride on a grid 2.5x finer than the velocity, with a trace of diffusion and a slow
+     settling drift of the pigment. Old ink fades very slowly below what the grid shows, faster in the settled layer
+     on the floor; the faded mass is not lost but becomes a faint uniform tint of the water (denser near the floor)
+     that itself relaxes slowly, so the tank greys a little over the minutes without ever filling up.
+   - Picture: subtractive Beer–Lambert colour, backdrop * exp(-sum(k_ink * c_ink)) per colour channel (broad-band
+     dyes, optical density a little super-linear in thick ink so fresh cores go deep), bicubic upsampling, plus an
+     unblurred half-resolution tint for the face of ink sheets between their two edges (the plumes are really
+     bodies of revolution, the simulation is a slice). Light-box backdrop with falloff, the underside of the water
+     surface as a darker, foreshortened, wavy mirror, glass edges with silicone seams, a few micro-bubbles on the
+     glass, dust specks carried by the flow, a soft table reflection, vignette, grain, filmic tone map.
+
+   Pads: A S D / F G H / J K L = ink 1 / 2 / 3 dropped left / centre / right. ; = one big three-colour drop.
+   Q W = draw a stirring rod across the tank (right to left / left to right). E = next ink set. R = a row of small drops. T = twin drop.
+   Y = clear the tank slowly. Pointer / touch: drag to stir the water, a little ink is released where you touch.
+   Music: bass releases drops sooner and pushes them in harder. ?music=0 turns the music response off (the tank still
+   drops its own ink, at irregular intervals, so it never goes dead). */
+const info = { try: 'Ink drops sink through still water as real buoyant flow: vortex rings, mushroom caps, thin veils. A S D, F G H, J K L drop the three inks left / centre / right, ; is a big three-colour drop, Q W draw a stirring rod through the water, E changes the ink set, R rains small drops, T a twin drop, Y clears the tank slowly. Drag to stir and leave a little ink.', origin: 'Eco original', author: 'Eco', license: 'MIT', sellable: 'yes' }
+
+// Ink sets: per ink the absorption coefficient for red, green, blue light at concentration 1.
+const INK_SETS = [
+  { name: 'Royal blue · magenta · amber', k: [[3.20, 1.45, 0.28], [0.42, 3.20, 1.05], [0.08, 1.00, 3.40]] },
+  { name: 'Cyan · rose · yellow', k: [[3.10, 0.50, 0.14], [0.22, 2.90, 0.75], [0.03, 0.55, 3.00]] },
+  { name: 'Sumi black · vermilion · indigo', k: [[2.60, 2.70, 2.85], [0.10, 2.30, 3.30], [3.00, 2.40, 0.55]] },
+  { name: 'Turquoise · violet · emerald', k: [[3.10, 0.40, 0.85], [1.60, 3.10, 0.32], [2.80, 0.38, 1.70]] }
+]
+const padQueue = []
+const kit = VizKit.create({ slug: 'fluid-ink-drop', title: 'Ink in Water', info, onHit(i, vel) { padQueue.push([i, vel]) } })
+const pInk = kit.param({ id: 'ink', label: 'Ink per drop', min: 0.4, max: 2, step: 0.01, value: 1 })
+const pHeavy = kit.param({ id: 'heavy', label: 'Ink heaviness (sink speed)', min: 0.3, max: 2.5, step: 0.01, value: 1 })
+const pRate = kit.param({ id: 'rate', label: 'Drops per minute', min: 2, max: 30, step: 0.5, value: 7 })
+const pSwirl = kit.param({ id: 'swirl', label: 'Swirl (curl boost)', min: 0, max: 1, step: 0.01, value: 0.25 })
+const pFade = kit.param({ id: 'fade', label: 'Old ink fades after (seconds)', min: 20, max: 240, step: 1, value: 80 })
+const pMusic = kit.param({ id: 'music', label: 'Music response', min: 0, max: 2, step: 0.01, value: 1 })
+
+const cv = document.getElementById('c'), F = FluidKit.create(cv)
+if (F) (function () {
+  const G = FluidKit.glsl, ptr = F.pointers()
+  const ROD_T = 2.4, DT = 1 / 60, SHORT = 256, INK_SCALE = 2.5, MAXSRC = 8
+  // lengths in velocity cells (the short side of the tank is SHORT cells), times in seconds; each constant can be
+  // overridden from the URL for experiments (?nu=6&g=40 …)
+  const Q = FluidKit.query, GRAV = +(Q.get('g') || 30), VISC = +(Q.get('nu') || 4), PUSH = +(Q.get('push') || 0.22), DROP = +(Q.get('drop') || 0.025), DRAG = +(Q.get('drag') || 0.15), PEAK = +(Q.get('peak') || 8.5), DUR = +(Q.get('dur') || 0.15), HAZE = +(Q.get('haze') || 0.005), FILL = +(Q.get('fill') || 2.5), SETTLE = +(Q.get('settle') || 4), DIFF = +(Q.get('diff') || 0.05), SKIRT = +(Q.get('skirt') || 0.01), KGAIN = +(Q.get('k') || 1.3), FLOORFADE = +(Q.get('ff') || 0.035), VCYCLES = +(Q.get('mg') || 1)
+  const qn = (k, d) => Q.has(k) ? +Q.get(k) : d, SIDE = qn('side', 0.12), ASYM = qn('asym', 0.6), AMB = qn('amb', 0.6), BREAK = qn('brk', 0.3), BPUSH = qn('bpush', 1.2), DCOMP = qn('dcomp', 2), DEPTH = qn('depth', 2), THREAD = qn('thread', 5), FRES = qn('fres', 2), FBLUR = qn('fblur', 0), NLOD = qn('nl', 0.3), BGS = qn('bgs', 0.9), BGT = qn('bgt', 180), BGFS = qn('bgfs', 0.2), BGFT = qn('bgft', 150), FDAMP = qn('fdamp', 2.5), CRHO = qn('crho', 3), SCENE = qn('scene', 1), BACK = qn('back', 0.02), BROAD = qn('broad', 1)
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v
+  // a small seeded random generator, so a run can be repeated (?seed=N)
+  let seed = (+(FluidKit.query.get('seed') || 20261210)) >>> 0
+  const mulberry = s => () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const rnd = mulberry(seed), rnd2 = mulberry(seed ^ 0x5bd1e995)   // rnd2: the shape of each drop (kept apart so timing stays the same)
+  // ?music=0 silences the music response (the tank still keeps itself alive with its own drops)
+  const MUSIC = clamp(+(Q.get('music') ?? 1), 0, 2), mus = () => pMusic.value * MUSIC
+
+  // ---------- shaders ----------
+  // Staggered velocity texture, (NX+1) x (NY+1) texels: .r = u on the left face of cell (i,j), at (i, j+.5);
+  // .g = v on the bottom face, at (i+.5, j). Row NY of u and column NX of v are mirror ghosts (free slip).
+  const VEL = `uniform sampler2D uVel; uniform vec2 uN;
+float sU(vec2 p){ return texture(uVel, (p + vec2(.5, 0.)) / (uN + 1.)).r; }
+float sV(vec2 p){ return texture(uVel, (p + vec2(0., .5)) / (uN + 1.)).g; }
+vec2 velAt(vec2 p){ return vec2(sU(p), sV(p)); }
+vec2 inDom(vec2 p){ return clamp(p, vec2(0.), uN); }
+`
+  const FACES = `ivec2 ij = ivec2(gl_FragCoord.xy), n = ivec2(uN);
+  ivec2 iu = ivec2(ij.x, min(ij.y, n.y - 1)), iv = ivec2(min(ij.x, n.x - 1), ij.y);
+  vec2 pu = vec2(iu) + vec2(0., .5), pv = vec2(iv) + vec2(.5, 0.);
+`
+  const TRACE = FACES + `  vec2 vu = vec2(texelFetch(uVel, iu, 0).r, sV(pu)), vv = vec2(sU(pv), texelFetch(uVel, iv, 0).g);
+  vec2 bu = inDom(pu - uDt * velAt(inDom(pu - .5 * uDt * vu)));
+  vec2 bv = inDom(pv - uDt * velAt(inDom(pv - .5 * uDt * vv)));
+`
+  // MacCormack step 1: plain semi-Lagrangian estimate
+  const pVelA = F.program(VEL + `uniform float uDt;
+void main(){
+${TRACE}  o = vec4(sU(bu), sV(bv), 0., 1.);
+}`)
+  // MacCormack step 2: trace the estimate back, add half the error, limit to the values around the departure point
+  const pVelB = F.program(VEL + `uniform sampler2D uHat; uniform float uDt;
+float hU(vec2 p){ return texture(uHat, (p + vec2(.5, 0.)) / (uN + 1.)).r; }
+float hV(vec2 p){ return texture(uHat, (p + vec2(0., .5)) / (uN + 1.)).g; }
+float fr(ivec2 c){ return texelFetch(uVel, clamp(c, ivec2(0), ivec2(uN)), 0).r; }
+float fg(ivec2 c){ return texelFetch(uVel, clamp(c, ivec2(0), ivec2(uN)), 0).g; }
+void main(){
+${TRACE}  vec2 fu = inDom(pu + uDt * velAt(inDom(pu + .5 * uDt * vu)));
+  vec2 fv = inDom(pv + uDt * velAt(inDom(pv + .5 * uDt * vv)));
+  float un = texelFetch(uHat, iu, 0).r + .5 * (vu.x - hU(fu));
+  float vn = texelFetch(uHat, iv, 0).g + .5 * (vv.y - hV(fv));
+  ivec2 cu = ivec2(floor(bu + vec2(0., -.5))), cv = ivec2(floor(bv + vec2(-.5, 0.)));
+  float a = fr(cu), b = fr(cu + ivec2(1, 0)), c = fr(cu + ivec2(0, 1)), d = fr(cu + ivec2(1, 1));
+  un = clamp(un, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
+  a = fg(cv); b = fg(cv + ivec2(1, 0)); c = fg(cv + ivec2(0, 1)); d = fg(cv + ivec2(1, 1));
+  vn = clamp(vn, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
+  if (iu.x == 0 || iu.x == n.x) un = 0.;
+  if (iv.y == 0 || iv.y == n.y) vn = 0.;
+  o = vec4(un, vn, 0., 1.);
+}`)
+  // vorticity at the cell corners (node (i,j) = texel (i,j))
+  const pCurl = F.program(`uniform sampler2D uVel;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uVel, 0) - 1;
+  vec2 c = texelFetch(uVel, ij, 0).rg;
+  float vl = texelFetch(uVel, max(ij - ivec2(1, 0), ivec2(0)), 0).g, ub = texelFetch(uVel, max(ij - ivec2(0, 1), ivec2(0)), 0).r;
+  float w = (c.g - vl) - (c.r - ub);
+  if (ij.x == 0 || ij.y == 0 || ij.x == m.x || ij.y == m.y) w = 0.;
+  o = vec4(w, 0., 0., 1.); }`)
+  // body forces: buoyancy of the ink, vorticity confinement, drops, pointers and the stirring rod, drag and wall friction
+  const pForce = F.program(VEL + G.noise + `uniform sampler2D uCurl, uInk; uniform float uDt, uG, uConf, uDrag, uVisc, uMaxV, uAmb, uTime, uFloorDamp, uConfRho; uniform vec3 uDens;
+uniform vec4 uSrcA[${MAXSRC}], uSrcF[${MAXSRC}];
+float curlAt(vec2 p){ return texture(uCurl, (p + .5) / (uN + 1.)).r; }
+float rho(vec2 p){ vec2 e = .25 / uN, q = p / uN;
+  vec3 c = texture(uInk, q + e).rgb + texture(uInk, q - e).rgb + texture(uInk, q + vec2(e.x, -e.y)).rgb + texture(uInk, q + vec2(-e.x, e.y)).rgb;
+  return dot(max(c, 0.), uDens) * .25; }
+vec2 conf(vec2 p){ float w = curlAt(p);
+  vec2 g = vec2(abs(curlAt(p + vec2(1., 0.))) - abs(curlAt(p - vec2(1., 0.))), abs(curlAt(p + vec2(0., 1.))) - abs(curlAt(p - vec2(0., 1.))));
+  float l = length(g); return l > 1e-4 ? uConf * w * vec2(g.y, -g.x) / l : vec2(0.); }
+// a source pushes over an elliptical patch (.z = x/y stretch) and unevenly (.w = depth of a low-frequency noise),
+// so the two halves of a drop never carry the same momentum: no mirror-image vortex pairs
+vec2 srcF(vec2 p){ vec2 f = vec2(0.);
+  for (int k = 0; k < ${MAXSRC}; k++) { vec4 a = uSrcA[k], s = uSrcF[k]; if (a.z <= 0.) continue;
+    float as = s.z > 0. ? s.z : 1.; vec2 d = (p - a.xy) / (a.z * vec2(as, 1. / as)); float g = exp(-dot(d, d));
+    if (g < .002) continue;
+    float nz = s.w > 0. ? max(1. + s.w * (2. * vnoise((p - a.xy) * .6 / a.z + a.w) - 1.), 0.) : 1.;
+    f += s.xy * g * nz; }
+  return f; }
+// the water in a real tank is never perfectly still: the light box warms it and leaves faint, slowly wandering
+// currents of a few millimetres per second. A divergence-free (curl of a noise stream function) body force stands in.
+float psi(vec2 p){ vec2 q = p / 70.; return vnoise(q + vec2(uTime * .031, -uTime * .017)) + .5 * vnoise(q * 2.1 + vec2(-uTime * .05, uTime * .04) + 7.3); }
+vec2 drift(vec2 p){ return uAmb * 17.5 * vec2(psi(p + vec2(0., 2.)) - psi(p - vec2(0., 2.)), psi(p - vec2(2., 0.)) - psi(p + vec2(2., 0.))); }
+void main(){
+${FACES}  float u = texelFetch(uVel, iu, 0).r, v = texelFetch(uVel, iv, 0).g;
+  // viscosity (explicit; uVisc * uDt stays far below the 1/4 limit): no slip on the floor and the side walls, free slip at the top
+  float ul = texelFetch(uVel, iu - ivec2(1, 0), 0).r, ur = texelFetch(uVel, iu + ivec2(1, 0), 0).r;
+  float ud = iu.y > 0 ? texelFetch(uVel, iu - ivec2(0, 1), 0).r : -u, uu = iu.y < n.y - 1 ? texelFetch(uVel, iu + ivec2(0, 1), 0).r : u;
+  float vl = iv.x > 0 ? texelFetch(uVel, iv - ivec2(1, 0), 0).g : -v, vr = iv.x < n.x - 1 ? texelFetch(uVel, iv + ivec2(1, 0), 0).g : -v;
+  float vd = texelFetch(uVel, iv - ivec2(0, 1), 0).g, vt = texelFetch(uVel, iv + ivec2(0, 1), 0).g;
+  float lu = ul + ur + ud + uu - 4. * u, lv = vl + vr + vd + vt - 4. * v;
+  // confinement only restores curl the grid smears; inside dense, slow ink (a laminar layer) it should add little
+  float ru = rho(pu), rv = rho(pv);
+  u += uDt * (uVisc * lu + conf(pu).x / (1. + uConfRho * ru) + srcF(pu).x + drift(pu).x);
+  v += uDt * (uVisc * lv - uG * rv + conf(pv).y / (1. + uConfRho * rv) + srcF(pv).y + drift(pv).y);
+  // the floor layer spreads as a slow laminar gravity current: extra friction close to the floor (a 3D layer also
+  // loses momentum to the front and back glass, which a 2D slice does not have)
+  u *= exp(-uDt * (uDrag + uFloorDamp * smoothstep(.12, 0., pu.y / uN.y)));
+  v *= exp(-uDt * (uDrag + uFloorDamp * smoothstep(.12, 0., pv.y / uN.y)));
+  u = clamp(u, -uMaxV, uMaxV); v = clamp(v, -uMaxV, uMaxV);
+  if (iu.x == 0 || iu.x == n.x) u = 0.;
+  if (iv.y == 0 || iv.y == n.y) v = 0.;
+  o = vec4(u, v, 0., 1.);
+}`)
+  const pDiv = F.program(`uniform sampler2D uVel; uniform vec2 uN;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), n = ivec2(uN);
+  vec2 c = texelFetch(uVel, ij, 0).rg;
+  float uL = c.r, vB = c.g, uR = texelFetch(uVel, ij + ivec2(1, 0), 0).r, vT = texelFetch(uVel, ij + ivec2(0, 1), 0).g;
+  if (ij.x == 0) uL = 0.; if (ij.x == n.x - 1) uR = 0.; if (ij.y == 0) vB = 0.; if (ij.y == n.y - 1) vT = 0.;
+  o = vec4(uR - uL + vT - vB, 0., 0., 1.); }`)
+  // Multigrid for sum(p_neighbour - p) = b with Neumann walls (a missing neighbour is the cell itself).
+  const MG = `uniform sampler2D uP, uB;
+float P(ivec2 c, ivec2 m){ return texelFetch(uP, clamp(c, ivec2(0), m), 0).r; }
+float lap(ivec2 c, ivec2 m){ return P(c + ivec2(1, 0), m) + P(c - ivec2(1, 0), m) + P(c + ivec2(0, 1), m) + P(c - ivec2(0, 1), m) - 4. * P(c, m); }
+`
+  const pSmooth = F.program(MG + `uniform float uZero;
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uP, 0) - 1; float b = texelFetch(uB, ij, 0).r;
+  if (uZero > .5) { o = vec4(-.2 * b, 0., 0., 1.); return; }
+  o = vec4(P(ij, m) + .2 * (lap(ij, m) - b), 0., 0., 1.); }`)
+  const pRestrict = F.program(MG + `float res(ivec2 c, ivec2 m){ return texelFetch(uB, c, 0).r - lap(c, m); }
+void main(){ ivec2 c = ivec2(gl_FragCoord.xy) * 2, m = textureSize(uP, 0) - 1;
+  o = vec4(res(c, m) + res(c + ivec2(1, 0), m) + res(c + ivec2(0, 1), m) + res(c + ivec2(1, 1), m), 0., 0., 1.); }`)
+  const pProlong = F.program(`uniform sampler2D uP, uC;
+float C(ivec2 c, ivec2 m){ return texelFetch(uC, clamp(c, ivec2(0), m), 0).r; }
+void main(){ ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uC, 0) - 1, c = ij >> 1;
+  ivec2 s = ivec2((ij.x & 1) == 1 ? 1 : -1, (ij.y & 1) == 1 ? 1 : -1);
+  float e = .5625 * C(c, m) + .1875 * (C(c + ivec2(s.x, 0), m) + C(c + ivec2(0, s.y), m)) + .0625 * C(c + s, m);
+  o = vec4(texelFetch(uP, ij, 0).r + e, 0., 0., 1.); }`)
+  const pGrad = F.program(`uniform sampler2D uVel, uP; uniform vec2 uN;
+float P(ivec2 c){ return texelFetch(uP, c, 0).r; }
+void main(){
+${FACES}  float u = texelFetch(uVel, iu, 0).r, v = texelFetch(uVel, iv, 0).g;
+  if (iu.x == 0 || iu.x == n.x) u = 0.; else u -= P(iu) - P(iu - ivec2(1, 0));
+  if (iv.y == 0 || iv.y == n.y) v = 0.; else v -= P(iv) - P(iv - ivec2(0, 1));
+  o = vec4(u, v, 0., 1.);
+}`)
+  // Ink (cell centred, finer grid). Positions are in velocity-cell units: p = uv * uN.
+  // the pigment also settles slowly relative to the water (fading out just above the floor, where it gathers)
+  const INKTRACE = `  vec2 p = vUv * uN, v1 = inkVel(p);
+  vec2 pb = clamp(p - uDt * inkVel(inDom(p - .5 * uDt * v1)), vec2(.2), uN - .2);
+`
+  const INKVEL = `uniform float uSettle;
+vec2 inkVel(vec2 p){ return velAt(p) - vec2(0., uSettle * smoothstep(0., .07, p.y / uN.y)); }
+`
+  const pInkA = F.program(VEL + INKVEL + `uniform sampler2D uInk; uniform float uDt;
+void main(){
+${INKTRACE}  o = texture(uInk, pb / uN);
+}`)
+  const pInkB = F.program(VEL + INKVEL + G.noise + `uniform sampler2D uInk, uHat; uniform float uDt, uDecay, uFloorDecay, uDiff, uSkirt;
+uniform vec4 uSrcA[${MAXSRC}], uSrcI[${MAXSRC}], uSrcF[${MAXSRC}];
+void main(){
+${INKTRACE}  vec2 pf = clamp(p + uDt * inkVel(inDom(p + .5 * uDt * v1)), vec2(.2), uN - .2);
+  ivec2 ij = ivec2(gl_FragCoord.xy), m = textureSize(uInk, 0) - 1;
+  vec3 c = texelFetch(uHat, ij, 0).rgb + .5 * (texelFetch(uInk, ij, 0).rgb - texture(uHat, pf / uN).rgb);
+  ivec2 b = ivec2(floor(pb / uN * vec2(m + 1) - .5));
+  vec3 c00 = texelFetch(uInk, clamp(b, ivec2(0), m), 0).rgb, c10 = texelFetch(uInk, clamp(b + ivec2(1, 0), ivec2(0), m), 0).rgb;
+  vec3 c01 = texelFetch(uInk, clamp(b + ivec2(0, 1), ivec2(0), m), 0).rgb, c11 = texelFetch(uInk, clamp(b + ivec2(1, 1), ivec2(0), m), 0).rgb;
+  c = clamp(c, min(min(c00, c10), min(c01, c11)), max(max(c00, c10), max(c01, c11)));
+  for (int k = 0; k < ${MAXSRC}; k++) { vec4 a = uSrcA[k]; if (a.z <= 0.) continue;
+    float as = uSrcF[k].z > 0. ? uSrcF[k].z : 1.;   // same stretch as the push, ink centre offset sideways by .w
+    vec2 d = (p - a.xy - vec2(uSrcI[k].w, 0.)) / (a.z * vec2(as, 1. / as)); float d2 = dot(d, d), g = exp(-d2 * d2 * d2) + uSkirt * exp(-d2 / 3.5);
+    if (g > .003) c += uSrcI[k].rgb * g * (.88 + .24 * vnoise(p * 1.3 / a.z + a.w)) * max(1. + .7 * uSrcF[k].w * (2. * vnoise((p - a.xy) * .55 / a.z + a.w + 13.1) - 1.), .15); }
+  // a trace of diffusion: fresh ink is crisp, old ink goes soft and smoky
+  // (taken from the advected estimate, so it is aligned with the new field)
+  c += uDiff * uDt * (texelFetch(uHat, min(ij + ivec2(1, 0), m), 0).rgb + texelFetch(uHat, max(ij - ivec2(1, 0), ivec2(0)), 0).rgb + texelFetch(uHat, min(ij + ivec2(0, 1), m), 0).rgb + texelFetch(uHat, max(ij - ivec2(0, 1), ivec2(0)), 0).rgb - 4. * texelFetch(uHat, ij, 0).rgb);
+  float fl = smoothstep(.09, 0., p.y / uN.y);
+  c *= exp(-uDt * (uDecay + uFloorDecay * fl));
+  o = vec4(clamp(c, 0., 40.), 1.);
+}`)
+  // the velocity averaged over 8x8-cell blocks, read back to follow each drop's cap on the CPU (see markers below)
+  const pCoarse = F.program(VEL + `uniform sampler2D uInk; void main(){ vec2 c = (floor(gl_FragCoord.xy) + .5) * 8.;
+  vec4 i4 = texture(uInk, (c + vec2(-2., -2.)) / uN) + texture(uInk, (c + vec2(2., -2.)) / uN) + texture(uInk, (c + vec2(-2., 2.)) / uN) + texture(uInk, (c + vec2(2., 2.)) / uN);
+  o = vec4(.25 * (velAt(c + vec2(-2., -2.)) + velAt(c + vec2(2., -2.)) + velAt(c + vec2(-2., 2.)) + velAt(c + vec2(2., 2.))), .25 * (i4.r + i4.g + i4.b), 1.); }`)
+  const pProbe = F.program(`uniform sampler2D uInk;
+void main(){ vec3 s = vec3(0.); for (int j = 0; j < 6; j++) for (int i = 0; i < 6; i++) s += texture(uInk, vUv + (vec2(float(i), float(j)) - 2.5) / (6. * 16.)).rgb; o = vec4(s / 36., 1.); }`)
+
+  // reduced copies of the ink for the picture: a quarter-size one (input of the sheet tint below) and a blurred
+  // eighth-size one, mixed in very lightly as the softness of a real lens
+  const pDown = F.program(`uniform sampler2D uSrc; uniform vec2 uTexel;
+void main(){ o = .25 * (texture(uSrc, vUv + uTexel * vec2(1., 1.)) + texture(uSrc, vUv + uTexel * vec2(-1., 1.)) + texture(uSrc, vUv + uTexel * vec2(1., -1.)) + texture(uSrc, vUv - uTexel)); }`)
+  const pBlur = F.program(`uniform sampler2D uSrc; uniform vec2 uDir;
+void main(){ vec4 s = texture(uSrc, vUv) * .2270270; s += (texture(uSrc, vUv + uDir * 1.3846154) + texture(uSrc, vUv - uDir * 1.3846154)) * .3162162; s += (texture(uSrc, vUv + uDir * 3.2307692) + texture(uSrc, vUv - uDir * 3.2307692)) * .0702703; o = s; }`)
+
+  // The simulation is a slice through plumes that are really bodies of revolution: where a sheet of ink shows as two
+  // lines in the slice, a camera would also see its face between them. So tint the gaps: what has more ink on BOTH
+  // sides (mostly left / right, a little along the diagonals and up / down) than it holds itself.
+  const pFill = F.program(`uniform sampler2D uSrc; uniform vec2 uTexel;
+vec3 both(vec2 dir, int n, float tau){ vec3 l = vec3(0.), r = vec3(0.); float ws = 0.;
+  for (int k = 1; k <= n; k++) { float w = exp(-float(k) / tau); vec2 d = float(k) * dir * uTexel; l += w * texture(uSrc, vUv - d).rgb; r += w * texture(uSrc, vUv + d).rgb; ws += w; }
+  return min(l, r) / ws; }
+void main(){
+  vec3 m = .46 * both(vec2(1., 0.), 20, 10.) + .2 * both(vec2(1.3, 1.3), 11, 5.5) + .2 * both(vec2(1.3, -1.3), 11, 5.5) + .14 * both(vec2(0., 1.8), 11, 5.5);
+  vec3 d = max(m - .9 * texture(uSrc, vUv).rgb, 0.);
+  o = vec4(d / (1. + 2. * d), 1.); }`)
+
+  // ---------- the picture ----------
+  const NSPK = 40, NBUB = 8
+  const pShow = F.program(`#define NSPK ${NSPK}\n#define NBUB ${NBUB}\n` + G.hash + G.noise + G.bicubic + G.tonemap + `uniform sampler2D uInk, uHaze, uFillT; uniform float uFill; uniform vec2 uIRes, uHRes, uFRes, uRes; uniform vec3 uLay, uK0, uK1, uK2; uniform float uT, uAsp, uShim, uHz;
+uniform vec4 uRip[4], uSpk[NSPK], uBub[NBUB]; uniform float uScene;
+uniform vec3 uBg, uBgF;   // ink that has dissolved into the whole tank, and the denser layer it forms near the floor
+vec3 inkAt(vec2 tc){ tc = clamp(tc, vec2(0.), vec2(1.)); return max(mix(texBicubic(uInk, tc, uIRes).rgb, texBicubic(uHaze, tc, uHRes).rgb, uHz) + uFill * texBicubic(uFillT, tc, uFRes).rgb, 0.) + uBg + uBgF * smoothstep(.32, 0., tc.y); }
+vec3 kOf(vec3 c){ return uK0 * c.r + uK1 * c.g + uK2 * c.b; }
+// what the backdrop looks like through a column of ink: Beer–Lambert absorption plus a little light scattered
+// back by the pigment itself (so thick ink has a body colour instead of going dead black)
+// The optical density grows a little faster than the concentration where the ink is thick (a body of revolution is
+// deeper through its middle than the slice shows), so dense cores go deep instead of only the rolled-up edges.
+uniform float uNL, uBack;
+vec3 through(vec3 L, vec3 c){ float tot = c.r + c.g + c.b; vec3 od = kOf(c) * (1. + uNL * smoothstep(.5, 2.5, tot));
+  vec3 body = exp(-od / max(tot, 1e-3) * 1.1);
+  return L * exp(-od) + L * body * uBack * (1. - exp(-.9 * tot)); }
+// the light box: a big soft source behind the tank, hottest a little above the middle
+vec3 lightbox(vec2 uv){ float a = uRes.x / uRes.y; vec2 q = (uv - vec2(.5, .6)) * vec2(a, 1.) / sqrt(a);
+  float r2 = dot(q, q), f = exp(-r2 * mix(2.6, 3.4, uScene));
+  float uneven = 1. + .02 * (vnoise(uv * vec2(a, 1.) * 1.9 + 3.) + .5 * vnoise(uv * vec2(a, 1.) * 4.3 + 11.) - .75);
+  return mix(vec3(.86, .915, 1.), vec3(1., .99, .955), f) * (mix(.50, .42, uScene) + mix(1.25, 1.36, uScene) * f) * uneven; }
+// surface waves from the drops: a ring of ripples running outward along the surface line
+float ripple(float x){ float s = 0.;
+  for (int k = 0; k < 4; k++) { vec4 r = uRip[k]; float age = uT - r.y; if (r.z <= 0. || age < 0. || age > 7.) continue;
+    float d = abs(x - r.x) * uAsp, front = .42 * age + .03;
+    s += r.z * sin(46. * d - 9. * age) * exp(-.9 * age) * smoothstep(front, front - .09, d) / (1. + 9. * d); }
+  return s; }
+vec2 tank2px(vec2 t){ return vec2(uLay.x + t.x * (1. - 2. * uLay.x), uLay.y + t.y * (uLay.z - uLay.y)) * uRes; }
+void main(){
+  vec2 fc = gl_FragCoord.xy, uv = fc / uRes; float m = min(uRes.x, uRes.y);
+  float mx = uLay.x, yF = uLay.y, yS = uLay.z, hT = yS - yF;
+  vec2 tc = vec2((uv.x - mx) / (1. - 2. * mx), (uv.y - yF) / hT);
+  vec3 L = lightbox(uv), glass = vec3(.952, .984, .972);
+  float rip = ripple(tc.x) + uShim * .12 * sin(tc.x * uAsp * 53. + uT * 2.3) * sin(tc.x * uAsp * 17. - uT * 1.1);
+  float ySr = yS + rip * .0035 * m / uRes.y;
+  vec3 col;
+  if (uv.y <= ySr) {
+    // the water body (and, below the floor line, whatever the next blocks paint over it)
+    col = through(L * glass, inkAt(tc));
+    // a faint darkening right under the surface line: the meniscus against the front glass
+    float dpx = (ySr - uv.y) * uRes.y;
+    col *= 1. - .10 * exp(-dpx / (.008 * m)) ;
+    col *= 1. + .06 * exp(-pow(dpx - .006 * m, 2.) / pow(.0025 * m, 2.));
+    // dust specks drifting in the water (out-of-focus ones are bigger and fainter)
+    for (int i = 0; i < NSPK; i++) { vec4 s = uSpk[i]; vec2 d = fc - tank2px(s.xy); float q = dot(d, d) / (s.z * s.z); if (q < 9.) col *= 1. - s.w * exp(-q); }
+    // silicone seams along the inside of the side walls and the floor
+    float seam = max(smoothstep(3.6, 1.2, min(uv.x - mx, 1. - mx - uv.x) * uRes.x), smoothstep(3.2, 1., (uv.y - yF) * uRes.y));
+    col *= mix(vec3(1.), vec3(.80, .79, .76), seam * uScene);
+  } else {
+    // above the line we look up at the underside of the surface: a mirror (total internal reflection), foreshortened
+    float h = (uv.y - ySr) / hT;
+    float wob = rip * (.004 + h * .12) + .0012 * sin(tc.x * uAsp * 41. + uT * .9 + h * 30.);
+    wob *= 1. + .8 * uScene * (1. + sin(tc.x * uAsp * 9. - uT * .7));
+    vec2 mc = vec2(tc.x + wob, 1. - h * mix(1.8, 2.5, uScene) - abs(rip) * .02);
+    vec3 c = .5 * (inkAt(mc + vec2(.0025, 0.)) + inkAt(mc - vec2(.0025, 0.)));
+    col = through(L * glass, c * .9) * vec3(.60, .66, .71) * mix(1., .68, uScene) * (1. - .30 * smoothstep(0., .09, h));
+    col *= 1. + .25 * rip;
+  }
+  // a few air micro-bubbles stuck to the inside of the glass: dark refracting rim, brighter middle, a highlight
+  for (int i = 0; i < NBUB; i++) { vec4 b = uBub[i]; if (b.z <= 0. || uScene < .5) continue; vec2 q = (fc - tank2px(b.xy)) / b.z; float d = length(q); if (d > 1.4) continue;
+    float rim = smoothstep(.25, .8, d) * smoothstep(1.12, .9, d);
+    col *= 1. - .62 * rim * (.75 + .25 * smoothstep(-.6, .6, q.y));
+    col *= 1. + .16 * smoothstep(.45, 0., d);
+    col += L * .5 * exp(-dot(q - vec2(-.25, .3), q - vec2(-.25, .3)) * 55.); }
+  // the surface line itself
+  float sl = abs(uv.y - ySr) * uRes.y;
+  col *= 1. - .42 * smoothstep(.0022 * m + 1., .0006 * m, sl);
+  // floor: the glass base seen edge-on, then the table with a soft reflection of the tank
+  float hG = .013 * m / uRes.y;
+  if (uv.y < yF) {
+    float d = yF - uv.y;
+    if (d < hG) {
+      float e = d / hG;
+      vec3 above = through(L * glass, inkAt(vec2(tc.x, .004)));
+      col = mix(above, L, .35) * vec3(.60, .76, .72) * (.72 + .5 * e * (1. - e) + .25 * smoothstep(.8, 1., e));
+    } else {
+      float t = (d - hG) / hT;
+      vec3 refl = .5 * (inkAt(vec2(tc.x - .004 - t * .05, t * 1.5)) + inkAt(vec2(tc.x + .004 + t * .05, t * 1.5)));
+      vec3 table = L * vec3(.86, .875, .89) * (1. - .5 * smoothstep(0., .5, t * hT / yF * .35));
+      float k = .5 * exp(-t * 9.);
+      col = table * mix(vec3(1.), exp(-kOf(refl) * .8), k);
+      col *= 1. - .30 * exp(-(d - hG) * uRes.y / (.012 * m));
+    }
+    col *= 1. - .35 * smoothstep(1.5, .3, d * uRes.y);
+  }
+  // side walls: glass seen edge-on, bright backdrop outside the tank
+  float dw = max(mx - uv.x, uv.x - (1. - mx)) * uRes.x, wG = .010 * m;
+  if (dw > 0.) {
+    if (dw < wG) { float e = dw / wG; col = L * vec3(.66, .80, .76) * (.78 + .4 * e * (1. - e)) * (uv.y < yF ? .8 : 1.); col *= 1. + .5 * smoothstep(.55, .75, e) * smoothstep(.95, .75, e); }
+    else if (uv.y >= yF - hG) col = L * 1.03;
+    col *= 1. - .3 * smoothstep(1.5, .3, abs(dw - wG));
+  }
+  col *= 1. - .30 * smoothstep(1.5, .3, abs(dw));
+  // lens: vignette and a trace of grain
+  vec2 vq = (uv - .5) * vec2(1., 1.); float vr = dot(vq, vq);
+  col *= 1. - .42 * smoothstep(.08, .62, vr);
+  col *= 1. + .022 * (hash12(fc + fract(uT * 7.31) * 113.) - .5);
+  o = vec4(dither(toSrgb(aces(col)), fc), 1.);
+}`)
+
+  // ---------- simulation state ----------
+  let NX = 0, NY = 0, IX = 0, IY = 0, vel, velHat, curl, ink, inkHat, levels = [], probe = F.target(16, 16, { format: 'rgba16f' }), hzA, hzB, hzH, fil, coarse, cvel = null
+  let builtAspect = 0, lay = null, simT = 0, steps = FluidKit.stepper(60, 3)
+  let emitters = [], markers = [], ptrSrc = [], ripples = [], nextDrop = 0.15, lastInk = -1, lastX = 0.5
+  let bg = [0, 0, 0], bgF = [0, 0, 0], probeT = 0, frameN = 0, stirT = 0, stirDir = 1, rodY = 0.5, clearT = 0, charge = 0, bassNow = 0, setI = 0, ptrInk = 0, shim = 0
+  // suspended dust specks (carried by the flow, sinking very slowly) and micro-bubbles on the glass
+  const spk = [], spkU = new Float32Array(NSPK * 4), bubU = new Float32Array(NBUB * 4)
+  const newSpeck = s => { s.x = 0.02 + rnd2() * 0.96; s.y = 0.03 + rnd2() * 0.95; const far = rnd2() < 0.3; s.r = far ? 2.5 + rnd2() * 2.5 : 0.6 + rnd2() * 0.9; s.a = far ? 0.04 + rnd2() * 0.04 : 0.2 + rnd2() * 0.25; return s }
+  for (let i = 0; i < NSPK; i++) spk.push(newSpeck({}))
+  for (let i = 0; i < NBUB; i++) { const side = rnd2(); const x = side < 0.3 ? 0.004 + rnd2() * 0.02 : side < 0.6 ? 0.976 + rnd2() * 0.02 : 0.05 + rnd2() * 0.9, y = side < 0.6 ? 0.04 + rnd2() * 0.85 : 0.006 + rnd2() * 0.03; bubU.set([x, y, 1.4 + rnd2() * rnd2() * 4, 0], i * 4) }
+  function moveSpecks(dt) {
+    for (const s of spk) {
+      let vx = 0, vy = 0
+      if (cvel) { const v = cvelAt(s.x * NX, s.y * NY); vx = v[0] / NX; vy = v[1] / NY }
+      s.x += vx * dt + (rnd2() - 0.5) * 0.0004; s.y += vy * dt - 0.0025 * dt + (rnd2() - 0.5) * 0.0004
+      if (s.x < 0.004 || s.x > 0.996 || s.y < 0.004 || s.y > 0.995) newSpeck(s)
+    }
+    spk.forEach((s, i) => spkU.set([s.x, s.y, s.r, s.a * SCENE], i * 4))
+  }
+  const broad = r => r.map(v => v + BROAD * 0.22 * (Math.max(...r) - v) / Math.max(...r))   // lift the weak channels
+  for (const set of INK_SETS) set.k = set.k.map(broad)
+  const K = INK_SETS[0].k.map(r => r.slice())   // current absorption (eases toward the chosen set)
+  const srcA = new Float32Array(MAXSRC * 4), srcF = new Float32Array(MAXSRC * 4), srcI = new Float32Array(MAXSRC * 4), ripU = new Float32Array(16)
+
+  function layout(W, H) {
+    const m = Math.min(W, H), mx = 0.03 * m / W, yF = (0.05 * m + 0.02 * H) / H, yS = 1 - 0.075 * m / H
+    return { mx, yF, yS, aspect: (W * (1 - 2 * mx)) / (H * (yS - yF)) }
+  }
+  function build(aspect) {
+    for (const t of [vel, velHat, curl, ink, inkHat, hzA, hzB, hzH, fil, coarse]) F.dispose(t)
+    for (const l of levels) { F.dispose(l.p); F.dispose(l.b) }
+    const r = clamp(aspect, 0.4, 2.5), long = clamp(Math.round(SHORT * Math.max(r, 1 / r) / 64) * 64, SHORT, 640)
+    NX = r >= 1 ? long : SHORT; NY = r >= 1 ? SHORT : long; IX = Math.round(NX * INK_SCALE); IY = Math.round(NY * INK_SCALE)
+    vel = F.double(NX + 1, NY + 1, { format: 'rg16f' }); velHat = F.target(NX + 1, NY + 1, { format: 'rg16f' })
+    curl = F.target(NX + 1, NY + 1, { format: 'r16f' })
+    ink = F.double(IX, IY, { format: 'rgba16f' }); inkHat = F.target(IX, IY, { format: 'rgba16f' })
+    hzA = F.target(IX / 4, IY / 4, { format: 'rgba16f' }); hzB = F.double(IX / 8, IY / 8, { format: 'rgba16f' }); hzH = FRES === 4 ? hzA : F.target(IX / FRES, IY / FRES, { format: 'rgba16f' }); fil = F.double(IX / FRES, IY / FRES, { format: 'rgba16f' })
+    coarse = F.target(NX / 8, NY / 8, { format: F.float32 ? 'rgba32f' : 'rgba16f', filter: 'nearest' }); cvel = null
+    levels = []
+    for (let w = NX, h = NY; ; w >>= 1, h >>= 1) {
+      levels.push({ w, h, p: F.double(w, h, { format: 'r32f', filter: 'nearest' }), b: F.target(w, h, { format: 'r32f', filter: 'nearest' }) })
+      if (Math.min(w, h) <= 4 || (w & 1) || (h & 1)) break
+    }
+    builtAspect = aspect; simT = 0; probeT = 0; bg = [0, 0, 0]; bgF = [0, 0, 0]; emitters = []; markers = []; ripples = []; nextDrop = 0.15; lastInk = -1; charge = 0; stirT = 0; clearT = 0
+  }
+
+  // ---------- things that happen in the tank ----------
+  // a drop of ink falls in at x (0..1 across the tank): for a quarter of a second ink and downward momentum are fed
+  // in just under the surface; the flow solver turns that into a vortex pair with a trailing stem
+  function addDrop(x, amounts, size, push) {
+    if (emitters.length >= MAXSRC - 2) return
+    const r = SHORT * DROP * size, dur = DUR
+    x = clamp(x, 0.05, 0.95)
+    // a real drop never lands perfectly: it comes in a little tilted, slightly squashed, its ink off its momentum centre
+    const tilt = (rnd2() - 0.5) * SIDE, asp = Math.exp((rnd2() - 0.5) * 0.5), uneven = ASYM * (0.6 + 0.8 * rnd2()), off = (rnd2() - 0.5) * 0.5 * r
+    const comp = Math.pow(0.04 / DROP, DCOMP)   // a smaller source carries the same ink and momentum
+    emitters.push({ x: x * NX, y: NY - r * DEPTH, r, ink: amounts.map(v => v * PEAK * pInk.value * comp / dur), f: [((rnd() - 0.5) * 0.02 + tilt) * SHORT * push * comp / dur, -PUSH * SHORT * push * Math.sqrt(size) * comp / dur], asp, uneven, off, life: dur, seed: rnd() * 60 })
+    // the drop pulls a thread of ink from the surface behind it: a thin, faint source at the entry point whose ink the
+    // wake of the sinking ring draws down into a hair-thin stem
+    if (THREAD > 0 && emitters.length < MAXSRC - 1) emitters.push({ x: x * NX, y: NY - 1.2, r: Math.max(1.2, r * 0.28), ink: amounts.map(v => v * THREAD * pInk.value), f: [0, -0.05 * PUSH * SHORT * push], asp: 1, uneven: 0, off: 0, life: 1.4, seed: rnd2() * 60 })
+    ripples.unshift({ x, t: simT, a: size }); ripples.length = Math.min(ripples.length, 4)
+    // the ring breaks up later: follow the drop with a marker and schedule 2-4 uneven secondary blobs
+    if (BREAK > 0 && markers.length < 6) {
+      const n = 2 + Math.floor(rnd2() * 2.6), t0 = 1.6 + rnd2() * 1.6, kids = []
+      let u = -1 + rnd2() * 0.5
+      for (let k = 0; k < n; k++) { kids.push({ at: t0 + rnd2() * 0.45, u: clamp(u, -1, 1), s: 0.6 + 0.8 * rnd2() }); u += (2 / n) * (0.6 + 0.8 * rnd2()) }
+      markers.push({ x: x * NX, y: NY - r * DEPTH, r, age: 0, kids, amounts, push, size })
+    }
+  }
+  function cvelAt(x, y) {
+    const W = NX / 8, H = NY / 8, gx = clamp(x / 8 - 0.5, 0, W - 1.001), gy = clamp(y / 8 - 0.5, 0, H - 1.001), i = gx | 0, j = gy | 0, fx = gx - i, fy = gy - j
+    const at = (a, b, c) => cvel[(b * W + a) * 4 + c], lerp = c => (at(i, j, c) * (1 - fx) + at(i + 1, j, c) * fx) * (1 - fy) + (at(i, j + 1, c) * (1 - fx) + at(i + 1, j + 1, c) * fx) * fy
+    return [lerp(0), lerp(1)]
+  }
+  // Ink is never destroyed in a real tank, it only dilutes. The slow fade of old ink in the simulation stands for ink
+  // spreading below what the grid can show; move that faded mass into a uniform tint of the water (and a denser tint
+  // in the floor layer, where most of it fades), which itself relaxes slowly, as if the tank were very slowly refreshed.
+  function readProbe() {
+    const dt = simT - probeT; probeT = simT; if (dt <= 0) return
+    F.draw(pProbe, { uInk: ink }, probe); const d = F.read(probe), m = [0, 0, 0], f = [0, 0, 0]
+    for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) { m[c] += d[i * 4 + c] / 256; if (i < 16) f[c] += d[i * 4 + c] / 16 }
+    const fade = clearT > 0 ? 0 : 1 / pFade.value, gone = clearT > 0 ? Math.exp(-dt / 4) : 1
+    for (let c = 0; c < 3; c++) {
+      if (!(m[c] === m[c]) || !(f[c] === f[c])) continue
+      bg[c] = clamp((bg[c] + dt * (BGS * fade * m[c] - bg[c] / BGT)) * gone, 0, 0.08)
+      bgF[c] = clamp((bgF[c] + dt * (BGFS * FLOORFADE * f[c] - bgF[c] / BGFT)) * gone, 0, 0.12)
+    }
+  }
+  function readCoarse() { F.draw(pCoarse, { uVel: vel, uInk: ink, uN: [NX, NY] }, coarse); cvel = F.read(coarse) }
+  // a real ring slows, grows and buckles; each lobe sheds a small secondary ring that sinks away on a thin thread.
+  // Here the cap sheds small dense blobs with a little downward momentum at uneven places across its width.
+  function moveMarkers(dt) {
+    for (const m of markers) {
+      if (cvel) { const v = cvelAt(m.x, m.y); m.x = clamp(m.x + v[0] * dt, 2, NX - 2); m.y = clamp(m.y + v[1] * dt, 2, NY - 2) }
+      m.age += dt
+      for (const kd of m.kids) {
+        if (kd.done || m.age < kd.at || emitters.length >= MAXSRC - 1) continue
+        kd.done = true
+        const w = m.r * (1.5 + 0.35 * m.age), rc = m.r * 0.32 * Math.sqrt(kd.s), cd = 0.15, cx = clamp(m.x + kd.u * w, 2, NX - 2)
+        // the leading (lower) edge of the cap under this point: scan the coarse ink column down from the marker
+        let fy = m.y
+        if (cvel) { const W = NX / 8, ci = clamp(cx / 8 | 0, 0, W - 1); for (let j = clamp(m.y / 8 | 0, 0, NY / 8 - 1); j >= 0; j--) { if (cvel[(j * W + ci) * 4 + 2] > 0.08) fy = j * 8 + 2; else if (j * 8 < fy - 12) break } }
+        emitters.push({ x: cx, y: fy, r: rc, ink: m.amounts.map(v => v * PEAK * pInk.value * BREAK * kd.s / cd), f: [(rnd2() - 0.5) * 0.3 * PUSH * SHORT * BPUSH / cd, -PUSH * SHORT * BPUSH * kd.s * m.push / cd], asp: 1, uneven: 0.3, off: 0, life: cd, seed: rnd2() * 60 })
+      }
+    }
+    markers = markers.filter(m => m.kids.some(kd => !kd.done) && m.age < 8)
+  }
+  const oneInk = (i, c) => [0, 1, 2].map(k => k === i ? c : 0)
+  function autoDrop(push) {
+    let i = Math.floor(rnd() * 3); if (i === lastInk && rnd() < 0.7) i = (i + 1 + Math.floor(rnd() * 2)) % 3
+    let x = 0.12 + rnd() * 0.76; if (Math.abs(x - lastX) < 0.14) x = 0.12 + rnd() * 0.76
+    if (lastInk < 0) { i = 0; x = 0.36 + rnd() * 0.1 }   // the opening drop
+    lastInk = i; lastX = x
+    const size = 0.5 + rnd() * 1.1   // real drops vary: a slow pipette gives big ones, a flick small fast ones
+    addDrop(x, oneInk(i, 1), size, push * (0.6 + 0.8 * rnd2()))
+    if (rnd() < 0.22) { const j = (i + 1 + Math.floor(rnd() * 2)) % 3; addDrop(x + (rnd() < 0.5 ? -1 : 1) * (0.06 + rnd() * 0.04) * SHORT / NX, oneInk(j, .95), size * 0.8, push) }
+  }
+  function pad(i, vel) {
+    const s = 0.75 + 0.6 * vel
+    if (i < 9) { const inkI = Math.floor(i / 3), x = [0.24, 0.5, 0.76][i % 3] + (rnd() - 0.5) * 0.10; addDrop(x, oneInk(inkI, 1.05), s * 1.05, 1.05) }
+    else if (i === 9) { const x = 0.3 + rnd() * 0.4, w = 0.075 * SHORT / NX; for (let k = 0; k < 3; k++) addDrop(x + (k - 1) * w, oneInk(k, 1.05), 1.55 * s, 1.25) }
+    else if (i === 10 || i === 11) { stirT = ROD_T; stirDir = i === 10 ? -1 : 1; rodY = 0.3 + rnd() * 0.4 }
+    else if (i === 12) { setI = (setI + 1) % INK_SETS.length; kit.notice('Inks: ' + INK_SETS[setI].name) }
+    else if (i === 13) { const n = 5, x0 = 0.12 + rnd() * 0.08; for (let k = 0; k < n; k++) addDrop(x0 + k * 0.76 / (n - 1) + (rnd() - 0.5) * 0.05, oneInk((k + Math.floor(simT)) % 3, .9), 0.62, 0.9) }
+    else if (i === 14) { const x = 0.28 + rnd() * 0.44, a = Math.floor(rnd() * 3), b = (a + 1 + Math.floor(rnd() * 2)) % 3, w = 0.1 * SHORT / NX; addDrop(x - w, oneInk(a, 1), 1.15 * s, 1.1); addDrop(x + w, oneInk(b, 1), 1.15 * s, 1.1) }
+    else if (i === 15) { clearT = 14; nextDrop = Math.max(nextDrop, simT + 15); kit.notice('Clearing the tank') }
+  }
+
+  // ---------- one simulation step ----------
+  function step(dt) {
+    simT += dt
+    if (simT >= nextDrop) { const opening = lastInk < 0; autoDrop(1 + 0.5 * bassNow * mus()); nextDrop = simT + (opening ? 2.4 : (60 / pRate.value) * Math.sqrt(2 * SHORT / NX) * clamp(-Math.log(1 - 0.96 * rnd()), 0.2, 2)) }   // a narrow tank gets fewer drops; the gaps are irregular, like a hand's
+    // gather the active sources (drops first, then pointers)
+    srcA.fill(0); srcF.fill(0); srcI.fill(0)
+    let k = 0
+    const boost = 1 + 0.6 * bassNow * mus()
+    for (const e of emitters) { if (k >= MAXSRC) break; srcA.set([e.x, e.y, e.r, e.seed], k * 4); srcF.set([e.f[0] * boost, e.f[1] * boost, e.asp || 1, e.uneven || 0], k * 4); srcI.set([e.ink[0] * dt, e.ink[1] * dt, e.ink[2] * dt, e.off || 0], k * 4); e.life -= dt; k++ }
+    emitters = emitters.filter(e => e.life > 0)
+    moveMarkers(dt)
+    // the stirring rod (Q / W): a glass rod drawn once across the tank, seen end-on; the water it drags along rolls
+    // up into the two counter-rotating eddies of its wake
+    if (stirT > 0 && k < MAXSRC) {
+      const prog = 1 - stirT / ROD_T, sp = 0.84 * NX / ROD_T, env = Math.pow(Math.sin(Math.PI * clamp(prog, 0, 1)), 0.35)
+      srcA.set([(stirDir > 0 ? 0.08 + 0.84 * prog : 0.92 - 0.84 * prog) * NX, rodY * NY, SHORT * 0.03, 0], k * 4); srcF.set([stirDir * sp * 4.5 * env, 0, 1, 0], k * 4); k++
+    }
+    stirT -= dt
+    for (const e of ptrSrc) { if (k >= MAXSRC) break; srcA.set([e.x, e.y, e.r, e.seed], k * 4); srcF.set([e.f[0], e.f[1], 0, 0], k * 4); srcI.set([e.ink[0] * dt, e.ink[1] * dt, e.ink[2] * dt, 0], k * 4); k++ }
+    const N = [NX, NY]
+    // 1. advect the velocity (MacCormack)
+    F.draw(pVelA, { uVel: vel, uN: N, uDt: dt }, velHat)
+    F.draw(pVelB, { uVel: vel, uHat: velHat, uN: N, uDt: dt }, vel); vel.swap()
+    // 2. forces
+    const conf = pSwirl.value * 4
+    if (conf > 0) F.draw(pCurl, { uVel: vel }, curl)
+    F.draw(pForce, { uVel: vel, uCurl: curl, uInk: ink, uN: N, uDt: dt, uG: GRAV * pHeavy.value, uConf: conf, uDrag: DRAG, uVisc: VISC, uFloorDamp: FDAMP, uConfRho: CRHO, uAmb: AMB, uTime: simT, uMaxV: 2.5 * SHORT, uDens: [1, 0.9, 1.1], uSrcA: srcA, uSrcF: srcF }, vel); vel.swap()
+    // 3. make it divergence free: one multigrid V-cycle, started from the last pressure
+    F.draw(pDiv, { uVel: vel, uN: N }, levels[0].b)
+    const last = levels.length - 1
+    const smooth = (l, n, zero) => { for (let i = 0; i < n; i++) { F.draw(pSmooth, { uP: l.p, uB: l.b, uZero: zero && i === 0 ? 1 : 0 }, l.p); l.p.swap() } }
+    for (let c = 0; c < VCYCLES; c++) {
+      for (let l = 0; l < last; l++) { smooth(levels[l], 2, l > 0); F.draw(pRestrict, { uP: levels[l].p, uB: levels[l].b }, levels[l + 1].b) }
+      smooth(levels[last], 16, true)
+      for (let l = last - 1; l >= 0; l--) { F.draw(pProlong, { uP: levels[l].p, uC: levels[l + 1].p }, levels[l].p); levels[l].p.swap(); smooth(levels[l], 2, false) }
+    }
+    F.draw(pGrad, { uVel: vel, uP: levels[0].p, uN: N }, vel); vel.swap()
+    // 4. carry the ink (MacCormack), add the drops, let old ink fade
+    const fade = 1 / pFade.value + (clearT > 0 ? 0.32 : 0)
+    clearT -= dt
+    F.draw(pInkA, { uVel: vel, uInk: ink, uN: N, uDt: dt, uSettle: SETTLE }, inkHat)
+    F.draw(pInkB, { uVel: vel, uInk: ink, uHat: inkHat, uN: N, uDt: dt, uSettle: SETTLE, uDiff: DIFF * INK_SCALE * INK_SCALE, uSkirt: SKIRT, uDecay: fade, uFloorDecay: FLOORFADE, uSrcA: srcA, uSrcI: srcI, uSrcF: srcF }, ink); ink.swap()
+  }
+
+  // statistics for the screenshot tool: mean / max ink on a 16x16 probe, NaN check
+  window.__ink = () => {
+    F.draw(pProbe, { uInk: ink }, probe); const d = F.read(probe); let mean = 0, max = 0, bad = 0
+    for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] + d[i + 2]; if (!(s === s)) bad++; mean += s; if (s > max) max = s }
+    // how much divergence the projection leaves, against the size of the velocity differences themselves
+    F.draw(pDiv, { uVel: vel, uN: [NX, NY] }, levels[0].b); const dv = F.read(levels[0].b), vv = F.read(vel); let d2 = 0, g2 = 0, vmax = 0
+    for (let i = 0; i < dv.length; i += 4) d2 += dv[i] * dv[i]
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const a = (j * (NX + 1) + i) * 4, b = a + 4, c = a + (NX + 1) * 4, du = vv[b] - vv[a], dw = vv[c + 1] - vv[a + 1]; g2 += du * du + dw * dw; const sp = Math.hypot(vv[a], vv[a + 1]); if (sp > vmax) vmax = sp }
+    return { divRel: +Math.sqrt(d2 / Math.max(g2, 1e-9)).toFixed(4), vmax: +vmax.toFixed(1), simT: +simT.toFixed(1), NX, NY, IX, IY, levels: levels.length, mean: +(mean / 256).toFixed(4), max: +max.toFixed(3), nan: bad, canvas: [cv.width, cv.height], markers: markers.map(m => [m.x | 0, m.y | 0, +m.age.toFixed(1)]), bg: bg.map(v => +v.toFixed(4)), bgF: bgF.map(v => +v.toFixed(4)), nextDrop: +(nextDrop - simT).toFixed(1), emitters: emitters.length }
+  }
+
+  // ---------- frame loop ----------
+  kit.loop(a => {
+    if (F.fit(1.5, 3.4e6) || !lay) {
+      lay = layout(cv.width, cv.height)
+      if (!builtAspect || Math.abs(Math.log(lay.aspect / builtAspect)) > 0.1) {
+        build(lay.aspect)
+        const pre = FluidKit.warm > 0 ? FluidKit.warm : 40   // short, so a visitor sees the opening drop go in
+        for (let i = 0; i < pre; i++) { if (i % 6 === 0) readCoarse(); if (i % 60 === 0) readProbe(); step(DT) }
+      }
+    }
+    // music: bass charges the next drop and pushes fresh ink in harder
+    bassNow += (a.bass - bassNow) * Math.min(1, a.dt * 8)
+    shim += ((a.high || 0) * mus() - shim) * Math.min(1, a.dt * 4)
+    charge += a.dt * a.bass * 0.42 * mus()
+    if (charge >= 1 && a.onset && a.bass > 0.45 && clearT <= 0) { charge = 0; autoDrop(1 + 0.7 * a.bass * mus()); nextDrop = Math.max(nextDrop, simT + 0.5 * 60 / pRate.value) }
+    for (const [i, v] of padQueue.splice(0)) pad(i, v)
+    // pointers: a drag pushes the water along and leaves a little ink
+    ptrSrc = []
+    for (const p of ptr.update()) {
+      if (!p.down) continue
+      if (p.justDown) { p.ink = ptrInk++ % 3; p.vx = 0; p.vy = 0 }
+      const tx = (p.x - lay.mx) / (1 - 2 * lay.mx), ty = (p.y - lay.yF) / (lay.yS - lay.yF)
+      const vx = clamp(p.dx / (1 - 2 * lay.mx) * NX / a.dt, -2 * SHORT, 2 * SHORT), vy = clamp(p.dy / (lay.yS - lay.yF) * NY / a.dt, -2 * SHORT, 2 * SHORT)
+      p.vx = (p.vx || 0) * 0.5 + vx * 0.5; p.vy = (p.vy || 0) * 0.5 + vy * 0.5
+      const sp = Math.hypot(p.vx, p.vy) / SHORT, amt = 0.9 * (0.35 + Math.min(1, sp * 2)) * (p.justDown ? 3 : 1)
+      ptrSrc.push({ x: clamp(tx, 0.01, 0.99) * NX, y: clamp(ty, 0.01, 0.99) * NY, r: SHORT * 0.034, seed: (p.ink || 0) * 17 + 3, f: [p.vx * 7, p.vy * 7], ink: oneInk(p.ink || 0, amt * 4) })
+    }
+    // ease the absorption colours toward the chosen ink set
+    const tgt = INK_SETS[setI].k, e = Math.min(1, a.dt * 1.2)
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) K[i][j] += (tgt[i][j] - K[i][j]) * e
+    if (++frameN % 2 === 0) readCoarse()
+    if (frameN % 30 === 1) readProbe()   // before this frame's work is queued, so the read costs little
+    const n = steps(a.dt)
+    moveSpecks(n * DT)
+    for (let i = 0; i < n; i++) step(DT)
+    F.draw(pDown, { uSrc: ink, uTexel: ink.texel }, hzA); F.draw(pDown, { uSrc: hzA, uTexel: hzA.texel }, hzB); hzB.swap()
+    // the sheet tint, from a half-size copy, over the same physical reach as before; not blurred, so it cannot glow
+    // past the ink that bounds it
+    if (hzH !== hzA) F.draw(pDown, { uSrc: ink, uTexel: ink.texel }, hzH)
+    F.draw(pFill, { uSrc: hzH, uTexel: [hzA.texel[0], hzA.texel[1]] }, fil); fil.swap()
+    if (FBLUR) { F.draw(pBlur, { uSrc: fil, uDir: [fil.texel[0], 0] }, fil); fil.swap(); F.draw(pBlur, { uSrc: fil, uDir: [0, fil.texel[1]] }, fil); fil.swap() }
+    for (let i = 0; i < 2; i++) { F.draw(pBlur, { uSrc: hzB, uDir: [hzB.texel[0], 0] }, hzB); hzB.swap(); F.draw(pBlur, { uSrc: hzB, uDir: [0, hzB.texel[1]] }, hzB); hzB.swap() }
+    ripU.fill(0); ripples.forEach((r, i) => ripU.set([r.x, r.t, r.a, 0], i * 4))
+    F.draw(pShow, { uInk: ink, uHaze: hzB, uHz: HAZE, uFillT: fil, uFill: FILL, uFRes: [fil.w, fil.h], uIRes: [IX, IY], uHRes: [hzB.w, hzB.h], uRes: [cv.width, cv.height], uLay: [lay.mx, lay.yF, lay.yS], uK0: K[0].map(v => v * KGAIN), uK1: K[1].map(v => v * KGAIN), uK2: K[2].map(v => v * KGAIN), uT: simT, uAsp: NX / NY, uShim: shim, uRip: ripU, uNL: NLOD, uBack: BACK, uBg: bg, uBgF: bgF, uScene: SCENE, uSpk: spkU, uBub: bubU }, null)
+    F.tick()
+  })
+})()
+</script></body></html>

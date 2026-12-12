@@ -2,7 +2,9 @@
 /* Gallery index builder (2026-11-05). Scans www/gallery/<slug>/meta.json and writes
  *   www/gallery/entries.js   — window.GALLERY_ENTRIES = [...] for the index page
  *   www/gallery/CREDITS.md   — origin, author, license, sellable, upstream per entry
- * meta.json: { name, category: "import"|"classic"|"original", origin, author, license, upstream, sellable: "yes"|"no", sellableNote?, try, tags: [] , added }
+ * meta.json: { name, category: "import"|"classic"|"original", origin, author, license, upstream, sellable: "yes"|"no", sellableNote?, try, tags: [] , added, created? }
+ *   created: ISO time the entry was first made (e.g. "2026-12-10T22:39:56-05:00"); the index sorts by it.
+ *   Missing → noon on `added`, so a new entry still sorts on the right day.
  *   node tools/gallery-build.mjs [--check]   (--check: fail on a missing field) */
 import { readdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -23,7 +25,9 @@ for (const slug of readdirSync(dir).sort()) {
   for (const k of need) if (!m[k]) problems.push(slug + ': meta missing ' + k)
   if (!existsSync(path.join(d, 'index.html'))) problems.push(slug + ': no index.html')
   if (m.hidden) { problems.push(slug + ': hidden (' + (m.hiddenNote || '') + ')'); continue }
-  out.push({ slug, ...m, thumb: existsSync(path.join(d, 'thumb.jpg')) ? slug + '/thumb.jpg' : '' })
+  const created = m.created || (m.added ? m.added + 'T12:00:00' : '')
+  if (!created) problems.push(slug + ': meta missing created/added (sorts last by date)')
+  out.push({ slug, ...m, created, thumb: existsSync(path.join(d, 'thumb.jpg')) ? slug + '/thumb.jpg' : '' })
 }
 const order = { original: 0, import: 1, classic: 2 }
 out.sort((a, b) => (order[a.category] ?? 9) - (order[b.category] ?? 9) || a.name.localeCompare(b.name))

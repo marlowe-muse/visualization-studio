@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#080b12">
   <title>Visualizer Lab</title>
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="bank-picker.css">
 </head>
 <body>
   <canvas id="cloud" aria-label="Particle cloud. Drag to orbit the camera."></canvas>
@@ -13,8 +14,8 @@
   <div id="fsim-rings" aria-hidden="true" hidden></div>
   <header class="hud">
     <div class="brand"><span class="brand-mark">◌</span><div><span class="brand-title">VISUALIZER <b>LAB</b></span><small><span class="brand-sub">HAND-PLAYED LIGHT / </span><span id="shape-name">Sphere</span></small></div></div>
-    <div class="hud-actions"><button id="beat" aria-label="Toggle metronome (Space)" title="Metronome (Space · ↑ ↓ BPM · Enter tap tempo)" aria-pressed="false"><i></i><span id="bpm-chip">120 BPM</span></button><button id="pads-toggle" class="pads-btn" title="Drum pads: show or hide the on-screen pads" aria-label="Drum pads" aria-controls="pads" aria-pressed="false"><span aria-hidden="true">🥁</span><span class="pads-label">Pads</span></button><button id="bank-chip" class="chip bank-chip" data-bank="1" data-short="1 · Classic" aria-label="Effect bank (tap = next bank, Alt+1 … Alt+7; all banks in the ☰ menu)">Bank 1 · Classic</button><button id="menu-toggle" class="menu-btn" title="Menu: inputs, banks, gate, view, settings" aria-label="Menu" aria-haspopup="true" aria-controls="menu" aria-expanded="false">☰</button></div>
-    <div class="hud-status"><span id="selected-chip" class="chip sel-chip" title="Selected pad (the encoder sets its parameter)">Pad 01</span><button id="auto-chip" class="chip auto-chip" data-on="0" aria-pressed="false" title="AUTO VJ: the lab plays itself (tap or Alt+A; play anything to take over)" aria-label="AUTO VJ (tap, Alt+A or Auto on the Mikro: the lab plays itself; play anything to take over)">Auto</button><span id="gate-badge" class="chip gate-badge" title="Gate mode is on (☰ → Play)" hidden>⊓ Gate</span><span id="spot-badge" class="chip spot-badge" title="Effect spot is on (☰ → Play, Alt+P)" hidden>◎ Spot</span><span id="follow-badge" class="chip follow-badge" title="Follow hands is on (☰ → Play, Alt+O)" hidden>🖐 Follow</span><span id="ferro-badge" class="chip spot-badge" title="Ferrofluid mode is on (☰ → Play, Alt+M)" hidden>🧲 Ferro</span><button id="ferro-pulse" class="chip auto-chip" title="Pulse the magnet (A or a kick pad does it too)" aria-label="Pulse the magnet" hidden>⚡ Pulse</button><button id="fsim-speed" class="chip auto-chip fsim-speed" title="Ferro Sim speed (tap = next speed)" aria-label="Ferro Sim speed (tap = next speed)" hidden>🐢 0.4×</button><span id="inputs-badge" class="chip inputs-badge" title="Inputs that are on (☰ → Inputs)" hidden></span><button id="lanxi-chip" class="chip lanxi-chip" hidden aria-label="LAN-XI channel activity (tap = settings)">LX</button><span id="fps" hidden></span></div>
+    <div class="hud-actions"><button id="beat" aria-label="Toggle metronome (Space)" title="Metronome (Space · ↑ ↓ BPM · Enter tap tempo)" aria-pressed="false"><i></i><span id="bpm-chip">120 BPM</span></button><button id="pads-toggle" class="pads-btn" title="Drum pads: show or hide the on-screen pads" aria-label="Drum pads" aria-controls="pads" aria-pressed="false"><span aria-hidden="true">🥁</span><span class="pads-label">Pads</span></button><button id="bank-chip" class="chip bank-chip" data-bank="1" data-short="1 · Classic" aria-label="Choose effect bank">Bank 1 · Classic</button><button id="menu-toggle" class="menu-btn" title="Menu: inputs, banks, gate, view, settings" aria-label="Menu" aria-haspopup="true" aria-controls="menu" aria-expanded="false">☰</button></div>
+    <div class="hud-status"><span id="selected-chip" class="chip sel-chip" title="Selected pad (the encoder sets its parameter)">Pad 01</span><button id="auto-chip" class="chip auto-chip" data-on="0" aria-pressed="false" title="AUTO VJ: the lab plays itself (tap or Alt+A; play anything to take over)" aria-label="AUTO VJ (tap, Alt+A or Auto on the Mikro: the lab plays itself; play anything to take over)">Auto</button><span id="gate-badge" class="chip gate-badge" title="Gate mode is on (☰ → Play)" hidden>⊓ Gate</span><span id="spot-badge" class="chip spot-badge" title="Effect spot is on (☰ → Play, Alt+P)" hidden>◎ Spot</span><span id="follow-badge" class="chip follow-badge" title="Follow hands is on (☰ → Play, Alt+O)" hidden>🖐 Follow</span><span id="ferro-badge" class="chip spot-badge" title="Ferrofluid mode is on (☰ → Play, Alt+M)" hidden>🧲 Ferro</span><button id="globs-polarity" class="chip auto-chip" aria-label="Repel liquid on touch" aria-pressed="false" title="Pull toward touch. Tap to repel." hidden>Attract</button><button id="ferro-pulse" class="chip auto-chip" title="Pulse the magnet (A or a kick pad does it too)" aria-label="Pulse the magnet" hidden>⚡ Pulse</button><button id="fsim-speed" class="chip auto-chip fsim-speed" title="Ferro Sim speed (tap = next speed)" aria-label="Ferro Sim speed (tap = next speed)" hidden>🐢 0.4×</button><span id="inputs-badge" class="chip inputs-badge" title="Inputs that are on (☰ → Inputs)" hidden></span><button id="lanxi-chip" class="chip lanxi-chip" hidden aria-label="LAN-XI channel activity (tap = settings)">LX</button><span id="fps" hidden></span></div>
     <div id="menu" class="menu" role="menu" aria-label="Menu" hidden>
       <div class="menu-head"><span>VISUALIZER <b>LAB</b> <small id="menu-version"></small></span><button id="menu-close" class="menu-x" aria-label="Close menu">×</button></div>
       <section class="menu-sec" aria-label="Inputs"><h3>Inputs</h3>
@@ -36,6 +37,7 @@
         <div class="mi mi-row" data-for="follow-pill"><span class="mi-i">🖐</span><span class="mi-l">Follow hands <kbd>Alt+O</kbd></span><button id="follow-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Follow hands (tap or Alt+O: with Camera hands on, the cloud is pulled toward your hands and stirred by them)">Follow off</button></div>
         <div class="mi mi-row" data-for="ferro-pill"><span class="mi-i">🧲</span><span class="mi-l">Ferrofluid <kbd>Alt+M</kbd></span><button id="ferro-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Ferrofluid mode (tap or Alt+M: a magnet-driven fluid in a backlit window; drag moves the magnet, A or a kick pad pulses it; presets in Settings → Effects)">Ferro off</button></div>
         <div class="mi mi-row" data-for="fsim-pill"><span class="mi-i">💧</span><span class="mi-l">Ferro Sim <kbd>Alt+Shift+M</kbd></span><button id="fsim-pill" class="chip spot-pill mi-pill" data-on="0" aria-pressed="false" aria-label="Ferro Sim (tap or Alt+Shift+M: a particle simulation of a dense fluid floating in a lighter liquid; drag holds the magnet, A or a kick pad pulses it; forces in Settings → Effects)">Sim off</button></div>
+        <div class="mi mi-row" data-for="fsim-engine"><span class="mi-i">🫧</span><span class="mi-l">Sim version</span><button id="fsim-engine" class="chip spot-pill mi-pill" data-on="0" aria-label="Ferro Sim version (tap = switch between Classic particle fluid and Liquid Globs 3D lava-lamp droplets)">💧 Classic</button></div>
         <div class="mi mi-row" data-for="fsim-container"><span class="mi-i">▭</span><span class="mi-l">Container</span><button id="fsim-container" class="chip spot-pill mi-pill" data-on="0" aria-label="Ferro Sim container (tap = next: Round, Big, Obstacles with Pegs, Bars or Mixed)">◯ Round</button></div>
         <button id="menu-fav" class="mi" role="menuitem" title="Star the last effect played (Alt+S · Numpad * · Star on the Mikro)"><span class="mi-i" id="menu-fav-icon">☆</span><span class="mi-l">Favourite <kbd>Alt+S</kbd></span><span class="mi-s" id="menu-fav-state">play an effect first</span></button>
       </section>
@@ -77,6 +79,7 @@
   <script src="core/spot.js"></script>
   <script src="core/ferro.js"></script>
   <script src="core/ferro-sim.js"></script>
+  <script src="core/ferro-globs.js"></script>
   <script src="core/search.js"></script>
   <script src="core/screen.js"></script>
   <script src="core/sources.js"></script>
@@ -90,18 +93,21 @@
   <script src="core/mirror.js"></script>
   <script src="core/droplet.js"></script>
   <script src="core/groove.js"></script>
+  <script src="core/glob-effects.js"></script>
   <script src="core/auto.js"></script>
   <script src="core/conversation.js"></script>
   <script src="core/conv-state.js"></script>
   <script src="audio/drums.js"></script>
   <script src="render/gl.js"></script>
   <script src="render/ferro-sim.js"></script>
+  <script src="render/ferro-globs.js"></script>
   <script src="render/cloud.js"></script>
   <script src="ui/overlay.js"></script>
   <script src="ui/legend.js"></script>
   <script src="ui/pads.js"></script>
   <script src="ui/panel.js"></script>
   <script src="ui/menu.js"></script>
+  <script src="ui/bank-picker.js"></script>
   <script src="input/keyboard.js"></script>
   <script src="input/midi-io.js"></script>
   <script src="input/lanxi.js"></script>
