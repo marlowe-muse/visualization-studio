@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
 const require = createRequire(import.meta.url)
-const C = Object.assign({}, ...['effects', 'keymap', 'engine', 'midi', 'kit', 'strip', 'sources', 'presets', 'fullscreen', 'favourites', 'lanxi'].map(name => require('../www/core/' + name + '.js')))
+const C = Object.assign({}, ...['effects', 'keymap', 'engine', 'midi', 'kit', 'strip', 'sources', 'presets', 'screen', 'favourites', 'lanxi'].map(name => require('../www/core/' + name + '.js')))
 
 function harness(navigator = {}, native = null) {
   const events = {}, elements = {}, calls = [], docEvents = {}

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import vm from 'node:vm'
 const require = createRequire(import.meta.url)
 // 2026-11-09 AUTO VJ (core/auto.js): the scheduler / chooser as a pure module, and the toggle paths.
-const C = Object.assign({}, ...['effects', 'keymap', 'engine', 'midi', 'kit', 'strip', 'sources', 'presets', 'fullscreen', 'favourites', 'lanxi', 'live', 'droplet', 'auto'].map(name => require('../www/core/' + name + '.js')))
+const C = Object.assign({}, ...['effects', 'keymap', 'engine', 'midi', 'kit', 'strip', 'sources', 'presets', 'screen', 'favourites', 'lanxi', 'live', 'droplet', 'auto'].map(name => require('../www/core/' + name + '.js')))
 const { AutoVJ, AutoEar, autoWorld, AUTO_ROLES: ROLE } = C
 const bankOf = id => C.effects.find(e => e.id === id).bank
 const www = path => readFileSync(new URL('../www/' + path, import.meta.url), 'utf8')

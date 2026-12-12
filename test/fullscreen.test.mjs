@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const { TapExit, nextFullscreen, FS_HINT, FS_HINT_MS, FS_TAP } = require('../www/core/fullscreen.js')
+const { TapExit, nextFullscreen, FS_HINT, FS_HINT_MS, FS_TAP } = require('../www/core/screen.js')
 
 const tap = (d, id, x, y, t, dur = 60) => { d.pointerDown(id, x, y, t); return d.pointerUp(id, x, y, t + dur) }
 test('a single tap never exits full screen', () => {
